@@ -2881,6 +2881,7 @@ function EditUnapprovedPODialog({ row, onClose, onSuccess }: { row: PORow | null
                 <TableCell align="right">{t('unitPrice')}</TableCell>
                 <TableCell align="right">{t('gstPct')}</TableCell>
                 <TableCell align="right">{t('amount')}</TableCell>
+                <TableCell padding="checkbox" />
               </TableRow>
             </TableHead>
             <TableBody>
@@ -2955,6 +2956,17 @@ function EditUnapprovedPODialog({ row, onClose, onSuccess }: { row: PORow | null
                   </TableCell>
                   <TableCell align="right">
                     {formatCurrency(billableQuantity(item.quantity, item.unit) * (Number(item.unitPrice) || 0))}
+                  </TableCell>
+                  <TableCell padding="checkbox">
+                    <IconButton
+                      size="small"
+                      title={t('remove')}
+                      aria-label={t('remove')}
+                      disabled={items.length <= 1}
+                      onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))}
+                    >
+                      <DeleteIcon fontSize="small" />
+                    </IconButton>
                   </TableCell>
                 </TableRow>
               ))}
