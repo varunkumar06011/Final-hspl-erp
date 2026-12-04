@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { POStatus, QuotationStatus, AuditAction, UserRole, FIRST_LEVEL_APPROVER_ROLES, catalogNameKey, lineKey, billableQuantity, canFinalizeQuotation, isAdminRole } from '@hospital-erp/shared';
+import { POStatus, QuotationStatus, AuditAction, UserRole, FIRST_LEVEL_APPROVER_ROLES, catalogNameKey, lineKey, billableQuantity, canFinalizeQuotation, isAdminRole, POPaymentType } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { logAudit } from './audit.service';
 import { notifyApprovers } from './push.service';
@@ -158,7 +158,14 @@ export async function syncPoFromQuotation(
   const grandTotal = totalAmount + gstAmount;
   const delta = grandTotal - Number(po.grandTotal);
   const totalDeductions = Math.min(Number(po.totalDeductions), grandTotal);
-  const advanceAmount = po.advanceAmount == null ? null : Math.min(Number(po.advanceAmount), grandTotal);
+  // Full payment always follows the new total (an increase used to leave the old, smaller advance
+  // behind, e.g. total 51,000 with advance 45,600). An advance PO keeps its agreed amount, capped.
+  const advanceAmount =
+    po.paymentType === POPaymentType.FULL_PAYMENT
+      ? grandTotal
+      : po.advanceAmount == null
+        ? null
+        : Math.min(Number(po.advanceAmount), grandTotal);
 
   // A pending PO that was never approved has committed nothing yet — its
   // approval will commit the full new total. Otherwise the commitment is
