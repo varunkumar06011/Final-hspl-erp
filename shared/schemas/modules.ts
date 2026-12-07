@@ -1949,6 +1949,26 @@ export const updateMPRSchema = z.object({
   }),
 });
 
+// "Save as draft" (saveAsDraft: true): the same fields, but nothing has to be filled in yet.
+// A line still needs its name. POST /:id/submit checks that the draft is complete.
+const mprDraftItemInput = mprItemInput.extend({ quantity: qty.default(0) });
+
+export const createMPRDraftSchema = z.object({
+  body: createMPRSchema.shape.body.extend({
+    saveAsDraft: z.literal(true),
+    items: z.array(mprDraftItemInput).default([]),
+    paymentMethod: z.nativeEnum(MPRPaymentMethod).optional(),
+  }),
+});
+
+export const updateMPRDraftSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: updateMPRSchema.shape.body.extend({
+    saveAsDraft: z.literal(true),
+    items: z.array(mprDraftItemInput).optional(),
+  }),
+});
+
 // Change only the payment type (and bank details) of a request, without re-approval.
 export const changeMPRPaymentMethodSchema = z.object({
   params: z.object({ id: uuid }),

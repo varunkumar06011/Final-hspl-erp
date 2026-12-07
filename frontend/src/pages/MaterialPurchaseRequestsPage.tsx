@@ -1,5 +1,5 @@
 import { billableQuantity } from '@hospital-erp/shared';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Button, Chip, IconButton, DialogTitle, DialogContent, DialogActions,
@@ -394,18 +394,20 @@ export default function MaterialPurchaseRequestsPage() {
     setServiceCategory(row.serviceCategory ?? '');
     setServicePeriodStart(row.servicePeriodStart ? new Date(row.servicePeriodStart).toISOString().slice(0, 10) : '');
     setServicePeriodEnd(row.servicePeriodEnd ? new Date(row.servicePeriodEnd).toISOString().slice(0, 10) : '');
-    setItems(row.items.map((i) => ({
+    const rowItems: MPRItem[] = row.items.map((i) => ({
       materialName: i.materialName,
       materialCode: i.materialCode ?? '',
       itemId: i.itemId ?? null,
       specification: i.specification ?? '',
-      quantity: String(i.quantity),
+      quantity: Number(i.quantity) > 0 ? String(i.quantity) : '',
       unit: i.unit ?? 'nos',
       requiredDate: i.requiredDate ? new Date(i.requiredDate).toISOString().slice(0, 10) : '',
       estimatedRate: Number(i.estimatedRate) > 0 ? String(i.estimatedRate) : '',
       gstRate: String(Number(i.gstRate ?? row.estimatedGstRate) || 0),
       remarks: i.remarks ?? '',
-    })));
+    }));
+    // A draft saved without lines opens with one empty line to fill.
+    setItems(rowItems.length ? rowItems : [{ materialName: '', materialCode: '', quantity: '', unit: row.requestType === 'SERVICE' ? 'hrs' : 'nos', requiredDate: '', remarks: '' }]);
     setVendorMode('existing');
     setSelectedVendorId(row.vendorId ?? '');
     setNewVendorName('');
@@ -481,8 +483,15 @@ export default function MaterialPurchaseRequestsPage() {
     items,
   });
   const review = useCreateReview();
+  // The error sits at the top of the long form: bring it into view, or a refused save looks like a dead button.
+  const formRef = useRef<HTMLDivElement>(null);
+  function showFormError(message: string) {
+    setError(message);
+    formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   const createMutation = useMutation({
-    mutationFn: async () => {
+    // asDraft saves what is there so far: nothing has to be complete until it is submitted.
+    mutationFn: async ({ asDraft }: { asDraft?: boolean }) => {
       const payload: Record<string, unknown> = {
         requestType: requestTypeTab,
         serviceCategory: isServiceTab ? (serviceCategory || undefined) : undefined,
@@ -501,12 +510,12 @@ export default function MaterialPurchaseRequestsPage() {
         stateCode: stateCode || undefined,
         requestRaisedById: requestRaisedById || undefined,
         technicalRequirements: technicalRequirements || undefined,
-        items: items.map((i) => ({
+        items: (asDraft ? items.filter((i) => i.materialName.trim()) : items).map((i) => ({
           materialName: i.materialName,
           materialCode: i.materialCode || undefined,
           itemId: i.itemId || undefined,
           specification: i.specification || undefined,
-          quantity: Number(i.quantity),
+          quantity: asDraft ? Math.max(Number(i.quantity) || 0, 0) : Number(i.quantity),
           unit: i.unit || undefined,
           requiredDate: i.requiredDate || undefined,
           estimatedRate: Number(i.estimatedRate) > 0 ? Number(i.estimatedRate) : 0,
@@ -520,6 +529,14 @@ export default function MaterialPurchaseRequestsPage() {
         payload.newVendor = { name: newVendorName.trim(), phone: newVendorPhone.trim() || undefined, vendorType: newVendorType };
       }
       Object.assign(payload, paymentPayload(payment));
+      if (asDraft) {
+        payload.saveAsDraft = true;
+        // Half-typed bank details are left out; the payment type itself is kept.
+        if (paymentErrorKey(payment, true)) {
+          delete payload.accountDetails;
+          delete payload.vendorBankAccountId;
+        }
+      }
       if (editRow) {
         const res = await api.put(`/material-purchase-requests/${editRow.id}`, payload);
         return res.data;
@@ -527,7 +544,8 @@ export default function MaterialPurchaseRequestsPage() {
       const res = await api.post('/material-purchase-requests', payload);
       return res.data;
     },
-    onSuccess: (data?: { revision?: { quotationsUpdated: number; pricingPending: boolean; poResubmitted: string[] }; duplicateWarning?: MprDuplicateResult | null }) => {
+    onSuccess: (data: { revision?: { quotationsUpdated: number; pricingPending: boolean; poResubmitted: string[] }; duplicateWarning?: MprDuplicateResult | null } | undefined, options) => {
+      if (options.asDraft) setNotice(t('draftSaved'));
       queryClient.invalidateQueries({ queryKey: ['mprs'] });
       queryClient.invalidateQueries({ queryKey: ['mpr-duplicates'] });
       setSavedDup(data?.duplicateWarning ?? null);
@@ -546,7 +564,7 @@ export default function MaterialPurchaseRequestsPage() {
       try { localStorage.removeItem(MPR_DRAFT_KEY); } catch { /* ignore */ }
     },
     onError: (err: unknown) => {
-      setError(extractErrorMessage(err));
+      showFormError(extractErrorMessage(err));
     },
   });
 
@@ -771,25 +789,36 @@ export default function MaterialPurchaseRequestsPage() {
       .finally(() => setPdfLoading(false));
   }
 
-  function handleSave() {
+  // "Save as draft" saves at once; "Create MPR" shows the check-before-create summary first.
+  function handleSave(asDraft = false) {
+    if (asDraft) {
+      // Anything may be left empty, but what was typed on a line cannot be kept without its name.
+      if (items.some((i) => !i.materialName.trim() && (i.quantity || i.estimatedRate || i.specification || i.remarks || i.requiredDate))) {
+        showFormError(t('errDraftName'));
+        return;
+      }
+      setError('');
+      createMutation.mutate({ asDraft: true });
+      return;
+    }
     if (items.some((i) => !i.materialName.trim() || !Number.isFinite(Number(i.quantity)) || Number(i.quantity) <= 0)) {
-      setError(t('errItems'));
+      showFormError(t('errItems'));
       return;
     }
     if (vendorMode === 'new' && !newVendorName.trim()) {
-      setError(t('errNewVendor'));
+      showFormError(t('errNewVendor'));
       return;
     }
     const hasVendor = (vendorMode === 'existing' && !!selectedVendorId) || (vendorMode === 'new' && !!newVendorName.trim());
     const payKey = paymentErrorKey(payment, hasVendor);
     if (payKey) {
       setShowPayErrors(true);
-      setError(t(payKey));
+      showFormError(t(payKey));
       return;
     }
     setError('');
-    if (editRow) createMutation.mutate();
-    else review(() => createMutation.mutate());
+    if (editRow) createMutation.mutate({});
+    else review(() => createMutation.mutate({}));
   }
 
   // Payment type of an existing request: anyone until a PO is approved, admins after.
@@ -1260,7 +1289,7 @@ export default function MaterialPurchaseRequestsPage() {
       {/* Create / Edit Dialog */}
       <ResponsiveDialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="lg" fullWidth>
         <DialogTitle>{editRow ? t('editTitle', { n: editRow.mprNumber }) : (isServiceTab ? t('newService') : t('newMaterialFull'))}</DialogTitle>
-        <DialogContent dividers>
+        <DialogContent dividers ref={formRef}>
           {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
           <MprDuplicateAlert result={formDup} />
 
@@ -1624,11 +1653,21 @@ export default function MaterialPurchaseRequestsPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCreateOpen(false)}>{t('cancel')}</Button>
+          {(!editRow || editRow.status === MPRStatus.DRAFT) && (
+            <Button
+              variant="outlined"
+              onClick={() => handleSave(true)}
+              disabled={createMutation.isPending}
+              startIcon={createMutation.isPending && createMutation.variables?.asDraft ? <CircularProgress size={16} /> : null}
+            >
+              {t('saveDraft')}
+            </Button>
+          )}
           <Button
             variant="contained"
-            onClick={handleSave}
+            onClick={() => handleSave()}
             disabled={createMutation.isPending}
-            startIcon={createMutation.isPending ? <CircularProgress size={16} /> : null}
+            startIcon={createMutation.isPending && !createMutation.variables?.asDraft ? <CircularProgress size={16} /> : null}
           >
             {editRow ? t('updateMpr') : t('createMpr')}
           </Button>
