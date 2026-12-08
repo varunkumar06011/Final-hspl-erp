@@ -13,7 +13,6 @@ import {
   TableRow,
   TablePagination,
   TextField,
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
@@ -215,7 +214,7 @@ export default function PhotosPage() {
       </ResponsiveDialog>
 
       {/* Image preview dialog — click thumbnail to view full image */}
-      <Dialog
+      <ResponsiveDialog hideCloseButton
         open={!!previewPhoto}
         onClose={() => setPreviewPhoto(null)}
         maxWidth="lg"
@@ -246,7 +245,7 @@ export default function PhotosPage() {
             </Typography>
           </DialogActions>
         )}
-      </Dialog>
+      </ResponsiveDialog>
     </Box>
   );
 }

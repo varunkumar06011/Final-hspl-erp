@@ -42,6 +42,7 @@ import { useAuthStore } from '../stores/authStore';
 import ApprovalStepsDisplay from '../components/ApprovalStepsDisplay';
 import ApprovalActionDialog from '../components/ApprovalActionDialog';
 import ResponsiveDialog from '../components/ResponsiveDialog';
+import ResponsiveTable from '../components/ResponsiveTable';
 import { useDeepLinkRow } from '../hooks/useDeepLinkRow';
 import { useActiveRecord } from '../hooks/useActiveRecord';
 import CommentsButton from '../components/CommentsButton';
@@ -1725,6 +1726,7 @@ export default function MaterialPurchaseRequestsPage() {
           ) : varianceItems.length === 0 ? (
             <Typography color="text.secondary" sx={{ py: 2 }}>{t('noItemsCompare')}</Typography>
           ) : (
+            <ResponsiveTable>
             <TableContainer sx={{ overflowX: 'auto' }}>
               <Table size="small">
                 <TableHead>
@@ -1741,17 +1743,17 @@ export default function MaterialPurchaseRequestsPage() {
                 <TableBody>
                   {varianceItems.map((row, i) => (
                     <TableRow key={i}>
-                      <TableCell>{row.materialName}</TableCell>
-                      <TableCell align="right">{row.requestedQty}{row.unit ? ` ${row.unit}` : ''}</TableCell>
-                      <TableCell align="right">{row.quotedQty || '—'}</TableCell>
-                      <TableCell align="right">{row.orderedQty || '—'}</TableCell>
-                      <TableCell align="right" sx={{ color: row.qtyVarianceVsRequested !== 0 ? 'warning.main' : 'success.main', fontWeight: 600 }}>
+                      <TableCell data-label={t('colMaterial')}>{row.materialName}</TableCell>
+                      <TableCell data-label={t('requested')} align="right">{row.requestedQty}{row.unit ? ` ${row.unit}` : ''}</TableCell>
+                      <TableCell data-label={t('quoted')} align="right">{row.quotedQty || '—'}</TableCell>
+                      <TableCell data-label={t('ordered')} align="right">{row.orderedQty || '—'}</TableCell>
+                      <TableCell data-label={t('qtyDeltaQuoted')} align="right" sx={{ color: row.qtyVarianceVsRequested !== 0 ? 'warning.main' : 'success.main', fontWeight: 600 }}>
                         {row.qtyVarianceVsRequested > 0 ? '+' : ''}{row.qtyVarianceVsRequested || 0}
                       </TableCell>
-                      <TableCell align="right" sx={{ color: row.qtyVarianceVsQuoted !== 0 ? 'warning.main' : 'success.main', fontWeight: 600 }}>
+                      <TableCell data-label={t('qtyDeltaOrdered')} align="right" sx={{ color: row.qtyVarianceVsQuoted !== 0 ? 'warning.main' : 'success.main', fontWeight: 600 }}>
                         {row.qtyVarianceVsQuoted > 0 ? '+' : ''}{row.qtyVarianceVsQuoted || 0}
                       </TableCell>
-                      <TableCell align="right" sx={{ color: row.rateVarianceVsQuoted !== 0 ? 'warning.main' : 'success.main', fontWeight: 600 }}>
+                      <TableCell data-label={t('rateDelta')} align="right" sx={{ color: row.rateVarianceVsQuoted !== 0 ? 'warning.main' : 'success.main', fontWeight: 600 }}>
                         {row.rateVarianceVsQuoted > 0 ? '+' : ''}₹{row.rateVarianceVsQuoted || 0}
                       </TableCell>
                     </TableRow>
@@ -1759,6 +1761,7 @@ export default function MaterialPurchaseRequestsPage() {
                 </TableBody>
               </Table>
             </TableContainer>
+            </ResponsiveTable>
           )}
         </DialogContent>
         <DialogActions>

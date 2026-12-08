@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Menu as MenuIcon,
+  MoreVert as MoreIcon,
   Dashboard as DashboardIcon,
   Business as VendorIcon,
   Event as WorkIcon,
@@ -54,6 +55,7 @@ import { useAuthStore } from '../stores/authStore';
 import { APP_MODULES, UserRole, isAdminRole, moduleForPath, type UserResponse } from '@hospital-erp/shared';
 import { canManageModuleAccess, canUseModule } from '../utils/moduleAccess';
 import { useSessionProfile } from '../hooks/useSessionProfile';
+import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
 import ApprovalPopup from './ApprovalPopup';
 import { useEditLock } from '../hooks/useEditLock';
 import { onForegroundMessage, enableNotifications, isPushSupported, getPermissionState, PUSH_DEEP_LINK_KEY } from '../config/notifications';
@@ -259,9 +261,13 @@ function getRoleLabelLocal(role: string, t: TFunction): string {
 }
 
 const DRAWER_WIDTH = 260;
+/** Phones narrower than 400px: search + assistant move into the overflow menu. */
+const NARROW = '@media (max-width:399.95px)';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  // Phone-only overflow menu for the secondary top-bar actions.
+  const [moreAnchor, setMoreAnchor] = useState<null | HTMLElement>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [nlQueryOpen, setNlQueryOpen] = useState(false);
@@ -317,6 +323,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     body: '',
   });
   const navigate = useNavigate();
+  useKeyboardAwareScroll();
   const location = useLocation();
   const { user, logout } = useAuthStore();
   // Role / module access changes made by an admin apply without signing in again.
@@ -604,7 +611,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             px: { xs: 1, sm: 3 },
             // Tighter icon buttons on phones so the avatar stays inside the bar
             // instead of being pushed off the right edge.
-            '& .MuiIconButton-root': { p: { xs: 0.5, sm: 1 }, flexShrink: 0 },
+            // 40px on phones (44px from 360px up) so the bar fits without clipping;
+            // the desktop sizing is untouched.
+            '& .MuiIconButton-root': {
+              p: { xs: 0.5, sm: 1 },
+              flexShrink: 0,
+              minWidth: { xs: 40, sm: 'auto' },
+              minHeight: { xs: 40, sm: 'auto' },
+              '@media (min-width:360px) and (max-width:599.95px)': { minWidth: 44, minHeight: 44 },
+            },
           }}
         >
           {isMobile && (
@@ -627,14 +642,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           {/* On phones the app title is dropped so the project chip gets the room. */}
           <Box sx={{ flexGrow: 1, display: { xs: 'block', sm: 'none' } }} />
           <ProjectSwitcher />
-          <Box sx={{ mr: { xs: 0.5, sm: 1 }, flexShrink: 0 }}>
+          <Box sx={{ mr: { xs: 0.5, sm: 1 }, flexShrink: 0, display: { xs: 'none', sm: 'block' } }}>
             <LanguageToggle onDark />
           </Box>
           <IconButton color="inherit" onClick={() => setNlQueryOpen(true)} title={t('shell.askErp')} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
             <AutoAwesomeIcon />
           </IconButton>
           {assistantOn && (
-            <IconButton color="inherit" onClick={() => setAssistantOpen(true)} title={tAssistant('open')} aria-label={tAssistant('open')}>
+            <IconButton color="inherit" onClick={() => setAssistantOpen(true)} title={tAssistant('open')} aria-label={tAssistant('open')} sx={{ [NARROW]: { display: 'none' } }}>
               <AssistantIcon />
             </IconButton>
           )}
@@ -645,18 +660,52 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </Badge>
             </IconButton>
           )}
-          <IconButton color="inherit" onClick={toggleColorMode} title={mode === 'dark' ? t('shell.switchToLight') : t('shell.switchToDark')}>
+          <IconButton color="inherit" onClick={toggleColorMode} title={mode === 'dark' ? t('shell.switchToLight') : t('shell.switchToDark')} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
             {mode === 'dark' ? <LightModeIcon /> : <DarkModeIcon />}
           </IconButton>
-          <IconButton color="inherit" onClick={handleManualRefresh} title={t('common.refresh')} disabled={manualRefreshing}>
+          <IconButton color="inherit" onClick={handleManualRefresh} title={t('common.refresh')} disabled={manualRefreshing} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
             {manualRefreshing ? <CircularProgress size={20} color="inherit" /> : <RefreshIcon />}
           </IconButton>
-          <IconButton color="inherit" onClick={() => setSearchOpen(true)} title={t('common.search')}>
+          <IconButton color="inherit" onClick={() => setSearchOpen(true)} title={t('common.search')} aria-label={t('common.search')} sx={{ [NARROW]: { display: 'none' } }}>
             <SearchIcon />
           </IconButton>
-          <Box sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
+          {/* Notifications stay one tap away on phones too. */}
+          <Box sx={{ display: 'inline-flex' }}>
             <NotificationBell />
           </Box>
+          {/* Phones: the less-used actions live in one overflow menu. */}
+          <IconButton
+            color="inherit"
+            onClick={(e) => setMoreAnchor(e.currentTarget)}
+            aria-label={t('common.more')}
+            title={t('common.more')}
+            sx={{ display: { xs: 'inline-flex', sm: 'none' } }}
+          >
+            <MoreIcon />
+          </IconButton>
+          <Menu anchorEl={moreAnchor} open={Boolean(moreAnchor)} onClose={() => setMoreAnchor(null)}>
+            <MenuItem sx={{ display: 'none', [NARROW]: { display: 'flex' }, minHeight: 44 }} onClick={() => { setMoreAnchor(null); setSearchOpen(true); }}>
+              <SearchIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('common.search')}
+            </MenuItem>
+            {assistantOn && (
+              <MenuItem sx={{ display: 'none', [NARROW]: { display: 'flex' }, minHeight: 44 }} onClick={() => { setMoreAnchor(null); setAssistantOpen(true); }}>
+                <AssistantIcon fontSize="small" sx={{ mr: 1.5 }} /> {tAssistant('open')}
+              </MenuItem>
+            )}
+            <MenuItem sx={{ minHeight: 44 }} onClick={() => { setMoreAnchor(null); setNlQueryOpen(true); }}>
+              <AutoAwesomeIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('shell.askErp')}
+            </MenuItem>
+            <MenuItem sx={{ minHeight: 44 }} onClick={() => { setMoreAnchor(null); toggleColorMode(); }}>
+              {mode === 'dark' ? <LightModeIcon fontSize="small" sx={{ mr: 1.5 }} /> : <DarkModeIcon fontSize="small" sx={{ mr: 1.5 }} />}
+              {mode === 'dark' ? t('shell.switchToLight') : t('shell.switchToDark')}
+            </MenuItem>
+            <MenuItem sx={{ minHeight: 44 }} disabled={manualRefreshing} onClick={() => { setMoreAnchor(null); handleManualRefresh(); }}>
+              <RefreshIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('common.refresh')}
+            </MenuItem>
+            <MenuItem sx={{ minHeight: 44, justifyContent: 'flex-start' }} disableRipple>
+              <LanguageToggle />
+            </MenuItem>
+          </Menu>
           {user && (
             <>
               <Chip
@@ -699,7 +748,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           onClose={() => setMobileOpen(false)}
           ModalProps={{ keepMounted: true }}
           sx={{
-            '& .MuiDrawer-paper': { width: DRAWER_WIDTH, boxSizing: 'border-box' },
+            '& .MuiDrawer-paper': { width: DRAWER_WIDTH, maxWidth: '85vw', boxSizing: 'border-box' },
           }}
         >
           {drawer}
@@ -722,7 +771,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           reset page state; only the header Refresh button (or app relaunch)
           reloads. overscroll-behavior-y in index.css also suppresses the
           native browser/PWA pull-refresh gesture. */}
-      <Box component="main" sx={{ flexGrow: 1, p: { xs: 1.5, sm: 2, md: 3 }, mt: 'calc(64px + env(safe-area-inset-top))', pb: 'max(12px, env(safe-area-inset-bottom))', pl: 'max(12px, env(safe-area-inset-left))', pr: 'max(12px, env(safe-area-inset-right))', width: { xs: '100%', md: 'auto' }, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
+      <Box component="main" sx={{ flexGrow: 1, p: { xs: 1.5, sm: 2, md: 3 }, mt: { xs: 'calc(56px + env(safe-area-inset-top))', sm: 'calc(64px + env(safe-area-inset-top))', '@media (max-width:599.95px) and (orientation: landscape)': 'calc(48px + env(safe-area-inset-top))' }, pb: 'max(12px, env(safe-area-inset-bottom))', pl: 'max(12px, env(safe-area-inset-left))', pr: 'max(12px, env(safe-area-inset-right))', width: { xs: '100%', md: 'auto' }, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
         {/* Mobile back button — iPhones have no hardware back gesture.
             React Router sets location.key='default' on the first entry only,
             which reliably detects in-app history (unlike window.history.length,

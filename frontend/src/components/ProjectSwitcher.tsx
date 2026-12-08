@@ -46,7 +46,7 @@ export default function ProjectSwitcher() {
         sx={{
           mr: { xs: 0.5, sm: 1 },
           minWidth: 0,
-          flexShrink: 1,
+          flexShrink: { xs: 1, sm: 0 },
           maxWidth: { xs: 'calc(100vw - 230px)', sm: 220 },
           bgcolor: 'rgba(255,255,255,0.18)',
           color: 'inherit',

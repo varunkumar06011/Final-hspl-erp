@@ -379,7 +379,7 @@ function ItemEditor({
               {data.prices.vendors.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">{t('noPrices')}</Typography>
               ) : (
-                <Table size="small">
+                <Box sx={{ overflowX: "auto" }}><Table size="small">
                   <TableHead>
                     <TableRow>
                       <TableCell>{t('colVendor')}</TableCell>
@@ -400,7 +400,7 @@ function ItemEditor({
                       </TableRow>
                     ))}
                   </TableBody>
-                </Table>
+                </Table></Box>
               )}
               <Typography variant="caption" color="text.secondary">{t('pricesNoSpecHint')}</Typography>
             </Box>

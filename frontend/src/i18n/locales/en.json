@@ -230,6 +230,7 @@
     "digitallySigned": "Digitally signed"
   },
   "common": {
+    "more": "More",
     "logout": "Logout",
     "refresh": "Refresh",
     "search": "Search (Ctrl+K)",

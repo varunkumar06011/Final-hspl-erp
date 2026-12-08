@@ -169,7 +169,7 @@ export default function ActivityLogPage() {
             const newV = detailItem.details!.newValue as Record<string, unknown> | null;
             if (detailItem.action === 'UPDATE' && oldV && newV && typeof oldV === 'object' && typeof newV === 'object') {
               return (
-                <Table size="small">
+                <Box sx={{ overflowX: "auto" }}><Table size="small">
                   <TableHead>
                     <TableRow>
                       <TableCell sx={{ fontWeight: 600 }}>{tr('field')}</TableCell>
@@ -192,7 +192,7 @@ export default function ActivityLogPage() {
                         );
                       })}
                   </TableBody>
-                </Table>
+                </Table></Box>
               );
             }
             if (!oldV && !newV) return <Typography color="text.secondary">{tr('noData')}</Typography>;

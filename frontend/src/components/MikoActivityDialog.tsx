@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+import ResponsiveDialog from './ResponsiveDialog';
 import {
   Alert,
   Box,
   Button,
   Chip,
   CircularProgress,
-  Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -104,7 +104,7 @@ export default function MikoActivityDialog({ open, onClose }: Props) {
   };
 
   return (
-    <Dialog
+    <ResponsiveDialog hideCloseButton
       open={open}
       onClose={onClose}
       fullWidth
@@ -190,6 +190,6 @@ export default function MikoActivityDialog({ open, onClose }: Props) {
           )}
         </Box>
       </DialogContent>
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
