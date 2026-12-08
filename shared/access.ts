@@ -90,6 +90,8 @@ export const APP_MODULES: readonly AppModule[] = [
   { key: 'addInventory', label: 'Add Inventory', section: 'Site Operations', path: '/add-inventory', permission: Permission.ADD_INVENTORY, grants: [Permission.ADD_INVENTORY], apiPrefixes: ['/inventory-intake'] },
   { key: 'assets', label: 'Assets', section: 'Site Operations', path: '/assets', permission: Permission.MANAGE_INVENTORY, defaultFor: (role) => !adminOrAccountant(role), grants: [Permission.MANAGE_INVENTORY], apiPrefixes: ['/assets'] },
   { key: 'labour', label: 'Attendance', section: 'Site Operations', path: '/labour', permission: Permission.MANAGE_LABOUR, defaultFor: (role) => !adminOrAccountant(role), grants: [Permission.MANAGE_LABOUR], apiPrefixes: ['/labour'] },
+  // Words only: what happened at site, day by day, read from the Site Photos descriptions.
+  { key: 'constructionProgress', label: 'Construction Progress', section: 'Site Operations', path: '/construction-progress', grants: [], apiPrefixes: [] },
   { key: 'photos', label: 'Site Photos', section: 'Site Operations', path: '/photos', permission: Permission.UPLOAD_PHOTOS, grants: [Permission.UPLOAD_PHOTOS], apiPrefixes: ['/photos'] },
   { key: 'issues', label: 'Issues', section: 'Site Operations', path: '/issues', permission: Permission.MANAGE_ISSUES, grants: [Permission.MANAGE_ISSUES], apiPrefixes: ['/issues'] },
   { key: 'inspections', label: 'Inspections', section: 'Site Operations', path: '/inspections', permission: Permission.MANAGE_INSPECTIONS, defaultFor: (role) => !adminOrAccountant(role), grants: [Permission.MANAGE_INSPECTIONS], apiPrefixes: ['/inspections'] },

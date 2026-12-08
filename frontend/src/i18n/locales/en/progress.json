@@ -1,0 +1,15 @@
+{
+  "title": "Construction Progress",
+  "todayTitle": "Today's work ({{date}})",
+  "noToday": "No update added today yet",
+  "lastReported": "Last reported work: {{date}} ({{when}})",
+  "yesterdayTitle": "Yesterday's work ({{date}})",
+  "noYesterday": "No update was added for yesterday",
+  "soFar": "Work done so far",
+  "inShort": "All work till now, in short",
+  "startedOn": "Updates from {{date}}. Days with work reported: {{count}}",
+  "yesterdayWord": "yesterday",
+  "daysAgo": "{{count}} days ago",
+  "nothing": "No work has been reported yet. Add a photo with a description on Site Photos.",
+  "withoutText": "Photos without a description, not shown here: {{count}}"
+}

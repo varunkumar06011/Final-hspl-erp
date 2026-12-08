@@ -1040,6 +1040,14 @@ export const createPhotoSchema = z.object({
     tag: z.nativeEnum(PhotoTag).default(PhotoTag.DURING),
   }),
 });
+/** Correcting a photo after upload: its words and the day the work was done. */
+export const updatePhotoSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: z.object({
+    caption: nonEmptyText(500),
+    takenAt: dateStr.optional(),
+  }),
+});
 export const listPhotosSchema = z.object({
   query: pagination.extend({ phaseId: uuid.optional(), tag: z.nativeEnum(PhotoTag).optional() }),
 });
