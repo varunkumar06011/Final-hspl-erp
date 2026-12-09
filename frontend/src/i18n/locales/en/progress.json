@@ -11,5 +11,19 @@
   "yesterdayWord": "yesterday",
   "daysAgo": "{{count}} days ago",
   "nothing": "No work has been reported yet. Add a photo with a description on Site Photos.",
-  "withoutText": "Photos without a description, not shown here: {{count}}"
+  "withoutText": "Photos without a description, not shown here: {{count}}",
+  "aiTitle": "AI: where is the work?",
+  "aiAsk": "Ask AI",
+  "aiUpdate": "Update",
+  "aiUpdating": "Reading…",
+  "aiHint": "Press \"Ask AI\". It reads the descriptions of the site photos and tells where the construction is and what usually comes next.",
+  "aiNoNotes": "Add photos with a description on Site Photos first. The AI reads those words.",
+  "aiNotConfigured": "The AI is not switched on for this server yet.",
+  "aiStale": "New photo updates came after this answer. Press Update to include them.",
+  "aiStage": "Now: {{stage}}",
+  "aiDone": "Done",
+  "aiNow": "Going on now",
+  "aiNext": "Usually comes next",
+  "aiWatch": "Worth a look",
+  "aiFooter": "Updated {{when}}. Read from {{count}} photo notes. This is the AI's guess from the written descriptions, not the official work plan."
 }
