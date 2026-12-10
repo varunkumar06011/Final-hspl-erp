@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+﻿import { useRef, useState } from 'react';
 import CommentsButton from '../components/CommentsButton';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -43,7 +43,7 @@ import {
   PlaylistAddCheck as EntriesIcon,
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { InventoryTxnType, InventoryItemType, CatalogItemKind } from '@hospital-erp/shared';
+import { InventoryTxnType, InventoryItemType, CatalogItemKind, guessItemType, GUESSED_CATEGORIES } from '@hospital-erp/shared';
 import MaterialAutocomplete, { useMaterialCatalog } from '../components/MaterialAutocomplete';
 import { enumToOptions, enumLabel, formatIndianNumber, formatCurrency } from '../utils/enumOptions';
 import api, { extractErrorMessage } from '../config/api';
@@ -60,6 +60,8 @@ import StockEntriesTab from '../components/inventory/StockEntriesTab';
 import { useTranslation } from 'react-i18next';
 import FilePicker from '../components/FilePicker';
 import { useCreateReview } from '../components/CreateReview';
+const CATEGORY_OPTIONS = GUESSED_CATEGORIES.map((c) => ({ value: c, label: c }));
+
 export default function InventoryPage() {
   const { t: tr } = useTranslation('inventory');
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -206,7 +208,19 @@ export default function InventoryPage() {
   const rows = data?.data ?? [];
   const pagination = data?.pagination ?? { page: 1, pageSize: 20, total: 0, totalPages: 0 };
 
+  // Asset / consumable and category follow the name until the person picks them.
+  const picked = useRef({ type: false, category: false });
+  const withGuess = (next: Record<string, unknown>) => {
+    const guess = guessItemType(String(next.name ?? ''));
+    return {
+      ...next,
+      ...(picked.current.type ? {} : { itemType: guess?.itemType ?? InventoryItemType.CONSUMABLE }),
+      ...(picked.current.category ? {} : { category: guess?.category ?? '' }),
+    };
+  };
+
   const openCreate = () => {
+    picked.current = { type: false, category: false };
     setForm({ name: '', unit: 'nos', itemType: InventoryItemType.CONSUMABLE, currentStock: 0, minStockLevel: 0 });
     setEditing(null);
     setError('');
@@ -523,22 +537,22 @@ export default function InventoryPage() {
                 label={tr('name')}
                 value={String(form.name ?? '')}
                 catalog={materialCatalog}
-                onTyped={(name) => setForm({ ...form, name })}
-                onPicked={(m) => setForm({ ...form, name: m.materialName, unit: form.unit || m.unit || form.unit })}
+                onTyped={(name) => setForm(withGuess({ ...form, name }))}
+                onPicked={(m) => setForm(withGuess({ ...form, name: m.materialName, unit: form.unit || m.unit || form.unit }))}
                 sx={{ minWidth: 0 }}
               />
             )}
             <TextField label={tr('sku')} value={form.sku ?? ''} onChange={(e) => setForm({ ...form, sku: e.target.value })} fullWidth size="small" />
-            <CreatableSelect label={tr('category')} value={String(form.category ?? '')} onChange={(v) => setForm({ ...form, category: v })} dropdownType="INVENTORY_CATEGORY" />
+            <CreatableSelect label={tr('category')} value={String(form.category ?? '')} onChange={(v) => { picked.current.category = true; setForm({ ...form, category: v }); }} dropdownType="INVENTORY_CATEGORY" staticOptions={CATEGORY_OPTIONS} />
             <TextField
               select
               label={tr('itemType')}
               value={String(form.itemType ?? InventoryItemType.CONSUMABLE)}
-              onChange={(e) => setForm({ ...form, itemType: e.target.value })}
+              onChange={(e) => { picked.current.type = true; setForm({ ...form, itemType: e.target.value }); }}
               fullWidth
               size="small"
               required
-              helperText={editing ? tr('typeHelp') : undefined}
+              helperText={editing ? tr('typeHelp') : guessItemType(String(form.name ?? '')) && !picked.current.type ? tr('typeGuessed') : undefined}
             >
               <MenuItem value={InventoryItemType.CONSUMABLE}>{tr('consumableNote')}</MenuItem>
               <MenuItem value={InventoryItemType.ASSET}>Asset — durable equipment with individual unit tracking + QR</MenuItem>

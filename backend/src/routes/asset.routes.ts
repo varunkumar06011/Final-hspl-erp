@@ -123,8 +123,25 @@ router.get(
         prisma.asset.count({ where }),
       ]);
 
+      // Which one of its item each unit is (1st, 2nd...), whatever the page or filter: for "Ventilator - ICU - 01".
+      const itemIds = [...new Set(data.map((a) => a.inventoryItemId))];
+      const siblings = itemIds.length
+        ? await prisma.asset.findMany({
+            where: { projectId, inventoryItemId: { in: itemIds } },
+            select: { id: true, inventoryItemId: true },
+            orderBy: { assetId: 'asc' },
+          })
+        : [];
+      const counts = new Map<string, number>();
+      const unitNos = new Map<string, number>();
+      for (const s of siblings) {
+        const n = (counts.get(s.inventoryItemId) ?? 0) + 1;
+        counts.set(s.inventoryItemId, n);
+        unitNos.set(s.id, n);
+      }
+
       res.json({
-        data,
+        data: data.map((a) => ({ ...a, unitNo: unitNos.get(a.id) ?? null })),
         pagination: { page: Number(page), pageSize: Number(pageSize), total, totalPages: Math.ceil(total / Number(pageSize)) },
       });
     } catch (error) {
