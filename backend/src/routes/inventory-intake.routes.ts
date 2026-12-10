@@ -7,7 +7,7 @@
  * the Inventory page at once.
  */
 import { Router, Response, NextFunction } from 'express';
-import { InventoryItemType, Permission, StockSourceType, createInventoryIntakeSchema } from '@hospital-erp/shared';
+import { InventoryItemType, Permission, StockSourceType, createInventoryIntakeSchema, guessItemType } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
@@ -62,7 +62,11 @@ router.post(
           });
           return;
         }
-        const itemType = (existing?.itemType as InventoryItemType | undefined) ?? InventoryItemType.CONSUMABLE;
+        // The person typing it is not asked: a known item keeps its type, a new one is guessed from the name.
+        const itemType = (existing?.itemType as InventoryItemType | undefined)
+          ?? (guessItemType(line.materialName)?.itemType === InventoryItemType.ASSET && Number.isInteger(line.quantity)
+            ? InventoryItemType.ASSET
+            : InventoryItemType.CONSUMABLE);
         if (itemType === InventoryItemType.ASSET && line.quantity !== Math.floor(line.quantity)) {
           res.status(400).json({ error: `${line.materialName} needs a whole-number quantity` });
           return;

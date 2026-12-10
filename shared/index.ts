@@ -9,3 +9,4 @@ export * from './fuzzy.js';
 export * from './catalog.js';
 export * from './hours.js';
 export * from './payment-match.js';
+export * from './assets.js';

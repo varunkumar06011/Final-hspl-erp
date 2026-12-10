@@ -1,5 +1,5 @@
 import { Router, Response, NextFunction } from 'express';
-import { isUmbrellaContract, GoodsReceiptStatus, Permission, AuditAction, InspectionStatus, InventoryItemType, AssetStatus, AssetMovementType, GatePassStatus, VoucherType, LedgerGroup, GST_LEDGER_NAMES, findLine, lineLabel, CatalogItemKind } from '@hospital-erp/shared';
+import { isUmbrellaContract, GoodsReceiptStatus, Permission, AuditAction, InspectionStatus, InventoryItemType, AssetStatus, AssetMovementType, GatePassStatus, VoucherType, LedgerGroup, GST_LEDGER_NAMES, findLine, lineLabel, CatalogItemKind, guessItemType } from '@hospital-erp/shared';
 import {
   createGoodsReceiptSchema,
   inspectGoodsReceiptSchema,
@@ -8,7 +8,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { EXCLUDE_PART_POS } from '../services/part-po.service';
 import { prisma } from '../config/prisma';
-import { findInventoryItemForMaterial, materialCodeForName } from '../services/inventory-match.service';
+import { findInventoryItemForMaterial, materialCodeForName, suggestItemType } from '../services/inventory-match.service';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
 import { validateMiddleware } from '../middleware/validate';
@@ -357,6 +357,17 @@ router.post(
         }
       }
 
+      // Pre-fill asset / consumable for the inspector, who can still change it.
+      const suggestedTypes = new Map<unknown, InventoryItemType>();
+      for (const item of deliveredItems) {
+        suggestedTypes.set(item, (await suggestItemType(prisma, projectId, {
+          materialName: poLineFor(item)?.materialName ?? item.materialName,
+          quantity: Number(item.deliveredQty),
+          itemId: poLineFor(item)?.itemId,
+          specification: poLineFor(item)?.specification,
+        })) as InventoryItemType);
+      }
+
       const receiptNumber = await generateReceiptNumber(projectId);
       const receipt = await prisma.goodsReceipt.create({
         data: {
@@ -375,7 +386,7 @@ router.post(
               specification: poLineFor(item)?.specification ?? null,
               unit: item.unit || poLineFor(item)?.unit || null,
               deliveredQty: item.deliveredQty,
-              itemType: InventoryItemType.CONSUMABLE,
+              itemType: suggestedTypes.get(item) ?? InventoryItemType.CONSUMABLE,
             })),
           },
         },
@@ -609,7 +620,7 @@ router.post(
                 materialCode: catalogItem?.code ?? (await materialCodeForName(tx, projectId, line.materialName)),
                 catalogItemId: link.itemId,
                 specification: link.specification,
-                category: autoCategory,
+                category: guessItemType(line.materialName)?.category ?? autoCategory,
                 unit: line.unit || 'nos',
                 itemType: lineItemType,
                 currentStock: 0,

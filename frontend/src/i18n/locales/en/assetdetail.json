@@ -124,5 +124,27 @@
   "printingN": "Printing {{n}} tag(s). Use your browser's print dialog (Ctrl+P) and select A4 paper.",
   "showingN": "Showing all {{n}} assets. Use your browser's print dialog (Ctrl+P) and select A4 paper.",
   "setupTitle": "Set up Asset — {{name}}",
-  "editTitle": "Edit Asset Details — {{id}}"
+  "editTitle": "Edit Asset Details — {{id}}",
+  "lifeHistory": "Life history",
+  "countedFrom": "Counted from (purchase date)",
+  "event": {
+    "PURCHASED": "Bought",
+    "RECEIVED": "Delivered",
+    "ADDED": "Added to asset register",
+    "ISSUED": "Issued",
+    "RETURNED": "Returned",
+    "RELOCATED": "Moved",
+    "REPAIR_SENT": "Sent for repair",
+    "REPAIR_DONE": "Back from repair",
+    "RETIRED": "Retired",
+    "WARRANTY_END": "Warranty ended",
+    "WARRANTY_END_upcoming": "Warranty ends",
+    "AMC_END": "AMC ended",
+    "AMC_END_upcoming": "AMC ends"
+  },
+  "usage": "Usage",
+  "boughtAgo": "Days since bought",
+  "inUse": "Days in use (issued, without repairs)",
+  "days_one": "{{count}} day",
+  "days_other": "{{count}} days"
 }

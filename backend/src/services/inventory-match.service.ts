@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { catalogSpecKey, fuzzyScore, lineLabel } from '@hospital-erp/shared';
+import { guessItemType, catalogSpecKey, fuzzyScore, lineLabel } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -196,4 +196,37 @@ export async function mergeInventoryItems(projectId: string, sourceId: string, t
       },
     };
   });
+}
+
+/**
+ * Asset or consumable for a line that is not typed by a person: the type the stock item
+ * already has (they must agree when posting), else a guess from the name. Only a whole
+ * quantity can be an asset, and any doubt or lookup problem means consumable.
+ * Read-only: unlike findInventoryItemForMaterial it never links or re-codes an item.
+ */
+export async function suggestItemType(
+  db: Db,
+  projectId: string,
+  line: { materialName: string; quantity: number; itemId?: string | null; specification?: string | null },
+): Promise<'ASSET' | 'CONSUMABLE'> {
+  try {
+    const names = [line.materialName.trim(), lineLabel({ materialName: line.materialName, specification: line.specification })];
+    const existing = await db.inventoryItem.findFirst({
+      where: {
+        projectId,
+        deletedAt: null,
+        OR: [
+          ...(line.itemId ? [{ catalogItemId: line.itemId }] : []),
+          ...names.map((name) => ({ name: { equals: name, mode: 'insensitive' as const } })),
+          { aliases: { has: normalizeMaterialName(line.materialName) } },
+        ],
+      },
+      select: { itemType: true },
+    });
+    if (existing) return existing.itemType === 'ASSET' ? 'ASSET' : 'CONSUMABLE';
+  } catch {
+    return 'CONSUMABLE';
+  }
+  const guess = guessItemType(line.materialName);
+  return guess?.itemType === 'ASSET' && Number.isInteger(line.quantity) ? 'ASSET' : 'CONSUMABLE';
 }
