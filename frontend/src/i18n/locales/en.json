@@ -573,6 +573,7 @@
   },
   "newMaterialHint": "New material. It will get a new code.",
   "optimistic": {
-    "notSaved": "Not saved: {{error}} Your change was undone."
+    "notSaved": "Not saved: {{error}} Your change was undone.",
+    "retry": "Retry"
   }
 }
