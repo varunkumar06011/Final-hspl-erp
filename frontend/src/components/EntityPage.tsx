@@ -205,9 +205,10 @@ export default function EntityPage({
   });
 
   const updateMutation = useMutation({
-    mutationFn: async ({ id, payload }: { id: string; payload: Record<string, unknown> }) => {
+    mutationFn: async ({ id, payload, openedAt }: { id: string; payload: Record<string, unknown>; openedAt?: string }) => {
       const body = buildPayload ? buildPayload(payload) : payload;
-      const response = await api.patch(`${endpoint}/${id}`, body);
+      // Refuse (409 STALE_EDIT) instead of overwriting a save made by someone else since this row was opened.
+      const response = await api.patch(`${endpoint}/${id}`, body, openedAt ? { headers: { 'x-expected-updated-at': openedAt } } : undefined);
       return response.data;
     },
     onMutate: ({ id, payload }) => {
@@ -299,7 +300,7 @@ export default function EntityPage({
 
     setError('');
     if (editing) {
-      updateMutation.mutate({ id: editing.id as string, payload: form });
+      updateMutation.mutate({ id: editing.id as string, payload: form, openedAt: (editing as { updatedAt?: string }).updatedAt });
     } else {
       review(() => createMutation.mutate(form));
     }

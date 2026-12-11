@@ -1,3 +1,4 @@
+import { rejectIfStale } from '../utils/staleEdit';
 import { Router, Response, NextFunction } from 'express';
 import {
   Permission,
@@ -1076,6 +1077,7 @@ router.patch(
         res.status(404).json({ error: 'Voucher not found' });
         return;
       }
+      if (rejectIfStale(req, res, 'voucher', voucher.updatedAt)) return;
       if (voucher.status !== 'POSTED') {
         res.status(400).json({ error: `Cannot edit a ${voucher.status} voucher` });
         return;

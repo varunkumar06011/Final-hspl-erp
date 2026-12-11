@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from 'express';
 import { ZodSchema } from 'zod';
 import { Prisma } from '@prisma/client';
+import { rejectIfStale } from './staleEdit';
 import { prisma } from '../config/prisma';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
@@ -239,6 +240,9 @@ export function createCrudRouter(config: CrudConfig): Router {
           res.status(404).json({ error: `${config.entityType} not found` });
           return;
         }
+
+        // Stale-edit guard (opt-in): see utils/staleEdit.ts.
+        if (rejectIfStale(req, res, config.entityType.toLowerCase().replace(/_/g, ' '), (existing as { updatedAt?: Date | null }).updatedAt)) return;
 
         let updateData: Record<string, unknown> = req.body;
         if (config.transformUpdate) {

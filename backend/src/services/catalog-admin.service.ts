@@ -101,6 +101,13 @@ export async function renameCatalogItem(
     await rewriteLines(prisma, { itemId: id }, { materialName: name, materialCode: code });
     await relabelInventory(id, { id, name, code });
   }
+  // Unit and category are master data too: every stock row of this item shows the same ones.
+  if (input.unit !== undefined && updated.unit) {
+    await prisma.inventoryItem.updateMany({ where: { catalogItemId: id, deletedAt: null, unit: { not: updated.unit } }, data: { unit: updated.unit } });
+  }
+  if (input.category !== undefined) {
+    await prisma.inventoryItem.updateMany({ where: { catalogItemId: id, deletedAt: null }, data: { category: updated.category } });
+  }
   return updated;
 }
 

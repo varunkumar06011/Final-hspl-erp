@@ -56,6 +56,7 @@ import { useAuthStore } from '../stores/authStore';
 import { APP_MODULES, UserRole, isAdminRole, moduleForPath, type UserResponse } from '@hospital-erp/shared';
 import { canManageModuleAccess, canUseModule } from '../utils/moduleAccess';
 import { useSessionProfile } from '../hooks/useSessionProfile';
+import { useDataSync } from '../hooks/useDataSync';
 import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
 import ApprovalPopup from './ApprovalPopup';
 import { useEditLock } from '../hooks/useEditLock';
@@ -331,6 +332,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuthStore();
   // Role / module access changes made by an admin apply without signing in again.
   useSessionProfile();
+  useDataSync();
   // Supervisors cannot edit existing records: hide every Edit control (see hooks/useEditLock.ts).
   const editLocked = useEditLock();
   useEffect(() => {

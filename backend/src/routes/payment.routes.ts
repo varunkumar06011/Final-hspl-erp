@@ -25,7 +25,7 @@ import { postVoucher, generateVoucherNumber } from './voucher.routes';
 import { ensureVendorLedger, ensureBankLedger, ensureCashLedger, findLedgerByName } from './ledger.routes';
 import { getInvoicePaymentSummary, recalcInvoicePaymentStatus } from '../services/invoice-payment.service';
 import multer from 'multer';
-import { chainDescription } from '../services/description-sync.service';
+import { chainDescription, syncChainDescription } from '../services/description-sync.service';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
@@ -707,6 +707,14 @@ router.patch(
 
       await prisma.$transaction(async (tx) => {
         await tx.paymentRequest.update({ where: { id: pr.id }, data });
+
+        // A purchase payment (invoice / advance) shares its description with the request, quotations,
+        // PO and the other payments of that purchase: editing it here edits it for all of them.
+        // Expenses have no purchase behind them, so theirs stays their own.
+        if (description !== undefined && (pr.type === 'INVOICE' || pr.type === 'ADVANCE')) {
+          const poId = pr.poId ?? (pr.invoiceId ? (await tx.vendorInvoice.findUnique({ where: { id: pr.invoiceId }, select: { poId: true } }))?.poId : null);
+          if (poId) await syncChainDescription({ poId }, data.description as string | null, tx as any);
+        }
 
         // Propagate into each posted payment + its voucher so ledgers,
         // account balances and budget heads reflect the correction.

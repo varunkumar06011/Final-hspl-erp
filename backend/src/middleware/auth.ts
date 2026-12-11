@@ -12,6 +12,7 @@ import {
 import type { User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import { isProjectUsable } from '../services/project.service';
+import { enterSyncContext } from '../services/data-sync/context';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
@@ -124,6 +125,8 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  */
 function passModuleGuard(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   const user = req.user;
+  // Attribute every database write of this request to its project and user (data sync).
+  if (user) enterSyncContext({ projectId: user.projectId, userId: user.id });
   const url = req.originalUrl || req.url;
   if (user && url && req.method && !READ_METHODS.has(req.method)) {
     const apiPath = url.split('?')[0].replace(/^\/api(?=\/)/, '');

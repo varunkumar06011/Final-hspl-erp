@@ -148,6 +148,8 @@ interface ApprovalStep {
 
 interface PORow {
   id: string;
+  /** When the record was last saved; sent back on edit so a save over someone else's change is refused. */
+  updatedAt?: string;
   poNumber: string;
   vendorId: string;
   vendor: { id: string; name: string; vendorCode: string; phone?: string; address?: string };
@@ -578,8 +580,8 @@ export default function PurchaseOrdersPage() {
   });
 
   const updateNotesMutation = useMutation({
-    mutationFn: async ({ id, notes, referredBy }: { id: string; notes: string; referredBy: string }) => {
-      const response = await api.patch(`/purchase-orders/${id}`, { notes, referredBy });
+    mutationFn: async ({ id, notes, referredBy, updatedAt }: { id: string; notes: string; referredBy: string; updatedAt?: string }) => {
+      const response = await api.patch(`/purchase-orders/${id}`, { notes, referredBy }, updatedAt ? { headers: { 'x-expected-updated-at': updatedAt } } : undefined);
       return response.data;
     },
     onSuccess: () => {
@@ -1866,7 +1868,7 @@ export default function PurchaseOrdersPage() {
           <Button
             variant="contained"
             disabled={updateNotesMutation.isPending}
-            onClick={() => notesEditRow && updateNotesMutation.mutate({ id: notesEditRow.id, notes: notesEditValue.trim(), referredBy: referredByEditValue.trim() })}
+            onClick={() => notesEditRow && updateNotesMutation.mutate({ id: notesEditRow.id, notes: notesEditValue.trim(), referredBy: referredByEditValue.trim(), updatedAt: notesEditRow.updatedAt })}
           >
             {updateNotesMutation.isPending ? <CircularProgress size={20} /> : t('save')}
           </Button>
@@ -2436,7 +2438,7 @@ function EditPODialog({ row, onClose, onSuccess }: { row: PORow | null; onClose:
           gstRate: Number(i.gstRate),
         })),
         editReason: editReason.trim(),
-      });
+      }, row!.updatedAt ? { headers: { 'x-expected-updated-at': row!.updatedAt } } : undefined);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/pos'] });
@@ -2767,7 +2769,7 @@ function EditUnapprovedPODialog({ row, onClose, onSuccess }: { row: PORow | null
           unitPrice: Number(i.unitPrice),
           gstRate: Number(i.gstRate),
         })),
-      });
+      }, row!.updatedAt ? { headers: { 'x-expected-updated-at': row!.updatedAt } } : undefined);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/pos'] });

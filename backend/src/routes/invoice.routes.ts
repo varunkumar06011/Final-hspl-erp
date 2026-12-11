@@ -1,3 +1,4 @@
+import { rejectIfStale } from '../utils/staleEdit';
 import { checkInvoiceDuplicate } from '../services/duplicate.service';
 import { Router, Response, NextFunction } from 'express';
 import { isUmbrellaContract, Permission, AuditAction, InvoiceVerificationStatus, PaymentStatus, StockStatus, UserRole, GoodsReceiptStatus, getRequiredApproverCount, isAdminRole } from '@hospital-erp/shared';
@@ -496,6 +497,7 @@ router.patch(
         res.status(404).json({ error: 'Invoice not found' });
         return;
       }
+      if (rejectIfStale(req, res, 'invoice', existing.updatedAt)) return;
       if (existing.verificationStatus === InvoiceVerificationStatus.VERIFIED) {
         res.status(400).json({ error: 'Cannot edit a verified invoice' });
         return;
