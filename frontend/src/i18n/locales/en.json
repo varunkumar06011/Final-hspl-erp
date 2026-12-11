@@ -3,6 +3,8 @@
     "label": "Language"
   },
   "enums": {
+    "UNPAID": "Unpaid",
+    "VOUCHERS": "Vouchers",
     "PLANNED": "Planned",
     "ACTIVE": "Active",
     "ON_HOLD": "On Hold",

@@ -87,6 +87,7 @@ const LabourPage = lazyWithRetry(() => import('./pages/LabourPage'));
 const SettingsPage = lazyWithRetry(() => import('./pages/SettingsPage'));
 const UsersPage = lazyWithRetry(() => import('./pages/UsersPage'));
 const DuplicatesPage = lazyWithRetry(() => import('./pages/DuplicatesPage'));
+const DuplicateBillsPage = lazyWithRetry(() => import('./pages/DuplicateBillsPage'));
 const ProjectsPage = lazyWithRetry(() => import('./pages/ProjectsPage'));
 const InwardFundsPage = lazyWithRetry(() => import('./pages/InwardFundsPage'));
 const ExpenditurePage = lazyWithRetry(() => import('./pages/ExpenditurePage'));
@@ -161,6 +162,7 @@ const ROUTES = [
   { path: '/activity-log', element: <ActivityLogPage /> },
   { path: '/users', element: <UsersPage /> },
   { path: '/duplicates', element: <DuplicatesPage /> },
+  { path: '/duplicate-bills', element: <DuplicateBillsPage /> },
   { path: '/projects', element: <ProjectsPage /> },
   // Admin 1 / Admin 2 only (the page and its API check it)
   { path: '/module-access', element: <ModuleAccessPage /> },

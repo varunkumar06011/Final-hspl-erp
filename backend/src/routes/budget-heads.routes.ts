@@ -247,10 +247,16 @@ router.post(
           // Subtract payments already made against this PO (advance/invoice
           // payments release the commitment as money leaves the bank).
           const poPayments = await tx.payment.aggregate({
-            where: { budgetHeadId: head.id, paymentRequest: { poId: po.id, deletedAt: null } },
+            where: { budgetHeadId: head.id, status: { not: 'CANCELLED' }, paymentRequest: { poId: po.id, deletedAt: null } },
             _sum: { amount: true },
           });
           committed -= Number(poPayments._sum.amount) || 0;
+          // Voucher payments against this PO's payable release the commitment too.
+          const viaVouchers = await tx.paymentAllocation.aggregate({
+            where: { poId: po.id, budgetHeadId: head.id, budgetPosted: true, paymentRequest: { status: 'PAID', deletedAt: null } },
+            _sum: { amount: true },
+          });
+          committed -= Number(viaVouchers._sum.amount) || 0;
         }
         committed = Math.max(0, committed);
 
@@ -523,6 +529,7 @@ router.get(
       const payments = await prisma.payment.findMany({
         where: {
           budgetHeadId,
+          status: { not: 'CANCELLED' },
           paymentRequest: { deletedAt: null },
         },
         select: {

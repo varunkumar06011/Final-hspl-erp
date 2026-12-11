@@ -39,6 +39,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { POPaymentType, SITE_BILL_LIMIT, isAdminRole, canOverrideApprovals, SiteBillPaymentMode, CatalogItemKind } from '@hospital-erp/shared';
+import { DuplicateBillAlert, useDuplicateCheck } from '../components/DuplicateBill';
 import api, { extractErrorMessage } from '../config/api';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import ResponsiveDialog from '../components/ResponsiveDialog';
@@ -364,6 +365,7 @@ function AddBillDialog({ open, onClose, bill }: { open: boolean; onClose: () => 
   );
   const [files, setFiles] = useState<File[]>([]);
   const [voucherNumber, setVoucherNumber] = useState(bill?.voucherNumber ?? '');
+  const [billNumber, setBillNumber] = useState('');
   // Number written on the bill before it is photographed (mandatory for a new bill).
   const [proofNumber, setProofNumber] = useState('');
   const [budgetHeadId, setBudgetHeadId] = useState(bill?.budgetHead?.id ?? '');
@@ -398,6 +400,14 @@ function AddBillDialog({ open, onClose, bill }: { open: boolean; onClose: () => 
       return [...prev, f];
     });
 
+  const { t: td } = useTranslation('dupbills');
+  const duplicate = useDuplicateCheck(
+    { sourceType: 'SITE_BILL', sourceId: bill?.id, shopName, billNumber, billDate, amount: total, files },
+    true,
+  );
+  const duplicateLevel = duplicate.result?.level ?? 'NONE';
+  const reviewHeader = duplicateLevel === 'SUSPECTED' ? { 'x-duplicate-review': 'request' } : {};
+
   const review = useCreateReview();
   const save = useMutation({
     mutationFn: async (addAnother: boolean) => {
@@ -417,8 +427,9 @@ function AddBillDialog({ open, onClose, bill }: { open: boolean; onClose: () => 
       if (budgetHeadId) form.append('budgetHeadId', budgetHeadId);
       files.forEach((f) => form.append('files', f));
       if (voucherNumber.trim()) form.append('voucherNumber', voucherNumber.trim());
-      if (bill) await api.put(`/site-bills/${bill.id}`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
-      else await api.post('/site-bills', form, { headers: { 'Content-Type': 'multipart/form-data', ...proofHeaders(proofNumber) } });
+      if (billNumber.trim()) form.append('billNumber', billNumber.trim());
+      if (bill) await api.put(`/site-bills/${bill.id}`, form, { headers: { 'Content-Type': 'multipart/form-data', ...reviewHeader } });
+      else await api.post('/site-bills', form, { headers: { 'Content-Type': 'multipart/form-data', ...reviewHeader, ...proofHeaders(proofNumber) } });
       return addAnother;
     },
     onSuccess: (addAnother) => {
@@ -451,6 +462,7 @@ function AddBillDialog({ open, onClose, bill }: { open: boolean; onClose: () => 
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '180px 1fr' }, gap: 2 }}>
           <TextField type="date" size="small" label={t('billDate')} value={billDate} onChange={(e) => setBillDate(e.target.value)} InputLabelProps={{ shrink: true }} required />
           <TextField size="small" label={t('shopName')} value={shopName} onChange={(e) => setShopName(e.target.value)} required />
+          <TextField size="small" label={td('billNumber')} value={billNumber} onChange={(e) => setBillNumber(e.target.value)} />
         </Box>
         <Box>
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5 }}>{t('howPaid')}</Typography>
@@ -530,12 +542,13 @@ function AddBillDialog({ open, onClose, bill }: { open: boolean; onClose: () => 
             </Box>
           )}
         </Box>
+        <DuplicateBillAlert result={duplicate.result} />
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
         <Button onClick={close}>{t('cancel')}</Button>
-        {!bill && <Button disabled={!canSave || save.isPending} onClick={() => review(() => save.mutate(true))}>{t('saveAddAnother')}</Button>}
-        <Button variant="contained" disabled={!canSave || save.isPending} onClick={() => review(() => save.mutate(false))}>
-          {save.isPending ? <CircularProgress size={20} /> : bill ? t('saveChanges') : t('saveBill')}
+        {!bill && <Button disabled={!canSave || save.isPending || duplicateLevel === 'CONFIRMED'} onClick={() => review(() => save.mutate(true))}>{t('saveAddAnother')}</Button>}
+        <Button variant="contained" disabled={!canSave || save.isPending || duplicateLevel === 'CONFIRMED'} color={duplicateLevel === 'SUSPECTED' ? 'warning' : 'primary'} onClick={() => review(() => save.mutate(false))}>
+          {save.isPending ? <CircularProgress size={20} /> : duplicateLevel === 'SUSPECTED' ? td('saveForReview') : bill ? t('saveChanges') : t('saveBill')}
         </Button>
       </DialogActions>
     </ResponsiveDialog>

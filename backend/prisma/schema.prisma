@@ -226,14 +226,27 @@ model VendorBankAccount {
   accountNumber     String
   ifscCode          String
   isPrimary         Boolean   @default(false)
+  branchName        String?
+  accountType       String? // VendorBankAccountType enum: SAVINGS | CURRENT | OTHER
+  // BankVerificationStatus: PENDING | VERIFIED | REJECTED. Only VERIFIED accounts can be paid to.
+  verificationStatus String   @default("VERIFIED")
+  verifiedById      String?   @db.Uuid
+  verifiedAt        DateTime?
+  createdById       String?   @db.Uuid
+  updatedById       String?   @db.Uuid
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime? // removed accounts stay for the records that were paid to them
 
-  vendor    Vendor                    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  mprPaidTo MaterialPurchaseRequest[] @relation("MprPayeeAccount")
+  vendor          Vendor                    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  mprPaidTo       MaterialPurchaseRequest[] @relation("MprPayeeAccount")
+  paymentRequests PaymentRequest[]
 
-  @@unique([vendorId, accountNumber, ifscCode])
-  @@index([vendorId])
+  // Two partial unique indexes live in migration 20261211000000_vendor_bank_details (Prisma
+  // cannot express them): one primary per vendor, and no duplicate number + IFSC per vendor,
+  // both among accounts that are not removed.
+  @@index([vendorId, deletedAt])
+  @@index([vendorId, accountNumber, ifscCode])
   @@map("vendor_bank_accounts")
 }
 
@@ -496,7 +509,8 @@ model VendorInvoice {
   approvalWorkflow ApprovalWorkflow? @relation(fields: [approvalWorkflowId], references: [id])
   billSettlements  BillSettlement[]
 
-  @@unique([vendorId, invoiceNumber])
+  // Uniqueness of a vendor bill (vendor + number + financial year) lives in BillIdentity.
+  @@index([vendorId, invoiceNumber])
   @@index([projectId, deletedAt])
   @@index([projectId, paymentStatus])
   @@index([projectId, date])
@@ -534,14 +548,20 @@ model PaymentRequest {
   purchaseOrder      PurchaseOrder?    @relation(fields: [poId], references: [id])
   vendor             Vendor?           @relation(fields: [vendorId], references: [id])
   budgetHead         BudgetHead?       @relation(fields: [budgetHeadId], references: [id])
+  // The vendor account confirmed for a bank transfer, and its details as confirmed.
+  vendorBankAccountId String?            @db.Uuid
+  payeeSnapshot       Json?
+  vendorBankAccount   VendorBankAccount? @relation(fields: [vendorBankAccountId], references: [id], onDelete: SetNull)
   createdByUser      User              @relation("PaymentRequestCreatedBy", fields: [createdBy], references: [id])
   payments           Payment[]
+  allocations        PaymentAllocation[]
   approvalWorkflowId String?           @unique @db.Uuid
   approvalWorkflow   ApprovalWorkflow? @relation(fields: [approvalWorkflowId], references: [id])
 
   @@unique([projectId, requestNumber])
   @@index([projectId, deletedAt])
   @@index([projectId, status])
+  @@index([vendorBankAccountId])
   @@map("payment_requests")
 }
 
@@ -560,6 +580,7 @@ model Payment {
   journalVoucherId String?   @db.Uuid // Tally-style double-entry voucher created for this payment
   postedAt         DateTime?
   reversalOfId     String?   @db.Uuid
+  payeeSnapshot    Json? // vendor account the money went to, frozen at payment time
   createdAt        DateTime  @default(now())
 
   paymentRequest PaymentRequest  @relation(fields: [paymentRequestId], references: [id])
@@ -575,6 +596,29 @@ model Payment {
 // Payment Sheet — daily printable register of payments made against a PO.
 // Standalone log only: does NOT move bank/cash balances or create vouchers.
 // ═══════════════════════════════════════════════════════════
+// Which payable vouchers a VOUCHERS payment settles, and by how much. A voucher can have many
+// (part payments); a payment can cover many vouchers. Balances are derived from these rows.
+model PaymentAllocation {
+  id               String   @id @default(uuid()) @db.Uuid
+  paymentRequestId String   @db.Uuid
+  journalVoucherId String   @db.Uuid // the payable voucher being settled
+  amount           Decimal  @db.Decimal(15, 2)
+  invoiceId        String?  @db.Uuid // copied from the voucher's source, so invoice / PO balances can count it
+  poId             String?  @db.Uuid
+  budgetHeadId     String?  @db.Uuid
+  budgetPosted     Boolean  @default(false) // true when recording the payment moved the budget head itself
+  createdAt        DateTime @default(now())
+
+  paymentRequest PaymentRequest @relation(fields: [paymentRequestId], references: [id], onDelete: Cascade)
+  journalVoucher JournalVoucher @relation(fields: [journalVoucherId], references: [id], onDelete: Restrict)
+
+  @@unique([paymentRequestId, journalVoucherId])
+  @@index([journalVoucherId])
+  @@index([invoiceId])
+  @@index([poId])
+  @@map("payment_allocations")
+}
+
 model PaymentSheet {
   id           String    @id @default(uuid()) @db.Uuid
   projectId    String    @db.Uuid
@@ -1740,6 +1784,8 @@ model JournalVoucher {
   // Admin's captured signature (PNG data URL) drawn on the voucher preview —
   // metadata only: it never affects the number, status, or accounting entries.
   signatureData      String?   @db.Text
+  // Vendor account a bank PAYMENT voucher was paid to, frozen at posting time.
+  payeeSnapshot      Json?
   deletedAt          DateTime?
 
   project           Project            @relation(fields: [projectId], references: [id])
@@ -1751,6 +1797,7 @@ model JournalVoucher {
   ledgerEntries     LedgerEntry[]
   billSettlements   BillSettlement[]
   payments          Payment[]
+  paymentAllocations PaymentAllocation[]
   paymentSheets     PaymentSheet[]
   poItemLedgerPosts POItemLedgerPost[]
 
@@ -2280,4 +2327,83 @@ model DuplicateFlag {
   @@index([projectId, status, createdAt])
   @@index([entityType, entityId])
   @@map("duplicate_flags")
+}
+
+// One row per bill registered in any module (invoice, site bill, vendor voucher, request receipt).
+// (projectId, identityKey) is unique: the database refuses a second live bill with the same
+// vendor, bill number and financial year.
+model BillIdentity {
+  id              String    @id @default(uuid()) @db.Uuid
+  projectId       String    @db.Uuid
+  sourceType      String // VENDOR_INVOICE | SITE_BILL | VOUCHER | REQUEST_RECEIPT
+  sourceId        String    @db.Uuid
+  reference       String // invoice code / request number / voucher number
+  vendorId        String?   @db.Uuid
+  vendorName      String?
+  gstin           String?
+  nameKey         String?
+  billNumber      String?
+  numberKey       String?
+  looseKey        String?
+  financialYear   String
+  billDate        DateTime
+  amount          Decimal   @db.Decimal(15, 2)
+  poId            String?   @db.Uuid
+  fileHashes      String[]  @default([])
+  textHashes      String[]  @default([])
+  identityKey     String?
+  status          String    @default("CLEAR") // CLEAR | REVIEW | CONFIRMED | RELEASED
+  matchIdentityId String?   @db.Uuid
+  reason          String?
+  reviewedBy      String?   @db.Uuid
+  reviewedAt      DateTime?
+  justification   String?
+  createdBy       String?   @db.Uuid
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([sourceType, sourceId])
+  @@unique([projectId, identityKey])
+  @@index([projectId, numberKey])
+  @@index([projectId, looseKey])
+  @@index([projectId, vendorId, amount])
+  @@index([projectId, nameKey, amount])
+  @@index([projectId, status])
+  @@index([fileHashes], type: Gin)
+  @@index([textHashes], type: Gin)
+  @@map("bill_identities")
+}
+
+// Every refused or held duplicate attempt.
+model DuplicateAttempt {
+  id             String   @id @default(uuid()) @db.Uuid
+  projectId      String   @db.Uuid
+  userId         String   @db.Uuid
+  module         String
+  action         String // BLOCKED_CONFIRMED | BLOCKED_SUSPECTED | HELD_FOR_REVIEW | BLOCKED_PROCESSING | BLOCKED_PAYMENT
+  vendorName     String?
+  billReference  String?
+  amount         Decimal? @db.Decimal(15, 2)
+  matchReference String?
+  reason         String
+  createdAt      DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([projectId, userId, createdAt])
+  @@map("duplicate_attempts")
+}
+
+// Replays the first answer when the same create / pay request arrives twice.
+model IdempotencyKey {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  key        String
+  route      String
+  statusCode Int?
+  response   Json?
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, key])
+  @@index([createdAt])
+  @@map("idempotency_keys")
 }

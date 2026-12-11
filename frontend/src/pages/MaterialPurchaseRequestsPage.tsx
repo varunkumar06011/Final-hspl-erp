@@ -1304,7 +1304,7 @@ export default function MaterialPurchaseRequestsPage() {
               if (!v) return;
               setVendorMode(v);
               // A brand-new vendor has no bank details yet; going back to an existing one reloads its own.
-              if (v === 'new') setPayment((p) => ({ ...p, accountNumber: '', ifscCode: '', bankName: '' }));
+              if (v === 'new') setPayment((p) => ({ ...p, bankAccountId: undefined, accountNumber: '', ifscCode: '', bankName: '' }));
             }}
             sx={{ mb: 1 }}
           >
@@ -1315,15 +1315,10 @@ export default function MaterialPurchaseRequestsPage() {
             <VendorAutocomplete
               label={t('vendorSection')}
               value={selectedVendorId}
-              onChange={(id, vendor) => {
+              onChange={(id) => {
                 setSelectedVendorId(id);
-                // Show the account already on file for this vendor so it can be corrected if wrong.
-                setPayment((p) => ({
-                  ...p,
-                  accountNumber: vendor?.bankAccountNumber ?? '',
-                  ifscCode: vendor?.ifscCode ?? '',
-                  bankName: vendor?.bankName ?? '',
-                }));
+                // The vendor's primary account is then preselected from its saved accounts.
+                setPayment((p) => ({ ...p, bankAccountId: undefined, accountHolderName: '', accountNumber: '', ifscCode: '', bankName: '' }));
               }}
               sx={{ mb: 2 }}
             />

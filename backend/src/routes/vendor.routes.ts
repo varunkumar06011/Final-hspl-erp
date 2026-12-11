@@ -1,5 +1,5 @@
 import { Permission, hasPermission, POStatus } from '@hospital-erp/shared';
-import { createVendorSchema, updateVendorSchema, listVendorsSchema } from '@hospital-erp/shared';
+import { createVendorSchema, updateVendorSchema, listVendorsSchema, BankVerificationStatus, maskAccountNumber } from '@hospital-erp/shared';
 import { Response, NextFunction } from 'express';
 import { prisma } from '../config/prisma';
 import { createCrudRouter } from '../utils/crudFactory';
@@ -9,7 +9,7 @@ import { notifyAllHeads } from '../services/push.service';
 import { generateProjectSequenceNumber } from '../services/sequence.service';
 import { ensureVendorLedger } from './ledger.routes';
 import { EXCLUDE_PART_POS } from '../services/part-po.service';
-import { vendorBankUpdateData } from '../services/vendor-bank.service';
+import { applyVendorBankChanges, recordBankChanges } from '../services/vendor-bank.service';
 
 interface MaterialInput {
   id?: string;
@@ -58,7 +58,37 @@ const router = createCrudRouter({
     materials: { orderBy: { name: 'asc' } },
   },
   defaultSort: { createdAt: 'desc' },
-  transformList: async (records, projectId, viewer) => {
+  // Bank accounts are saved with the vendor, in the same transaction: all or nothing.
+  writeRelated: async (tx, vendorId, body, req) => {
+    // On create, the older flat fields stand for one account when no list is sent.
+    const creating = req.method === 'POST';
+    if (creating && body.bankAccounts === undefined && !(body.bankAccountNumber && body.ifscCode)) return;
+    const changes = await applyVendorBankChanges(tx, vendorId, body, req.user!);
+    if (changes.length === 0) return;
+    const projectId = requireProjectId(req);
+    return () => recordBankChanges(projectId, vendorId, req.user!.id, changes);
+  },
+  transformList: async (rows, projectId, viewer) => {
+    // Account count, masked primary number and anything waiting for approval, in one query.
+    const accounts = rows.length
+      ? await prisma.vendorBankAccount.findMany({
+          where: { vendorId: { in: rows.map((v) => String(v.id)) }, deletedAt: null },
+          select: { vendorId: true, accountNumber: true, bankName: true, isPrimary: true, verificationStatus: true },
+        })
+      : [];
+    const records = rows.map((vendor): Record<string, unknown> => {
+      const own = accounts.filter((a) => a.vendorId === vendor.id);
+      const primary = own.find((a) => a.isPrimary);
+      return {
+        ...vendor,
+        bankSummary: {
+          count: own.length,
+          primaryBankName: primary?.bankName ?? null,
+          primaryAccount: primary ? maskAccountNumber(primary.accountNumber) : null,
+          pending: own.filter((a) => a.verificationStatus === BankVerificationStatus.PENDING).length,
+        },
+      };
+    });
     // Vendor-only viewers (Site Supervisor) get the vendor details without any money figures.
     if (!hasPermission(viewer.role, Permission.VIEW_FINANCIALS, viewer.extraPermissions)) return records;
     const vendorIds = records.map((vendor) => String(vendor.id));
@@ -85,7 +115,8 @@ const router = createCrudRouter({
       prisma.paymentRequest.findMany({
         where: {
           projectId,
-          type: 'ADVANCE',
+          // Voucher payments name the vendor directly, like PO advances.
+          type: { in: ['ADVANCE', 'VOUCHERS'] },
           status: 'PAID',
           deletedAt: null,
           vendorId: { in: vendorIds },
@@ -185,10 +216,16 @@ const router = createCrudRouter({
       gstNumber: body.gstNumber ?? null,
       panNumber: body.panNumber ?? null,
       category: body.category ?? 'OTHER',
-      bankName: body.bankName ?? null,
-      accountHolderName: body.accountHolderName ?? null,
-      bankAccountNumber: body.bankAccountNumber ?? null,
-      ifscCode: body.ifscCode ?? null,
+      // Account details live on the vendor's accounts (writeRelated), which mirror the primary
+      // back. Only a half-filled legacy entry (number or IFSC alone) is stored here as it is.
+      ...(body.bankAccounts === undefined && !(body.bankAccountNumber && body.ifscCode)
+        ? {
+            bankName: body.bankName ?? null,
+            accountHolderName: body.accountHolderName ?? null,
+            bankAccountNumber: body.bankAccountNumber ?? null,
+            ifscCode: body.ifscCode ?? null,
+          }
+        : {}),
       address: body.address ?? null,
       phone: body.phone ?? null,
       email: body.email ?? null,
@@ -202,34 +239,18 @@ const router = createCrudRouter({
           unit: m.unit ?? null,
         })),
       },
-      // The bank account given at creation is the vendor's primary account.
-      ...(body.bankAccountNumber && body.ifscCode
-        ? {
-            bankAccounts: {
-              create: {
-                bankName: body.bankName ?? null,
-                accountHolderName: body.accountHolderName ?? null,
-                accountNumber: body.bankAccountNumber as string,
-                ifscCode: body.ifscCode as string,
-                isPrimary: true,
-              },
-            },
-          }
-        : {}),
     };
   },
   transformUpdate: async (body, _userId, _projectId, existingId) => {
     const data: Record<string, unknown> = {};
 
     // Copy scalar fields
-    // Bank fields are not copied here: they go to the primary account (vendorBankUpdateData), which mirrors them back.
+    // Bank fields are not copied here: they go to the vendor's accounts (writeRelated), which mirror the primary back.
     for (const key of ['name', 'vendorType', 'contactPersonName', 'contactPersonPhone', 'referenceBy', 'gstNumber', 'panNumber', 'category', 'address', 'phone', 'email', 'description', 'status', 'rating']) {
       if (body[key] !== undefined) {
         data[key] = body[key];
       }
     }
-
-    Object.assign(data, await vendorBankUpdateData(existingId, body));
 
     // Handle materials sync: delete all existing and recreate
     if (body.materials !== undefined) {
@@ -375,7 +396,7 @@ router.get(
         prisma.paymentRequest.findMany({
           where: { vendorId: vendor.id, projectId, deletedAt: null, ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}) },
           include: {
-            payments: { select: { id: true, amount: true, date: true, mode: true, reference: true } },
+            payments: { where: { status: { not: 'CANCELLED' } }, select: { id: true, amount: true, date: true, mode: true, reference: true } },
           },
           orderBy: { createdAt: 'asc' },
         }),
@@ -626,7 +647,7 @@ router.get(
             purchaseOrder: { select: { id: true, poNumber: true } },
             budgetHead: { select: { id: true, particulars: true } },
             createdByUser: { select: { id: true, name: true } },
-            payments: { select: { id: true, amount: true, date: true, mode: true, reference: true, status: true }, orderBy: { date: 'asc' } },
+            payments: { where: { status: { not: 'CANCELLED' } }, select: { id: true, amount: true, date: true, mode: true, reference: true, status: true }, orderBy: { date: 'asc' } },
           },
           orderBy: { createdAt: 'desc' },
         }),
@@ -676,7 +697,7 @@ router.get(
       // ── Summary (same paid/billed semantics as the vendors list) ──
       const totalBilled = invoices.reduce((s, inv) => s + Number(inv.totalAmount), 0);
       const paidInvoiceRequests = paymentRequests.filter((pr) => pr.invoice && pr.status === 'PAID');
-      const paidAdvances = paymentRequests.filter((pr) => pr.type === 'ADVANCE' && pr.status === 'PAID');
+      const paidAdvances = paymentRequests.filter((pr) => (pr.type === 'ADVANCE' || pr.type === 'VOUCHERS') && pr.status === 'PAID');
       const totalPaid =
         paidInvoiceRequests.reduce((s, pr) => s + Number(pr.amount), 0) +
         paidAdvances.reduce((s, pr) => s + Number(pr.amount), 0);
