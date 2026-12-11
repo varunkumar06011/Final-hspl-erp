@@ -70,6 +70,8 @@ model User {
   createdPhases             Phase[]                   @relation("PhaseCreatedBy")
   createdActivities         Activity[]                @relation("ActivityCreatedBy")
   uploadedPhotos            SitePhoto[]               @relation("PhotoUploadedBy")
+  progressPhotos            ProgressPhoto[]           @relation("ProgressPhotoUploadedBy")
+  progressAiPhotos          ProgressAiPhoto[]         @relation("ProgressAiPhotoUploadedBy")
   createdIssues             Issue[]                   @relation("IssueCreatedBy")
   closedIssues              Issue[]                   @relation("IssueClosedBy")
   createdWorkTasks          WorkTask[]                @relation("WorkTaskCreatedBy")
@@ -135,6 +137,8 @@ model Project {
   assets                   Asset[]
   phases                   Phase[]
   photos                   SitePhoto[]
+  progressPhotos           ProgressPhoto[]
+  progressAiPhotos         ProgressAiPhoto[]
   issues                   Issue[]
   workTasks                WorkTask[]
   inspections              Inspection[]
@@ -1179,6 +1183,43 @@ model SitePhoto {
   uploadedByUser User      @relation("PhotoUploadedBy", fields: [uploadedBy], references: [id])
 
   @@map("site_photos")
+}
+
+// Construction Progress daily updates. Kept apart from Site Photos on purpose.
+model ProgressPhoto {
+  id         String   @id @default(uuid()) @db.Uuid
+  projectId  String   @db.Uuid
+  zone       String?
+  imageUrl   String
+  caption    String?
+  takenAt    DateTime @default(now())
+  tag        String   @default("DURING") // PhotoTag enum
+  uploadedBy String   @db.Uuid
+  createdAt  DateTime @default(now())
+
+  project        Project @relation(fields: [projectId], references: [id])
+  uploadedByUser User    @relation("ProgressPhotoUploadedBy", fields: [uploadedBy], references: [id])
+
+  @@index([projectId, takenAt])
+  @@map("progress_photos")
+}
+
+// Photos given to the Construction Progress AI, which looks at them itself.
+model ProgressAiPhoto {
+  id         String   @id @default(uuid()) @db.Uuid
+  projectId  String   @db.Uuid
+  imageUrl   String
+  takenAt    DateTime @default(now())
+  caption    String? // what the uploader wrote, optional
+  aiNote     String? // what the AI saw; filled the first time it reads the photo
+  uploadedBy String   @db.Uuid
+  createdAt  DateTime @default(now())
+
+  project        Project @relation(fields: [projectId], references: [id])
+  uploadedByUser User    @relation("ProgressAiPhotoUploadedBy", fields: [uploadedBy], references: [id])
+
+  @@index([projectId, takenAt])
+  @@map("progress_ai_photos")
 }
 
 model Issue {

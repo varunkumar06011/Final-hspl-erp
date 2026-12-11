@@ -1,4 +1,6 @@
 {
+  "progressUpload": "Daily progress photos",
+  "progressSaved": "Added to Construction Progress. Photos saved: {{count}}",
   "title": "Miko",
   "open": "Open Miko",
   "newChat": "New chat",
