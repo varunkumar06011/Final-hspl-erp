@@ -14,6 +14,7 @@ import {
   Inventory as InventoryIcon,
   AddBox as AddInventoryIcon,
   Engineering as LabourIcon,
+  Timeline as ProgressIcon,
   Devices as AssetsIcon,
   CameraAlt as PhotoIcon,
   BugReport as IssueIcon,
@@ -111,6 +112,7 @@ const NAV_ITEMS = [
   { label: 'Add Inventory', icon: <AddInventoryIcon />, path: '/add-inventory', section: 'Site Operations' },
   { label: 'Assets', icon: <AssetsIcon />, path: '/assets', section: 'Site Operations' },
   { label: 'Attendance', icon: <LabourIcon />, path: '/labour', section: 'Site Operations' },
+  { label: 'Construction Progress', icon: <ProgressIcon />, path: '/construction-progress', section: 'Site Operations' },
   { label: 'Site Photos', icon: <PhotoIcon />, path: '/photos', section: 'Site Operations' },
   { label: 'Issues', icon: <IssueIcon />, path: '/issues', section: 'Site Operations' },
   { label: 'Inspections', icon: <InspectionIcon />, path: '/inspections', section: 'Site Operations' },
@@ -157,6 +159,7 @@ const ADMIN_NAV_ITEMS = [
   // ── Project ──
   { label: 'Work Calendar', icon: <WorkIcon />, path: '/work-calendar', section: 'Project' },
   { label: 'Issues', icon: <IssueIcon />, path: '/issues', section: 'Project' },
+  { label: 'Construction Progress', icon: <ProgressIcon />, path: '/construction-progress', section: 'Project' },
   { label: 'Site Photos', icon: <PhotoIcon />, path: '/photos', section: 'Project' },
   { label: 'Documents', icon: <DocumentIcon />, path: '/documents', section: 'Project' },
   // ── Reports ──
