@@ -256,7 +256,7 @@ export function PendingItemsContent({ entityType, user, open, onClose }: Pending
     enabled: open,
     // Keep the list in sync while the dialog is open — if an admin approves on
     // another device/section, the record disappears here within seconds.
-    refetchInterval: 10000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: 'always',
   });
 

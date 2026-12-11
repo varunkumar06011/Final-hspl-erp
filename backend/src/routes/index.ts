@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import authRoutes from './auth.routes';
+import perfRoutes from './perf.routes';
 import auditRoutes from './audit.routes';
 import dashboardRoutes from './dashboard.routes';
 import vendorBankAccountRoutes from './vendor-bank-accounts.routes';
@@ -128,5 +129,6 @@ router.use('/data-query', dataQueryRoutes);
 router.use('/chat', chatRoutes);
 router.use('/module-access', moduleAccessRoutes);
 router.use('/integrations/taskhub', taskHubRoutes);
+router.use('/perf', perfRoutes);
 
 export default router;

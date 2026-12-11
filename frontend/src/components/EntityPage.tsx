@@ -170,10 +170,10 @@ export default function EntityPage({
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: [endpoint, page, pageSize, search],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const params: Record<string, unknown> = { page: page + 1, pageSize };
       if (search) params.search = search;
-      const response = await api.get(endpoint, { params });
+      const response = await api.get(endpoint, { params, signal });
       return response.data;
     },
   });

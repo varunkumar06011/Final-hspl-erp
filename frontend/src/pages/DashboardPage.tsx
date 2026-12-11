@@ -62,7 +62,7 @@ function StandardDashboard() {
       return response.data;
     },
     // Keep pending counts in sync with approvals made on other devices/sections
-    refetchInterval: 10000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: 'always',
   });
 

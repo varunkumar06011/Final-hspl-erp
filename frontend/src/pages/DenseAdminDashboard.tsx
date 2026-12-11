@@ -246,13 +246,13 @@ export default function DenseAdminDashboard() {
     // Poll frequently so approvals made on another device/section clear the
     // "Action Required" card quickly, and always refetch when the app window
     // regains focus (e.g. switching back from the POS/quotations section).
-    refetchInterval: 10000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: 'always',
   });
   const { data: trend } = useQuery<TrendData>({
     queryKey: ['/dashboard', 'admin-outflow-trend', 30],
     queryFn: async () => (await api.get('/dashboard/admin-outflow-trend', { params: { days: 30 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   });
   const [expenditureOpen, setExpenditureOpen] = useState(false);
   const [inwardOpen, setInwardOpen] = useState(false);
@@ -300,7 +300,7 @@ export default function DenseAdminDashboard() {
   const { data: inwardFeed, isLoading: inwardFeedLoading } = useQuery<InwardDetailData>({
     queryKey: ['/dashboard', 'admin-inflow-detail', 'feed'],
     queryFn: async () => (await api.get('/dashboard/admin-inflow-detail', { params: { limit: 100 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   });
   const inwardFeedRows = (inwardFeed?.transactions ?? []).filter((t) => t.accountType === 'BANK' && ['DEPOSIT', 'MANUAL_DEPOSIT', 'REVERSAL_OUT'].includes(t.type));
   const { data: shortAdvanceDetails, isLoading: shortAdvanceDetailsLoading } = useQuery<ShortAdvanceDetailData>({
@@ -321,7 +321,7 @@ export default function DenseAdminDashboard() {
       });
       return res.data;
     },
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   });
   const workTasks = workTasksData?.data ?? [];
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -999,7 +999,7 @@ function RecentActivityPanel() {
   const { data, isLoading } = useQuery<{ data: ActivityItem[] }>({
     queryKey: ['activity-log', 'recent'],
     queryFn: async () => (await api.get('/activity-log', { params: { pageSize: 7 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   });
   const rows = data?.data ?? [];
   return (
