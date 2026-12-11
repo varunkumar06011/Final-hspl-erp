@@ -93,6 +93,7 @@ export const EXCLUDED_MODELS: Record<string, string> = {
   AppNotification: 'per-user inbox, not shared records',
   AuditLog: 'system trail with raw JSON snapshots; has its own page',
   AssetScan: 'high-volume scan log',
+  PhotoUpload: 'Photo Upload portal ledger; the photo shows on the record it was filed under',
   AssetMovement: 'high-volume movement log',
   ApprovalWorkflow: 'plumbing; approvals surface on the record they belong to',
   ApprovalStep: 'plumbing; approvals surface on the record they belong to',
@@ -126,7 +127,7 @@ export const EXCLUDED_MODELS: Record<string, string> = {
  * paths and technical blobs. Matched against the column name.
  */
 export const SENSITIVE_COLUMN =
-  /hash|token|password|secret|otp|signature|firebase|filepath|url|photoproof|mimetype|useragent|regeneration|mentions|prefs|snapshot/i;
+  /hash|token|password|secret|otp|signature|firebase|filepath|url|photoproof|mimetype|useragent|regeneration|mentions|prefs|snapshot|bankaccountnumber/i;
 
 /** Limits that keep one record from dominating memory or results. */
 export const LIMITS = {

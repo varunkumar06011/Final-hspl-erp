@@ -1,6 +1,6 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
-import { hasPermission, isAdminRole, moduleForPath, Permission, UserRole } from '@hospital-erp/shared';
+import { hasPermission, isAdminRole, moduleForPath, Permission, PHOTO_UPLOAD_PATH, UserRole } from '@hospital-erp/shared';
 import { firstModulePath, moduleSwitchedOff, canUseModule } from '../utils/moduleAccess';
 
 interface ProtectedRouteProps {
@@ -23,6 +23,11 @@ export default function ProtectedRoute({ children, permission, roles, fallback }
 
   if (!isAuthenticated()) {
     return <Navigate to="/login" replace />;
+  }
+
+  // A Photo Uploader login sees nothing but the upload page (the API refuses everything else too).
+  if (user?.role === UserRole.PHOTO_UPLOADER && location.pathname !== PHOTO_UPLOAD_PATH) {
+    return <Navigate to={PHOTO_UPLOAD_PATH} replace />;
   }
 
   // Pages of a module an admin switched off for this user (also covers deep links).

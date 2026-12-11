@@ -127,6 +127,8 @@ export const createUserSchema = z.object({
     name: z.string().min(1, 'Name is required').max(100),
     role: roleValidator,
     projectId: z.string().uuid('Valid project ID is required'),
+    // Photo Uploader accounts only: extra projects the account may upload into (besides projectId).
+    photoProjectIds: z.array(z.string().uuid()).max(50).optional(),
   }),
 });
 
@@ -145,6 +147,7 @@ export const updateUserSchema = z.object({
     role: roleValidator.optional(),
     isActive: z.boolean().optional(),
     projectId: z.string().uuid().optional(),
+    photoProjectIds: z.array(z.string().uuid()).max(50).optional(),
   }),
 });
 

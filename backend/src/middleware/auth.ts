@@ -8,6 +8,8 @@ import {
   blockingModuleForApiPath,
   effectiveExtraPermissions,
   normalizeModuleAccess,
+  isPhotoUploaderRequestAllowed,
+  photoUploaderProjectIds,
 } from '@hospital-erp/shared';
 import type { User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
@@ -39,6 +41,12 @@ type RequestUser = NonNullable<AuthenticatedRequest['user']>;
 /** Maps a user row to `req.user`, folding module access into the permissions. */
 export function toRequestUser(user: User, projectId: string | null): RequestUser {
   const moduleAccess = normalizeModuleAccess(user.moduleAccess);
+  // A Photo Uploader only works in the projects an administrator authorised for the account;
+  // a token claiming any other project falls back to the account's own project.
+  const allowedProjects = photoUploaderProjectIds(user);
+  if (allowedProjects && (!projectId || !allowedProjects.includes(projectId))) {
+    projectId = user.projectId;
+  }
   return {
     id: user.id,
     firebaseUid: user.firebaseUid,
@@ -125,6 +133,18 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 function passModuleGuard(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   const user = req.user;
   const url = req.originalUrl || req.url;
+  // Photo Uploader: deny by default. Only the portal API and the account's own profile/PIN are
+  // reachable, whatever any other route's permission check would say (direct URLs included).
+  if (user?.role === UserRole.PHOTO_UPLOADER) {
+    const apiPath = (url ?? '').split('?')[0].replace(/^\/api(?=\/)/, '');
+    if (!isPhotoUploaderRequestAllowed(req.method ?? 'GET', apiPath)) {
+      res.status(403).json({
+        error: 'This account can only use the Photo Upload portal.',
+        code: 'PHOTO_UPLOADER_RESTRICTED',
+      });
+      return;
+    }
+  }
   if (user && url && req.method && !READ_METHODS.has(req.method)) {
     const apiPath = url.split('?')[0].replace(/^\/api(?=\/)/, '');
     const blocked = blockingModuleForApiPath(

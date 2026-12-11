@@ -40,8 +40,11 @@ describe('add inventory (entry only)', () => {
     state.saved = [];
   });
 
-  it('every role may add inventory, but that does not let a site supervisor see inventory', () => {
-    for (const role of Object.values(UserRole)) expect(hasPermission(role, Permission.ADD_INVENTORY)).toBe(true);
+  it('every staff role may add inventory, but that does not let a site supervisor see inventory', () => {
+    // The Photo Uploader is a restricted upload-only login, not a staff role.
+    for (const role of Object.values(UserRole)) {
+      expect(hasPermission(role, Permission.ADD_INVENTORY)).toBe(role !== UserRole.PHOTO_UPLOADER);
+    }
     const site = { role: UserRole.SITE_SUPERVISOR, extraPermissions: [] };
     expect(hasPermission(site.role, Permission.MANAGE_INVENTORY)).toBe(false);
     expect(isModuleEnabled(site, 'addInventory')).toBe(true);

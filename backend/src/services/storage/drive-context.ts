@@ -29,6 +29,7 @@ const MODULE_BY_PATH: Record<string, string> = {
   'stock-entries': 'Inventory',
   assets: 'Assets',
   photos: 'Site Photos',
+  'photo-uploader': 'Site Photos',
   issues: 'Site Issues',
   inspections: 'Inspections',
   documents: 'Documents',
