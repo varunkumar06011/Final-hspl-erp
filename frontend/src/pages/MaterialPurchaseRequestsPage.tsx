@@ -54,6 +54,7 @@ import PriceFlag, { LinePriceFlag, usePriceCheck } from '../components/PriceFlag
 import { useCreateReview } from '../components/CreateReview';
 import { ProofNumberButton } from '../components/ProofNumber';
 import PaymentMethodFields, { EMPTY_PAYMENT, paymentErrorKey, paymentFromSaved, paymentMethodLabel, paymentPayload, type PaymentFieldsValue } from '../components/PaymentMethodFields';
+import ItemNameEdit from '../components/ItemNameEdit';
 
 interface MPRItem {
   materialName: string;
@@ -1124,7 +1125,7 @@ export default function MaterialPurchaseRequestsPage() {
                                 <TableRow key={idx}>
                                   <TableCell>{idx + 1}</TableCell>
                                   <TableCell>
-                                    <Typography variant="body2">{item.materialName}</Typography>
+                                    <Typography variant="body2">{item.materialName}<ItemNameEdit itemId={item.itemId} specification={item.specification} /></Typography>
                                     {item.specification && <Typography variant="caption" sx={{ display: 'block' }}>{item.specification}</Typography>}
                                     {(item.materialCode || item.requiredDate) && (
                                       <Typography variant="caption" color="text.secondary">

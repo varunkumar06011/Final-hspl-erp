@@ -67,10 +67,13 @@ import CommentsButton from '../components/CommentsButton';
 import { LinkedFilesButton } from '../components/LinkedFiles';
 import FilePicker from '../components/FilePicker';
 import { useCreateReview } from '../components/CreateReview';
+import ItemNameEdit from '../components/ItemNameEdit';
 
 interface POItem {
   id?: string;
   materialName: string;
+  itemId?: string | null;
+  specification?: string | null;
   quantity: number;
   unit?: string;
   unitPrice: number;
@@ -905,7 +908,7 @@ export default function InvoicesPage() {
                         {selectedPO.items.map((item: POItem, idx: number) => (
                           <TableRow key={idx}>
                             <TableCell data-label={t('sno')}>{idx + 1}</TableCell>
-                            <TableCell data-label={t('material')}>{item.materialName}</TableCell>
+                            <TableCell data-label={t('material')}>{item.materialName}<ItemNameEdit itemId={item.itemId} specification={item.specification} /></TableCell>
                             <TableCell data-label={t('qty')}>{item.quantity}</TableCell>
                             <TableCell data-label={t('unit')}>{item.unit ?? '—'}</TableCell>
                             <TableCell data-label={t('unitPrice')}>{formatCurrency(item.unitPrice)}</TableCell>

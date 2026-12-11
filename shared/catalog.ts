@@ -55,9 +55,9 @@ export function lineKey(line: { materialName: string; specification?: string | n
  * The line of `lines` that `want` refers to: by PO line id when given, else the same item +
  * spec, else (lines saved before specs travelled) the only line of that name.
  */
-export function findLine<T extends { id?: string; materialName: string; specification?: string | null }>(
+export function findLine<T extends { id?: string; itemId?: string | null; materialName: string; specification?: string | null }>(
   lines: readonly T[],
-  want: { poItemId?: string | null; materialName: string; specification?: string | null },
+  want: { poItemId?: string | null; itemId?: string | null; materialName: string; specification?: string | null },
 ): T | undefined {
   if (want.poItemId) {
     const byId = lines.find((l) => l.id === want.poItemId);
@@ -65,6 +65,11 @@ export function findLine<T extends { id?: string; materialName: string; specific
   }
   const exact = lines.find((l) => lineKey(l) === lineKey(want));
   if (exact) return exact;
+  // A finalized document can show the name an item had before it was renamed.
+  const sameItem = want.itemId
+    ? lines.find((l) => l.itemId === want.itemId && catalogSpecKey(l.specification) === catalogSpecKey(want.specification))
+    : undefined;
+  if (sameItem) return sameItem;
   const sameName = lines.filter((l) => catalogNameKey(l.materialName) === catalogNameKey(want.materialName));
   if (sameName.length === 1) return sameName[0];
   return want.specification ? undefined : sameName.find((l) => !l.specification) ?? sameName[0];

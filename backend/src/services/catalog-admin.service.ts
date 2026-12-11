@@ -3,6 +3,7 @@ import { CatalogItemKind, catalogNameKey, catalogSpecKey, lineLabel, tidySpec } 
 import { prisma } from '../config/prisma';
 import { ensureSpec, liveItem, nextCode } from './catalog.service';
 import { mergeInventoryItems } from './inventory-match.service';
+import { keepRecordedWording } from './recorded-wording.service';
 
 /**
  * Cleaning up the item catalog: rename, merge, "this item is really a spec of that one".
@@ -98,6 +99,7 @@ export async function renameCatalogItem(
     include: { specs: { orderBy: { value: 'asc' } } },
   });
   if (name !== item.name || code !== item.code) {
+    if (name !== item.name) await keepRecordedWording(prisma, { itemId: id });
     await rewriteLines(prisma, { itemId: id }, { materialName: name, materialCode: code });
     await relabelInventory(id, { id, name, code });
   }
@@ -138,6 +140,7 @@ export async function mergeCatalogItems(sourceId: string, targetId: string, opts
       where: { id: source.id },
       data: { isActive: false, mergedIntoId: target.id, nameKey: `${source.nameKey}#${source.id}`, aliases: [] },
     });
+    await keepRecordedWording(tx, { itemId: source.id });
     const moved = await rewriteLines(
       tx,
       { itemId: source.id },
@@ -179,6 +182,10 @@ export async function renameCatalogSpec(specId: string, value: string) {
     if (clash) throw new CatalogError(`"${clash.value}" is already in the list`, 409);
   }
   const updated = await prisma.catalogItemSpec.update({ where: { id: specId }, data: { value: tidy, valueKey } });
+  // Finalized documents keep the specification they were approved with.
+  if (tidy !== spec.value) {
+    await keepRecordedWording(prisma, { itemId: spec.itemId, specification: { not: null } }, (r) => catalogSpecKey(r.specification) === spec.valueKey);
+  }
   // Lines store the spec text; rewrite those that carried the old one (in any spelling).
   for (const name of LINE_TABLES) {
     const rows = await lines(prisma, name).findMany({

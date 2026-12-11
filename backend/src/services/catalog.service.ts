@@ -10,6 +10,7 @@ import {
   type PriceComparison,
 } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
+import { renamedSpecification } from './recorded-wording.service';
 
 /**
  * The item catalog: one list of materials and services shared by every project.
@@ -187,7 +188,13 @@ export async function resolveCatalogLines<T extends CatalogLineInput>(
       await db.catalogItem.update({ where: { id: item.id }, data: { unit: line.unit.trim() } });
       item.unit = line.unit.trim();
     }
-    const specification = await ensureSpec(db, item, line.specification, opts.userId);
+    // A specification copied from a finalized document may since have been renamed.
+    const typedSpec = catalogSpecKey(line.specification);
+    const renamed =
+      line.itemId && typedSpec && !item.specs.some((s) => s.valueKey === typedSpec)
+        ? await renamedSpecification(db, item.id, typedSpec)
+        : null;
+    const specification = await ensureSpec(db, item, renamed ?? line.specification, opts.userId);
     out.push({
       ...line,
       itemId: item.id,

@@ -12,8 +12,12 @@ import { logger } from './utils/logger';
 import { INTERNAL_HEADER, INTERNAL_SECRET } from './services/assistant/internalApi';
 import { SECRET_HEADER as TASKHUB_HEADER, isValidTaskHubSecret } from './services/taskhub.service';
 import { storageModuleContext } from './services/storage/drive-context';
+import { recordedLine } from './utils/recordedWording';
 
 const app = express();
+
+// Finalized document lines go out with the wording they were approved with.
+app.set('json replacer', (_key: string, value: unknown) => recordedLine(value));
 
 app.use(helmet());
 app.use(cors({ origin: '*' }));

@@ -44,6 +44,7 @@ import FilePicker from '../components/FilePicker';
 import { ProofNumberField, proofHeaders } from '../components/ProofNumber';
 import { lineLabel } from '@hospital-erp/shared';
 import { useCreateReview } from '../components/CreateReview';
+import ItemNameEdit from '../components/ItemNameEdit';
 
 interface GatePassItem {
   materialName: string;
@@ -82,6 +83,7 @@ interface ApprovedPO {
   grandTotal: number;
   items: {
     materialName: string;
+    itemId?: string | null;
     specification?: string | null;
     quantity: number;
     orderedQuantity: number;
@@ -585,7 +587,7 @@ export default function GatePassesPage() {
                     <TableBody>
                       {selectedPO.items?.map((item, idx) => (
                         <TableRow key={idx}>
-                          <TableCell>{lineLabel(item)}</TableCell>
+                          <TableCell>{lineLabel(item)}<ItemNameEdit itemId={item.itemId} specification={item.specification} /></TableCell>
                           <TableCell>{item.orderedQuantity}</TableCell>
                           <TableCell>{item.receivedQuantity}</TableCell>
                           <TableCell>{item.inTransitQuantity ?? 0}</TableCell>
