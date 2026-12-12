@@ -34,12 +34,14 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
 import { canManageModuleAccess } from '../utils/moduleAccess';
+import PhotoUploaderDialog, { type PhotoUploaderEdit } from '../components/PhotoUploaderDialog';
 interface UserRow {
   id: string;
   phone: string;
   name: string;
   role: string; // Can be UserRole or dynamic admin role (ADMIN_3, ADMIN_4, ...)
   projectId: string | null;
+  photoProjectIds?: string[];
   isActive: boolean;
   createdAt: string;
 }
@@ -70,6 +72,7 @@ export default function UsersPage() {
   const [successMsg, setSuccessMsg] = useState('');
   const [editingPhone, setEditingPhone] = useState<Record<string, string>>({});
   const [createAdminOpen, setCreateAdminOpen] = useState(false);
+  const [uploaderDialog, setUploaderDialog] = useState<{ open: boolean; editing: PhotoUploaderEdit | null }>({ open: false, editing: null });
   const [nextAdminRole, setNextAdminRole] = useState<string | null>(null);
   const [nextAdminLabel, setNextAdminLabel] = useState<string>('');
   const [loadingNextAdmin, setLoadingNextAdmin] = useState(false);
@@ -168,9 +171,14 @@ export default function UsersPage() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 2 }}>
         <Typography variant="h5" fontWeight={600} sx={{ fontSize: { xs: '1.25rem', sm: '1.5rem' } }}>{tr('title')}</Typography>
-        <Button variant="contained" color="primary" size="small" onClick={handleOpenCreateAdmin}>
-          {tr('createNewAdmin')}
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <Button variant="outlined" color="primary" size="small" onClick={() => setUploaderDialog({ open: true, editing: null })}>
+            {tr('addPhotoUploader')}
+          </Button>
+          <Button variant="contained" color="primary" size="small" onClick={handleOpenCreateAdmin}>
+            {tr('createNewAdmin')}
+          </Button>
+        </Box>
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         {tr('note')}
@@ -247,6 +255,15 @@ export default function UsersPage() {
                         ))}
                       </TextField>
                     )}
+                    {user.role === UserRole.PHOTO_UPLOADER && (
+                      <Button
+                        size="small"
+                        sx={{ display: 'block', mt: 0.5 }}
+                        onClick={() => setUploaderDialog({ open: true, editing: { id: user.id, name: user.name, projectId: user.projectId, photoProjectIds: user.photoProjectIds } })}
+                      >
+                        {tr('uploaderProjects', { count: 1 + (user.photoProjectIds?.filter((p) => p !== user.projectId).length ?? 0) })}
+                      </Button>
+                    )}
                   </TableCell>
                   <TableCell data-label={tr('active')}>
                     <FormControlLabel
@@ -276,6 +293,8 @@ export default function UsersPage() {
         </TableContainer>
         </ResponsiveTable>
       </Card>
+
+      <PhotoUploaderDialog open={uploaderDialog.open} editing={uploaderDialog.editing} onClose={() => setUploaderDialog({ open: false, editing: null })} />
 
       {/* Create New Admin Dialog */}
       <ResponsiveDialog open={createAdminOpen} onClose={() => setCreateAdminOpen(false)} fullWidth maxWidth="sm">

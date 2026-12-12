@@ -20,5 +20,16 @@
   "selectPromote": "Select a user to promote to {{r}}:",
   "assign": "Assign {{r}}",
   "inactive": "Inactive",
-  "adminWord": "Admin"
+  "adminWord": "Admin",
+  "addPhotoUploader": "Add Photo Uploader",
+  "uploaderCreateTitle": "Add Photo Uploader",
+  "uploaderEditTitle": "Projects for {{name}}",
+  "uploaderHelp": "A Photo Uploader can only take and upload photos from the Photo Upload page. They sign in with their phone number and PIN like everyone else, but cannot open any other part of the ERP.",
+  "uploaderPhoneHelp": "10-digit mobile number (+91 is added)",
+  "uploaderHomeProject": "Main project",
+  "uploaderMoreProjects": "Also allowed to upload into",
+  "uploaderSave": "Save",
+  "uploaderCreate": "Create account",
+  "uploaderProjects_one": "Projects: {{count}}",
+  "uploaderProjects_other": "Projects: {{count}}"
 }

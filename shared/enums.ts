@@ -12,6 +12,11 @@ export enum UserRole {
   ACCOUNTS_HEAD = 'ACCOUNTS_HEAD',
   ADMIN = 'ADMIN',
   ADMIN_2 = 'ADMIN_2',
+  /**
+   * Restricted login that can only use the Photo Upload portal (/photo-upload,
+   * /api/photo-uploader). Every other API path is refused by the auth middleware.
+   */
+  PHOTO_UPLOADER = 'PHOTO_UPLOADER',
   // Dynamic admin roles (ADMIN_3, ADMIN_4, ...) are generated at runtime.
   // They are NOT in this enum but are valid roles stored in the DB.
   // Use isAdminRole() to check if a role string is any admin role.
@@ -48,6 +53,7 @@ export function getRoleLabel(role: string): string {
     [UserRole.ACCOUNTS_HEAD]: 'Accounts Head',
     [UserRole.ADMIN]: 'Admin 1',
     [UserRole.ADMIN_2]: 'Admin 2',
+    [UserRole.PHOTO_UPLOADER]: 'Photo Uploader',
   };
   if (labels[role]) return labels[role];
   if (/^ADMIN_\d+$/.test(role)) {
@@ -704,6 +710,9 @@ export enum Permission {
   // Never in PERMISSION_MATRIX: granted per user via extraPermissions (or '*').
   // Every use is written to the audit log as an override.
   APPROVAL_OVERRIDE = 'APPROVAL_OVERRIDE',
+  // Use the dedicated Photo Upload portal. Held only by the PHOTO_UPLOADER role (and super admins).
+  // Deliberately NOT UPLOAD_PHOTOS: that one also opens the Site Photos page and its delete route.
+  PHOTO_UPLOAD_PORTAL = 'PHOTO_UPLOAD_PORTAL',
 }
 
 export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
@@ -883,6 +892,7 @@ export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
     Permission.CREATE_MPR,
     Permission.VIEW_MPR,
   ],
+  [UserRole.PHOTO_UPLOADER]: [Permission.PHOTO_UPLOAD_PORTAL],
 };
 
 export const SUPER_ADMIN_GRANT = '*';

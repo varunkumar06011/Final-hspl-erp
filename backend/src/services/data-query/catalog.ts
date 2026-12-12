@@ -37,6 +37,7 @@ export const DATA_EXCLUDED: Record<string, string> = {
   ChatAttachment: 'private conversations',
   ProofNumber: 'bookkeeping for papers',
   FileFingerprint: 'file hashes, technical',
+  PhotoUpload: 'Photo Upload portal ledger (storage paths, hashes)',
   DuplicateFlag: 'admin-only review list with its own page',
   ApprovalSignature: 'signature images',
   VendorBankAccount: 'vendor bank account numbers; not for Miko to read or quote',

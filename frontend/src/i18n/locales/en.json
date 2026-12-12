@@ -347,6 +347,7 @@
     "ACCOUNTS_HEAD": "Accounts Head",
     "ADMIN": "Admin 1",
     "ADMIN_2": "Admin 2",
+    "PHOTO_UPLOADER": "Photo Uploader",
     "adminN": "Admin {{num}}"
   },
   "login": {

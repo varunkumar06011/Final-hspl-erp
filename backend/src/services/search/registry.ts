@@ -98,6 +98,7 @@ export const EXCLUDED_MODELS: Record<string, string> = {
   AppNotification: 'per-user inbox, not shared records',
   AuditLog: 'system trail with raw JSON snapshots; has its own page',
   AssetScan: 'high-volume scan log',
+  PhotoUpload: 'Photo Upload portal ledger; the photo shows on the record it was filed under',
   AssetMovement: 'high-volume movement log',
   ApprovalWorkflow: 'plumbing; approvals surface on the record they belong to',
   ApprovalStep: 'plumbing; approvals surface on the record they belong to',

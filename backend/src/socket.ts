@@ -57,6 +57,10 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
       if (!user || !user.isActive) {
         return next(new Error('Unauthorized'));
       }
+      // The Photo Uploader portal has no live feed: it must not listen to project-wide events.
+      if (user.role === 'PHOTO_UPLOADER') {
+        return next(new Error('Unauthorized'));
+      }
 
       socket.data.user = {
         id: user.id,

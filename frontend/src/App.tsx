@@ -4,7 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './config/queryClient';
 import { hydrateDashboardCache, watchDashboardCache } from './utils/dashboardCache';
 import { Box, CircularProgress } from '@mui/material';
-import { Permission, UserRole } from '@hospital-erp/shared';
+import { Permission, PHOTO_UPLOAD_PATH, UserRole } from '@hospital-erp/shared';
 import { ColorModeProvider } from './config/ColorModeContext';
 import { ToastProvider } from './components/ToastProvider';
 import DuplicateWarningListener from './components/DuplicateWarningListener';
@@ -101,6 +101,7 @@ const ChatPage = lazyWithRetry(() => import('./pages/ChatPage'));
 const ActivityLogPage = lazyWithRetry(() => import('./pages/ActivityLogPage'));
 const ModuleAccessPage = lazyWithRetry(() => import('./pages/ModuleAccessPage'));
 const NoAccessPage = lazyWithRetry(() => import('./pages/NoAccessPage'));
+const PhotoUploadPage = lazyWithRetry(() => import('./pages/PhotoUploadPage'));
 // Public legal/support pages — must be reachable without a session (login
 // checkbox links here; Apple also requires working privacy-policy and
 // support URLs pre-login).
@@ -223,6 +224,17 @@ export default function App() {
                   <Route path="/privacy-policy" element={<Suspense fallback={<PageLoader />}><PrivacyPolicyPage /></Suspense>} />
                   <Route path="/terms" element={<Suspense fallback={<PageLoader />}><TermsConditionsPage /></Suspense>} />
                   <Route path="/support" element={<Suspense fallback={<PageLoader />}><SupportPage /></Suspense>} />
+                  {/* Photo Uploader portal: its own bare page, no ERP shell, sidebar or dashboard */}
+                  <Route
+                    path={PHOTO_UPLOAD_PATH}
+                    element={
+                      <ProtectedRoute permission={Permission.PHOTO_UPLOAD_PORTAL}>
+                        <Suspense fallback={<PageLoader />}>
+                          <PhotoUploadPage />
+                        </Suspense>
+                      </ProtectedRoute>
+                    }
+                  />
                   <Route
                     path="/"
                     element={

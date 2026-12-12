@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { verifyFirebaseToken } from '../config/firebase';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { APPROVER_ROLES, UserRole, getNextAdminRole, effectiveExtraPermissions, normalizeModuleAccess } from '@hospital-erp/shared';
+import { APPROVER_ROLES, UserRole, getNextAdminRole, effectiveExtraPermissions, normalizeModuleAccess, photoUploaderProjectIds } from '@hospital-erp/shared';
 import type { User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
@@ -33,6 +33,25 @@ function accessFields(user: User) {
 }
 
 const INVALID_PROJECT = { error: 'The selected project is not available. Please choose another.' };
+const PROJECT_NOT_AUTHORISED = { error: 'This account is not authorised for the selected project.' };
+
+/** True when a Photo Uploader asks for a project their account is not authorised for. */
+function uploaderProjectDenied(
+  user: { role: string; projectId: string | null; photoProjectIds?: string[] | null },
+  projectId: string,
+): boolean {
+  const allowed = photoUploaderProjectIds(user);
+  return !!allowed && !allowed.includes(projectId);
+}
+
+/** Extra projects for a Photo Uploader account; every one must exist and not be archived. */
+async function validPhotoProjects(ids: string[] | undefined): Promise<string[] | null> {
+  const unique = [...new Set(ids ?? [])];
+  for (const id of unique) {
+    if (!(await isProjectUsable(id))) return null;
+  }
+  return unique;
+}
 
 export async function verifyToken(
   req: AuthenticatedRequest,
@@ -156,11 +175,17 @@ export async function createUser(
   _next: NextFunction
 ): Promise<void> {
   try {
-    const { phone, name, role, projectId } = req.body;
+    const { phone, name, role, projectId, photoProjectIds } = req.body;
 
     const existing = await prisma.user.findUnique({ where: { phone } });
     if (existing) {
       res.status(409).json({ error: 'User with this phone number already exists' });
+      return;
+    }
+
+    const extraProjects = role === UserRole.PHOTO_UPLOADER ? await validPhotoProjects(photoProjectIds) : [];
+    if (!extraProjects) {
+      res.status(400).json(INVALID_PROJECT);
       return;
     }
 
@@ -172,6 +197,7 @@ export async function createUser(
         role,
         projectId,
         isActive: true,
+        ...(extraProjects.length > 0 && { photoProjectIds: extraProjects }),
       },
     });
 
@@ -183,6 +209,7 @@ export async function createUser(
       role: user.role,
       projectId: user.projectId,
       isActive: user.isActive,
+      photoProjectIds: user.photoProjectIds,
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to create user' });
@@ -196,12 +223,27 @@ export async function updateUser(
 ): Promise<void> {
   try {
     const { id } = req.params;
-    const { name, phone, role, isActive, projectId } = req.body;
+    const { name, phone, role, isActive, projectId, photoProjectIds } = req.body;
 
     const existing = await prisma.user.findUnique({ where: { id } });
     if (!existing) {
       res.status(404).json({ error: 'User not found' });
       return;
+    }
+
+    const finalRole = role ?? existing.role;
+    let extraProjects: string[] | undefined;
+    if (photoProjectIds !== undefined) {
+      if (finalRole !== UserRole.PHOTO_UPLOADER) {
+        res.status(400).json({ error: 'Authorised projects apply to Photo Uploader accounts only' });
+        return;
+      }
+      const valid = await validPhotoProjects(photoProjectIds);
+      if (!valid) {
+        res.status(400).json(INVALID_PROJECT);
+        return;
+      }
+      extraProjects = valid;
     }
 
     if (id === req.user!.id && isActive === false) {
@@ -249,6 +291,7 @@ export async function updateUser(
         ...(role && { role }),
         ...(isActive !== undefined && { isActive }),
         ...(projectId && { projectId }),
+        ...(extraProjects && { photoProjectIds: extraProjects }),
       },
     });
 
@@ -260,6 +303,7 @@ export async function updateUser(
       role: updated.role,
       projectId: updated.projectId,
       isActive: updated.isActive,
+      photoProjectIds: updated.photoProjectIds,
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to update user' });
@@ -283,6 +327,7 @@ export async function listUsers(
           name: true,
           role: true,
           projectId: true,
+          photoProjectIds: true,
           isActive: true,
           createdAt: true,
         },
@@ -513,6 +558,10 @@ export async function pinLogin(
       res.status(400).json(INVALID_PROJECT);
       return;
     }
+    if (uploaderProjectDenied(user, projectId)) {
+      res.status(403).json(PROJECT_NOT_AUTHORISED);
+      return;
+    }
 
     // Record legal consent — keeps the first acceptance timestamp.
     const termsAcceptedAt = user.termsAcceptedAt ?? new Date();
@@ -564,6 +613,10 @@ export async function setPin(
       res.status(400).json(INVALID_PROJECT);
       return;
     }
+    if (uploaderProjectDenied(user, projectId)) {
+      res.status(403).json(PROJECT_NOT_AUTHORISED);
+      return;
+    }
 
     const pinHash = await bcrypt.hash(pin, 10);
     const termsAcceptedAt = user.termsAcceptedAt ?? new Date();
@@ -608,6 +661,13 @@ export async function switchProject(
     }
 
     const user = req.user!;
+    if (user.role === UserRole.PHOTO_UPLOADER) {
+      const row = await prisma.user.findUnique({ where: { id: user.id } });
+      if (!row || uploaderProjectDenied(row, projectId)) {
+        res.status(403).json(PROJECT_NOT_AUTHORISED);
+        return;
+      }
+    }
     res.json({
       token: signJwt(user.id, projectId),
       user: {

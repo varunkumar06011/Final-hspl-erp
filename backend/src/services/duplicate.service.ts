@@ -22,7 +22,7 @@ import { getStorageService, type StorageService, type UploadResult } from './sto
 /** Days either side within which the same shop/vendor + amount counts as a possible duplicate. */
 export const SOFT_DUPLICATE_DAYS = 7;
 /** Buckets never fingerprinted or flagged (branding, not evidence). */
-const SKIP_BUCKETS = new Set(['logos']);
+const SKIP_BUCKETS = new Set(['logos', 'thumbnails']);
 
 export interface DuplicateWarning {
   kind: 'FILE' | 'AMOUNT' | 'PROOF_REUSE';
