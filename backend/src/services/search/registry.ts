@@ -77,6 +77,7 @@ export const REGISTRY: Record<string, EntityRegistration> = {
   Inspection: { path: byId('/inspections') },
   Staff: { label: 'Labour', path: byId('/labour') },
   SitePhoto: { label: 'Site Photo', path: byId('/photos'), title: ['caption'] },
+  ProgressPhoto: { label: 'Progress Photo', path: byId('/construction-progress'), title: ['caption'] },
 };
 
 /**
@@ -85,8 +86,12 @@ export const REGISTRY: Record<string, EntityRegistration> = {
  * indexable nor listed here, so new tables are always a conscious decision.)
  */
 export const EXCLUDED_MODELS: Record<string, string> = {
+  BillIdentity: 'duplicate-detection keys; the bills themselves are searchable',
+  DuplicateAttempt: 'refused attempts; shown on the Duplicate Bill Review page',
+  IdempotencyKey: 'request replay cache with raw response bodies',
   User: 'shared across projects; managed from the Users page',
   Document: 'general documents can be PIN-locked; their names must not leak through search',
+  ProgressAiPhoto: 'AI answers are for supervisors and admins only',
   Project: 'the tenant itself, not project data',
   PushSubscription: 'device tokens',
   VendorBankAccount: 'bank account numbers are not searchable; the vendor page shows them',
@@ -126,7 +131,7 @@ export const EXCLUDED_MODELS: Record<string, string> = {
  * paths and technical blobs. Matched against the column name.
  */
 export const SENSITIVE_COLUMN =
-  /hash|token|password|secret|otp|signature|firebase|filepath|url|photoproof|mimetype|useragent|regeneration|mentions|prefs|snapshot/i;
+  /hash|token|password|secret|otp|signature|firebase|filepath|url|photoproof|mimetype|useragent|regeneration|mentions|prefs|snapshot|bankaccountnumber/i;
 
 /** Limits that keep one record from dominating memory or results. */
 export const LIMITS = {

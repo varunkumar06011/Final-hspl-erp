@@ -54,6 +54,10 @@ import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import CameraCapture from './CameraCapture';
 import MikoActivityDialog from './MikoActivityDialog';
+import ProgressUpload from './ProgressUpload';
+import { useAuthStore } from '../stores/authStore';
+import { moduleSwitchedOff } from '../utils/moduleAccess';
+import { Permission, hasPermission } from '@hospital-erp/shared';
 import { enumLabel, formatCurrency, formatDate } from '../utils/enumOptions';
 
 interface GeminiContent {
@@ -321,6 +325,12 @@ export default function AssistantDrawer({ open, onClose }: Props) {
   // Latest versions of callbacks used from recorder / audio events (which keep the closure of when they were set).
   const sendRef = useRef<(raw: string) => Promise<void>>(async () => undefined);
   const startRecordingRef = useRef<() => Promise<void>>(async () => undefined);
+
+  // Daily site progress: the same upload form as Construction Progress (no AI call, nothing guessed).
+  const user = useAuthStore((s) => s.user);
+  const canUploadProgress =
+    !!user && hasPermission(user.role, Permission.UPLOAD_PHOTOS, user.extraPermissions) && !moduleSwitchedOff(user, 'constructionProgress');
+  const [progressUpload, setProgressUpload] = useState(false);
 
   const { data: flowData } = useQuery<{ simple: boolean; flows: FlowOption[] }>({
     queryKey: ['assistant-flows'],
@@ -989,17 +999,42 @@ export default function AssistantDrawer({ open, onClose }: Props) {
             </Button>
           );
         })}
+        {canUploadProgress && (
+          <Button
+            variant="outlined"
+            size={compact ? 'small' : 'medium'}
+            startIcon={<CameraIcon />}
+            onClick={() => setProgressUpload(true)}
+            disabled={busy}
+            sx={{ justifyContent: 'flex-start', textAlign: 'left', textTransform: 'none', lineHeight: 1.25 }}
+          >
+            {t('progressUpload')}
+          </Button>
+        )}
       </Box>
     </Box>
   );
 
+  const hasMenu = flowOptions.length > 0 || canUploadProgress;
   const lastId = messages.length ? messages[messages.length - 1].id : -1;
 
   return (
+    <>
+    {canUploadProgress && (
+      <ProgressUpload
+        open={open && progressUpload}
+        onClose={() => setProgressUpload(false)}
+        onUploaded={(count) => {
+          addMsg({ role: 'assistant', text: t('progressSaved', { count }), tables: [], pending: [], ask: null, document: null });
+          addMsg({ role: 'menu' });
+        }}
+      />
+    )}
     <Drawer
       data-edit-keep
       anchor="right"
-      open={open}
+      // Out of the way while the upload form is up; the chat is still there afterwards.
+      open={open && !progressUpload}
       onClose={onClose}
       // Above page dialogs, menus and snackbars so Miko is never hidden behind them.
       sx={{ zIndex: (theme) => theme.zIndex.tooltip + 100 }}
@@ -1166,7 +1201,7 @@ export default function AssistantDrawer({ open, onClose }: Props) {
                 {t('menuHint')}
               </Typography>
             </Box>
-            {flowOptions.length > 0 && renderMenu(t('menuTitle'), false)}
+            {hasMenu && renderMenu(t('menuTitle'), false)}
             <Typography variant="subtitle2" sx={{ fontWeight: 600, mt: 2.5, mb: 1 }}>
               {t('menuOr')}
             </Typography>
@@ -1186,7 +1221,7 @@ export default function AssistantDrawer({ open, onClose }: Props) {
 
         {messages.map((m) => {
           if (m.role === 'menu') {
-            return m.id === lastId && flowOptions.length > 0 ? (
+            return m.id === lastId && hasMenu ? (
               <Box key={m.id}>{simple ? renderSimpleStart() : renderMenu(t('whatNext'), true)}</Box>
             ) : null;
           }
@@ -1909,5 +1944,6 @@ export default function AssistantDrawer({ open, onClose }: Props) {
       </Box>
       <MikoActivityDialog open={activityOpen} onClose={() => setActivityOpen(false)} />
     </Drawer>
+    </>
   );
 }

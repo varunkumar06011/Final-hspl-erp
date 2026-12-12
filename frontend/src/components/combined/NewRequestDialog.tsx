@@ -185,7 +185,7 @@ export default function NewRequestDialog({ open, onClose, onCreated }: { open: b
             <ToggleButtonGroup exclusive size="small" value={vendorMode} onChange={(_e, v) => {
               if (!v) return;
               setVendorMode(v);
-              if (v === 'new') setPayment((p) => ({ ...p, accountNumber: '', ifscCode: '', bankName: '' }));
+              if (v === 'new') setPayment((p) => ({ ...p, bankAccountId: undefined, accountNumber: '', ifscCode: '', bankName: '' }));
             }}>
               <ToggleButton value="existing">{t('existingVendor')}</ToggleButton>
               <ToggleButton value="new">{t('newVendor')}</ToggleButton>
@@ -194,8 +194,8 @@ export default function NewRequestDialog({ open, onClose, onCreated }: { open: b
               <VendorAutocomplete label={t('vendor')} value={vendorId} onChange={(id, v) => {
                 setVendorId(id);
                 setVendorPicked(v);
-                // Show the account already on file so it can be corrected if it is wrong.
-                setPayment((p) => ({ ...p, accountNumber: v?.bankAccountNumber ?? '', ifscCode: v?.ifscCode ?? '', bankName: v?.bankName ?? '' }));
+                // The vendor's primary account is then preselected from its saved accounts.
+                setPayment((p) => ({ ...p, bankAccountId: undefined, accountHolderName: '', accountNumber: '', ifscCode: '', bankName: '' }));
               }} required />
             ) : (
               <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>

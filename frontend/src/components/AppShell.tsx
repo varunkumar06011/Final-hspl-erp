@@ -58,6 +58,7 @@ import { canManageModuleAccess, canUseModule } from '../utils/moduleAccess';
 import { useSessionProfile } from '../hooks/useSessionProfile';
 import { useDataSync } from '../hooks/useDataSync';
 import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
+import { DuplicateBillGuard } from './DuplicateBill';
 import ApprovalPopup from './ApprovalPopup';
 import { useEditLock } from '../hooks/useEditLock';
 import { onForegroundMessage, enableNotifications, isPushSupported, getPermissionState, PUSH_DEEP_LINK_KEY } from '../config/notifications';
@@ -838,6 +839,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Approve / reject pop-up for users it is switched on for (Module Access) */}
       <ApprovalPopup />
+      <DuplicateBillGuard />
 
       {/* Real-time presence — shows other users viewing the same page */}
       <PresenceBar />

@@ -124,5 +124,7 @@
   "confirmArrange": "Arrange {{t}} vouchers in date order? Voucher numbers will be swapped so the oldest date gets the lowest number. Dates, amounts and entries stay the same.",
   "okArranged": "Done. {{n}} vouchers got a new number in date order.",
   "okAlreadyArranged": "Vouchers are already in date order.",
-  "editTitle": "Edit {{t}}"
+  "editTitle": "Edit {{t}}",
+  "vpPayments": "Payments",
+  "vpBalance": "Amount {{total}} · Paid {{paid}} · Outstanding {{due}}"
 }

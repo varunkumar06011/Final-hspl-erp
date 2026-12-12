@@ -14,5 +14,20 @@
   "search": "Search asset items by name or SKU...",
   "viewUnits": "View units",
   "uncat": "Uncategorized",
-  "totalValue": "Total Value: ₹{{v}}"
+  "totalValue": "Total Value: ₹{{v}}",
+  "legacy": {
+    "button": "Number old assets",
+    "title": "Number old assets",
+    "intro": "These items are in stock without asset numbers. Tick the ones that are equipment: each piece gets its own number and name. A consumable turned into an asset cannot be turned back.",
+    "none": "Nothing to number. Every asset in stock already has a number.",
+    "pieces_one": "{{count}} piece",
+    "pieces_other": "{{count}} pieces",
+    "NO_NUMBERS": "Asset without numbers",
+    "LOOKS_ASSET": "Looks like equipment",
+    "UNSURE": "Not sure",
+    "cancel": "Cancel",
+    "confirm": "Give numbers",
+    "done_one": "{{count}} number created.",
+    "done_other": "{{count}} numbers created."
+  }
 }

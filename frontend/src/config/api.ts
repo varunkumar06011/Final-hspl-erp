@@ -3,6 +3,7 @@ import { useNetworkStore } from '../stores/networkStore';
 import { useAuthStore } from '../stores/authStore';
 import { API_BASE_URL } from './appConfig';
 import { clearPersistedProjectData } from '../utils/sessionCleanup';
+import { duplicateHandler, idempotencyKeyFor, type DuplicateRefusal } from './duplicates';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -23,6 +24,11 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    // The same create / pay request sent twice (double click, retry) runs once on the server.
+    if (!config.headers['Idempotency-Key']) {
+      const key = idempotencyKeyFor(config.method ?? 'get', config.url ?? '', config.data);
+      if (key) config.headers['Idempotency-Key'] = key;
+    }
     return config;
   },
   (error) => Promise.reject(error)
@@ -42,7 +48,21 @@ api.interceptors.response.use(
     }
     return response;
   },
-  (error) => {
+  async (error) => {
+    // A duplicate bill refused by the server: show the matching bill. A suspected one can be
+    // repeated as "request review"; the caller then gets that answer as if it were the first.
+    const refusal = error.response?.status === 409 ? (error.response.data as DuplicateRefusal | undefined) : undefined;
+    const show = duplicateHandler();
+    if (show && refusal?.duplicate && error.config) {
+      const review = show(refusal);
+      if (refusal.code === 'SUSPECTED_DUPLICATE_BILL' && (await review)) {
+        const config = { ...error.config };
+        config.headers['x-duplicate-review'] = 'request';
+        config.headers['Idempotency-Key'] = `review-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        return api.request(config);
+      }
+    }
+
     // A 401 with a stored token means the token is expired/invalid — every
     // request will keep failing, so staying "logged in" just hangs the app on
     // dead data. Clear it and send the user to login once.
