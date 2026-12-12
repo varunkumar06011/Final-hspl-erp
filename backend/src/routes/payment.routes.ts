@@ -1,3 +1,14 @@
+import { idempotent } from '../middleware/idempotency';
+import {
+  assertBillProcessable,
+  assertPaymentReferenceUnused,
+  assertRequestBillsProcessable,
+  assertVoucherBillsProcessable,
+  digestFiles,
+  precheckBill,
+  registerBill,
+  type BillInput,
+} from '../services/bill-registry.service';
 import { Router, Response, NextFunction } from 'express';
 import { Permission, AuditAction, PaymentStatus, UserRole, InvoiceVerificationStatus, VoucherType } from '@hospital-erp/shared';
 import {
@@ -10,8 +21,24 @@ import {
   createAdvancePaymentSchema,
   updatePaymentRequestSchema,
   POPaymentType,
+  createVoucherPaymentSchema,
+  updateVoucherPaymentSchema,
+  VOUCHER_PAYMENT_TYPE,
 } from '@hospital-erp/shared';
+import {
+  assertAdvanceFits,
+  assertNoTwin,
+  assertSettlable,
+  checkAllocations,
+  paidThroughVouchers,
+  payableVouchers,
+  recalcAllocationInvoices,
+  splitByBudgetHead,
+  vendorLedgerPayable,
+} from '../services/voucher-settlement.service';
 import { prisma } from '../config/prisma';
+import { resolvePayee } from '../services/vendor-payee.service';
+import { Prisma } from '@prisma/client';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
 import { validateMiddleware } from '../middleware/validate';
@@ -61,16 +88,32 @@ const prInclude = {
       mode: true,
       reference: true,
       date: true,
+      payeeSnapshot: true,
       bankAccountId: true,
       cashAccountId: true,
       bankAccount: { select: { id: true, accountName: true } },
       cashAccount: { select: { id: true, name: true } },
       journalVoucherId: true,
       journalVoucher: { select: { jvNumber: true } },
+      status: true,
     },
   },
   budgetHead: { select: { id: true, particulars: true } },
+  allocations: {
+    select: {
+      id: true,
+      amount: true,
+      journalVoucherId: true,
+      journalVoucher: { select: { jvNumber: true, date: true, description: true, status: true } },
+    },
+    orderBy: { createdAt: 'asc' as const },
+  },
 };
+
+/** Frozen payee for a payment recorded from an existing voucher (bank payments only). */
+function payeeCopy(bankAccountId: string | null, snapshot: unknown) {
+  return bankAccountId && snapshot ? { payeeSnapshot: snapshot as Prisma.InputJsonValue } : {};
+}
 
 // GET / — list all payment requests (invoices + expenses)
 router.get(
@@ -264,13 +307,20 @@ router.get(
         orderBy: { createdAt: 'desc' },
       });
 
+      const viaVouchers = await prisma.paymentAllocation.groupBy({
+        by: ['poId'],
+        where: { poId: { in: pos.map((po) => po.id) }, paymentRequest: { status: PaymentStatus.PAID, deletedAt: null } },
+        _sum: { amount: true },
+      });
+      const voucherPaid = new Map(viaVouchers.map((r) => [r.poId, Number(r._sum.amount ?? 0)]));
+
       const result = pos.map((po) => {
         const activeRequest = po.advancePaymentRequests.find(
           (pr) => pr.status === PaymentStatus.PENDING || pr.status === PaymentStatus.APPROVED
         );
         const paidAdvances = po.advancePaymentRequests
           .filter((pr) => pr.status === PaymentStatus.PAID)
-          .reduce((sum, pr) => sum + Number(pr.amount), 0);
+          .reduce((sum, pr) => sum + Number(pr.amount), 0) + (voucherPaid.get(po.id) ?? 0);
         const payable = Number(po.grandTotal) - Number(po.totalDeductions ?? 0);
         return {
           id: po.id,
@@ -302,6 +352,7 @@ router.get(
 // POST /po-advance — create advance payment request against a PO (with file upload + approval workflow)
 router.post(
   '/po-advance',
+  idempotent,
   rbacMiddleware(Permission.VIEW_FINANCIALS),
   upload.single('file'),
   validateMiddleware(createAdvancePaymentSchema),
@@ -340,6 +391,8 @@ router.post(
         return;
       }
 
+      await assertRequestBillsProcessable(prisma, { poId });
+
       // Check for existing active advance payment request
       if (po.advancePaymentRequests.length > 0) {
         res.status(409).json({ error: 'An active advance payment request already exists for this PO. Complete or reject it before creating another.' });
@@ -351,7 +404,7 @@ router.post(
         where: { poId, status: PaymentStatus.PAID, deletedAt: null, type: 'ADVANCE' },
         _sum: { amount: true },
       });
-      const alreadyPaid = Number(paidAdvances._sum.amount) || 0;
+      const alreadyPaid = (Number(paidAdvances._sum.amount) || 0) + (await paidThroughVouchers(prisma, { poId }));
       const payable = Number(po.grandTotal) - Number(po.totalDeductions ?? 0);
       const outstanding = payable - alreadyPaid;
       if (Number(amount) > outstanding) {
@@ -362,6 +415,10 @@ router.post(
         res.status(400).json({ error: 'Advance amount must be greater than zero' });
         return;
       }
+
+      const payee = paymentMode === 'BANK_TRANSFER'
+        ? await resolvePayee({ projectId, vendorId: po.vendorId, accountId: req.body.vendorBankAccountId, confirmed: req.body.payeeConfirmed })
+        : null;
 
       // Handle file upload (proof of advance payment — e.g. bank transfer receipt)
       let filePath: string | null = null;
@@ -383,11 +440,17 @@ router.post(
       const finalRequestNumber = await resolveUniqueRequestNumber(projectId, String(requestNumber));
 
       const result = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "purchase_orders" WHERE id = ${poId}::uuid FOR UPDATE`;
+        const open = await tx.paymentRequest.count({
+          where: { poId, type: 'ADVANCE', deletedAt: null, status: { in: [PaymentStatus.PENDING, PaymentStatus.APPROVED] } },
+        });
+        if (open > 0) throw Object.assign(new Error('An active advance payment request already exists for this PO.'), { status: 409 });
         const created = await tx.paymentRequest.create({
           data: {
             projectId,
             // No approval step: a request is ready to record the moment it is raised.
             status: PaymentStatus.APPROVED,
+            ...(payee ? { vendorBankAccountId: payee.accountId, payeeSnapshot: payee.snapshot } : {}),
             poId,
             vendorId,
             paymentCode,
@@ -436,6 +499,7 @@ router.post(
 // POST /invoice-payment — create payment request for a verified invoice
 router.post(
   '/invoice-payment',
+  idempotent,
   rbacMiddleware(Permission.VIEW_FINANCIALS),
   validateMiddleware(createPaymentRequestSchema),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -473,6 +537,8 @@ router.post(
         return;
       }
 
+      await assertBillProcessable(prisma, 'VENDOR_INVOICE', invoiceId);
+
       const { outstanding } = await getInvoicePaymentSummary(invoiceId);
       if (Number(amount) > outstanding) {
         res.status(400).json({ error: `Payment amount cannot exceed outstanding balance of ${outstanding}` });
@@ -483,15 +549,25 @@ router.post(
         return;
       }
 
+      const payee = paymentMode === 'BANK_TRANSFER'
+        ? await resolvePayee({ projectId, vendorId: invoice.vendorId, accountId: req.body.vendorBankAccountId, confirmed: req.body.payeeConfirmed })
+        : null;
+
       const paymentCode = await generatePaymentCode(projectId);
       const finalRequestNumber = await resolveUniqueRequestNumber(projectId, String(requestNumber));
 
       const result = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "vendor_invoices" WHERE id = ${invoiceId}::uuid FOR UPDATE`;
+        const open = await tx.paymentRequest.count({
+          where: { invoiceId, deletedAt: null, status: { in: [PaymentStatus.PENDING, PaymentStatus.APPROVED] } },
+        });
+        if (open > 0) throw Object.assign(new Error('An active payment request already exists for this invoice.'), { status: 409 });
         const created = await tx.paymentRequest.create({
           data: {
             projectId,
             // No approval step: a request is ready to record the moment it is raised.
             status: PaymentStatus.APPROVED,
+            ...(payee ? { vendorBankAccountId: payee.accountId, payeeSnapshot: payee.snapshot } : {}),
             invoiceId,
             vendorId,
             paymentCode,
@@ -537,6 +613,7 @@ router.post(
 // POST /expense — create daily expense with file upload
 router.post(
   '/expense',
+  idempotent,
   rbacMiddleware(Permission.VIEW_FINANCIALS),
   upload.single('file'),
   validateMiddleware(createExpenseSchema),
@@ -549,6 +626,20 @@ router.post(
         res.status(400).json({ error: 'Description, amount, and category are required' });
         return;
       }
+
+      // An expense bill that is already on another record is refused before anything is stored.
+      const requestReview = req.header('x-duplicate-review') === 'request';
+      const expenseBill: Omit<BillInput, 'sourceId' | 'reference'> | null = req.file
+        ? {
+            projectId,
+            sourceType: 'EXPENSE',
+            billDate: expenseDate ? new Date(expenseDate) : new Date(),
+            amount: Number(amount),
+            ...(await digestFiles([req.file])),
+            createdBy: req.user!.id,
+          }
+        : null;
+      if (expenseBill) await precheckBill(expenseBill, requestReview);
 
       const paymentCode = await generatePaymentCode(projectId);
 
@@ -590,6 +681,7 @@ router.post(
         });
 
 
+        if (expenseBill) await registerBill(tx, { ...expenseBill, sourceId: created.id, reference: paymentCode }, { mode: 'new', requestReview });
         return created;
       });
 
@@ -608,6 +700,215 @@ router.post(
       });
 
       res.status(201).json(record);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /payable-vouchers?vendorId= — a vendor's unpaid and part-paid vouchers for one payment
+router.get(
+  '/payable-vouchers',
+  rbacMiddleware(Permission.VIEW_FINANCIALS),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      const vendorId = String(req.query.vendorId ?? '');
+      const excludeRequestId = req.query.excludeRequestId ? String(req.query.excludeRequestId) : undefined;
+      const vendor = await prisma.vendor.findFirst({ where: { id: vendorId, projectId, deletedAt: null }, select: { id: true } });
+      if (!vendor) {
+        res.status(404).json({ error: 'Vendor not found' });
+        return;
+      }
+      const all = await payableVouchers(projectId, [vendorId], { excludeRequestId });
+      const data = all.filter((v) => v.outstanding > 0);
+      const ledgerPayable = await vendorLedgerPayable(projectId, vendorId);
+      const outstanding = Math.round(data.reduce((s, v) => s + v.outstanding, 0) * 100) / 100;
+      res.json({
+        data,
+        ledgerPayable,
+        // Paid to the vendor without saying against which voucher.
+        unlinkedPaid: ledgerPayable === null ? 0 : Math.max(0, Math.round((outstanding - ledgerPayable) * 100) / 100),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+const describeVouchers = (numbers: string[]) => `Payment against ${numbers.join(', ')}`.slice(0, 200);
+
+async function voucherNumbers(ids: string[]) {
+  const rows = await prisma.journalVoucher.findMany({ where: { id: { in: ids } }, select: { jvNumber: true }, orderBy: { jvNumber: 'asc' } });
+  return rows.map((r) => r.jvNumber);
+}
+
+interface VoucherPaymentBody {
+  allocations: Array<{ voucherId: string; amount: number }>;
+  amount: number;
+  paymentMode: string;
+  chequeNumber?: string | null;
+  vendorBankAccountId?: string;
+  payeeConfirmed?: boolean;
+}
+
+/** Shared checks for saving a payment against vouchers. */
+async function voucherPaymentInput(
+  projectId: string,
+  vendorId: string,
+  body: VoucherPaymentBody,
+  earlier?: { vendorBankAccountId: string | null; payeeSnapshot: unknown },
+) {
+  const { allocations } = body;
+  const total = allocations.reduce((s, a) => s + Math.round(Number(a.amount) * 100), 0) / 100;
+  const refuse = (message: string) => {
+    const err = new Error(message) as Error & { status: number };
+    err.status = 400;
+    throw err;
+  };
+  if (Math.round(Number(body.amount) * 100) !== Math.round(total * 100)) {
+    refuse(`The payment amount ${Number(body.amount).toFixed(2)} does not match the allocations ${total.toFixed(2)}`);
+  }
+  if (body.paymentMode === 'CHEQUE' && !String(body.chequeNumber ?? '').trim()) {
+    refuse('Cheque number is required when payment mode is CHEQUE');
+  }
+  const payee = body.paymentMode === 'BANK_TRANSFER'
+    ? await resolvePayee({ projectId, vendorId, accountId: body.vendorBankAccountId, confirmed: body.payeeConfirmed, earlier })
+    : null;
+  return { allocations, total, payee };
+}
+
+// POST /voucher-payment — one payment against several payable vouchers (a draft until recorded)
+router.post(
+  '/voucher-payment',
+  idempotent,
+  rbacMiddleware(Permission.VIEW_FINANCIALS),
+  validateMiddleware(createVoucherPaymentSchema),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      const vendorId = String(req.body.vendorId);
+      const vendor = await prisma.vendor.findFirst({ where: { id: vendorId, projectId, deletedAt: null }, select: { id: true } });
+      if (!vendor) {
+        res.status(404).json({ error: 'Vendor not found' });
+        return;
+      }
+      const { allocations, total, payee } = await voucherPaymentInput(projectId, vendorId, req.body);
+      await assertVoucherBillsProcessable(prisma, allocations.map((a) => a.voucherId));
+      const paymentCode = await generatePaymentCode(projectId);
+      const requestNumber = await resolveUniqueRequestNumber(projectId, paymentCode);
+      const description = describeVouchers(await voucherNumbers(allocations.map((a) => a.voucherId)));
+
+      const created = await prisma.$transaction(async (tx) => {
+        const checked = await checkAllocations(tx, { projectId, vendorId, allocations, against: 'available' }).catch(async (error) => {
+          // An identical unrecorded payment is the likelier mistake: name it.
+          await assertNoTwin(tx, { vendorId, allocations });
+          throw error;
+        });
+        await assertNoTwin(tx, { vendorId, allocations });
+        const heads = splitByBudgetHead(checked.rows);
+        return tx.paymentRequest.create({
+          data: {
+            projectId,
+            // Like the other payment requests: no approval step, ready to record once raised.
+            status: PaymentStatus.APPROVED,
+            type: VOUCHER_PAYMENT_TYPE,
+            vendorId,
+            paymentCode,
+            requestNumber,
+            amount: total,
+            description,
+            paymentMode: req.body.paymentMode,
+            chequeNumber: req.body.chequeNumber ?? null,
+            notes: req.body.notes ?? null,
+            budgetHeadId: heads.length === 1 ? heads[0].budgetHeadId : null,
+            ...(payee ? { vendorBankAccountId: payee.accountId, payeeSnapshot: payee.snapshot } : {}),
+            createdBy: req.user!.id,
+            allocations: { create: checked.rows },
+          },
+        });
+      });
+
+      await logAudit({
+        userId: req.user!.id,
+        action: AuditAction.CREATE,
+        entityType: 'PAYMENT_REQUEST',
+        entityId: created.id,
+        projectId,
+        newValue: { paymentCode, amount: String(total), type: VOUCHER_PAYMENT_TYPE, allocations },
+      });
+
+      res.status(201).json(await prisma.paymentRequest.findUnique({ where: { id: created.id }, include: prInclude }));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// PUT /:id/allocations — change the vouchers / amounts of a voucher payment that is not recorded yet
+router.put(
+  '/:id/allocations',
+  rbacMiddleware(Permission.VIEW_FINANCIALS),
+  validateMiddleware(updateVoucherPaymentSchema),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      const pr = await prisma.paymentRequest.findFirst({
+        where: { id: req.params.id, projectId, deletedAt: null, type: VOUCHER_PAYMENT_TYPE },
+        include: { payments: { select: { id: true } }, allocations: { select: { journalVoucherId: true, amount: true } } },
+      });
+      if (!pr || !pr.vendorId) {
+        res.status(404).json({ error: 'Voucher payment not found' });
+        return;
+      }
+      const vendorId = pr.vendorId;
+      const editable = ([PaymentStatus.PENDING, PaymentStatus.APPROVED] as string[]).includes(pr.status) && pr.payments.length === 0;
+      if (!editable) {
+        res.status(409).json({ error: 'This payment is already recorded or cancelled and cannot be changed. Reverse it and raise a new one.' });
+        return;
+      }
+      const { allocations, total, payee } = await voucherPaymentInput(projectId, vendorId, req.body, pr);
+      await assertVoucherBillsProcessable(prisma, allocations.map((a) => a.voucherId));
+      const description = describeVouchers(await voucherNumbers(allocations.map((a) => a.voucherId)));
+
+      await prisma.$transaction(async (tx) => {
+        const checked = await checkAllocations(tx, { projectId, vendorId, allocations, excludeRequestId: pr.id, against: 'available' });
+        await assertNoTwin(tx, { vendorId, allocations, excludeRequestId: pr.id });
+        const heads = splitByBudgetHead(checked.rows);
+        // Claimed again under the vendor lock: it may have been recorded while we were checking.
+        const claimed = await tx.paymentRequest.updateMany({
+          where: { id: pr.id, status: pr.status, deletedAt: null, payments: { none: {} } },
+          data: {
+            amount: total,
+            description,
+            paymentMode: req.body.paymentMode,
+            chequeNumber: req.body.chequeNumber ?? null,
+            notes: req.body.notes ?? null,
+            budgetHeadId: heads.length === 1 ? heads[0].budgetHeadId : null,
+            vendorBankAccountId: payee?.accountId ?? null,
+            payeeSnapshot: payee ? payee.snapshot : Prisma.DbNull,
+          },
+        });
+        if (claimed.count !== 1) {
+          const err = new Error('This payment was just recorded and can no longer be changed');
+          (err as Error & { status: number }).status = 409;
+          throw err;
+        }
+        await tx.paymentAllocation.deleteMany({ where: { paymentRequestId: pr.id } });
+        await tx.paymentAllocation.createMany({ data: checked.rows.map((r) => ({ ...r, paymentRequestId: pr.id })) });
+      });
+
+      await logAudit({
+        userId: req.user!.id,
+        action: AuditAction.UPDATE,
+        entityType: 'PAYMENT_REQUEST',
+        entityId: pr.id,
+        projectId,
+        oldValue: { amount: String(pr.amount), allocations: pr.allocations.map((a) => ({ voucherId: a.journalVoucherId, amount: Number(a.amount) })) },
+        newValue: { amount: String(total), allocations },
+      });
+
+      res.json(await prisma.paymentRequest.findUnique({ where: { id: pr.id }, include: prInclude }));
     } catch (error) {
       next(error);
     }
@@ -702,6 +1003,39 @@ router.patch(
 
       if (Object.keys(data).length === 0) {
         res.status(400).json({ error: 'No editable fields provided' });
+        return;
+      }
+
+      if (pr.type === VOUCHER_PAYMENT_TYPE) {
+        // Amount and budget heads follow the allocations; a recorded payment only takes text edits.
+        const differs = (key: string) => {
+          if (!(key in data)) return false;
+          const plain = (v: unknown) => (v instanceof Date ? v.getTime() : key === 'amount' ? Number(v) : (v ?? null));
+          return plain(data[key]) !== plain((pr as unknown as Record<string, unknown>)[key]);
+        };
+        const recorded = pr.payments.length > 0;
+        const money = ['amount', 'budgetHeadId'];
+        const posting = recorded ? ['paymentMode', 'chequeNumber', 'expenseDate'] : [];
+        if ([...money, ...posting].some(differs)) {
+          res.status(409).json({
+            error: recorded
+              ? 'A recorded voucher payment cannot be changed. Reverse it and raise a new one.'
+              : 'Change the linked vouchers to change the amount of this payment.',
+          });
+          return;
+        }
+        for (const key of [...money, ...posting]) delete data[key];
+        await prisma.paymentRequest.update({ where: { id: pr.id }, data });
+        await logAudit({
+          userId: req.user!.id,
+          action: AuditAction.UPDATE,
+          entityType: 'PAYMENT_REQUEST',
+          entityId: pr.id,
+          projectId,
+          oldValue: { description: pr.description, notes: pr.notes },
+          newValue: data as never,
+        });
+        res.json(await prisma.paymentRequest.findUnique({ where: { id: pr.id }, include: prInclude }));
         return;
       }
 
@@ -913,6 +1247,10 @@ router.get(
         res.status(409).json({ error: 'Payment has already been recorded for this request' });
         return;
       }
+      if (pr.type === VOUCHER_PAYMENT_TYPE) {
+        res.status(400).json({ error: 'Record a payment against vouchers from the Payments page' });
+        return;
+      }
 
       let partyLedgerId: string | null = null;
       if (pr.vendorId) {
@@ -935,6 +1273,7 @@ router.get(
           description: pr.description,
           paymentMode: pr.paymentMode,
           chequeNumber: pr.chequeNumber,
+          vendorBankAccountId: pr.vendorBankAccountId,
           vendor: pr.vendor,
           invoice: pr.invoice,
           purchaseOrder: pr.purchaseOrder,
@@ -991,7 +1330,12 @@ async function loadConfirmation(projectId: string, id: string) {
     where: { id, projectId, deletedAt: null },
     include: {
       project: { select: { name: true } },
-      vendor: { select: { name: true, vendorCode: true, phone: true, contactPersonPhone: true, bankName: true, bankAccountNumber: true } },
+      vendor: {
+        select: {
+          name: true, vendorCode: true, phone: true, contactPersonPhone: true, bankName: true, bankAccountNumber: true,
+          bankAccounts: { where: { isPrimary: true, deletedAt: null }, select: { updatedAt: true } },
+        },
+      },
       invoice: { select: { invoiceCode: true, date: true, purchaseOrder: { select: { poNumber: true, date: true, mprId: true, items: { select: { recordedName: true, recordedSpecification: true, materialName: true, specification: true } } } } } },
       purchaseOrder: { select: { poNumber: true, date: true, mprId: true, items: { select: { recordedName: true, recordedSpecification: true, materialName: true, specification: true } } } },
       payments: {
@@ -1012,9 +1356,16 @@ async function loadConfirmation(projectId: string, id: string) {
   const materials = [...new Set((po?.items ?? []).map((i) => (i.specification ? `${i.materialName} - ${i.specification}` : i.materialName)))];
   // The account the money went to: the one chosen on the request, else the vendor's primary account.
   const payeeMpr = po?.mprId
-    ? await prisma.materialPurchaseRequest.findUnique({ where: { id: po.mprId }, select: { paymentBankAccount: { select: { bankName: true, accountNumber: true } } } })
+    ? await prisma.materialPurchaseRequest.findUnique({ where: { id: po.mprId }, select: { paymentBankAccount: { select: { bankName: true, accountNumber: true, updatedAt: true } } } })
     : null;
-  const payee = payeeMpr?.paymentBankAccount ?? { bankName: pr.vendor?.bankName ?? null, accountNumber: pr.vendor?.bankAccountNumber ?? null };
+  // The frozen details win. Without them (older payments) the account on file is shown only if it
+  // has not changed since the money was sent.
+  const frozen = (p?.payeeSnapshot ?? pr.payeeSnapshot) as { bankName: string | null; accountNumber: string } | null | undefined;
+  const live = payeeMpr?.paymentBankAccount ?? (pr.vendor
+    ? { bankName: pr.vendor.bankName, accountNumber: pr.vendor.bankAccountNumber, updatedAt: pr.vendor.bankAccounts?.[0]?.updatedAt }
+    : null);
+  const changedSince = !!p && !!live?.updatedAt && live.updatedAt > p.createdAt;
+  const payee = frozen ?? (live && !changedSince ? live : { bankName: null, accountNumber: null });
   const account = payee.accountNumber ? String(payee.accountNumber).replace(/\s/g, '') : null;
   return {
     pr,
@@ -1122,6 +1473,7 @@ router.get(
 // POST /:id/pay — record payment after approval
 router.post(
   '/:id/pay',
+  idempotent,
   rbacMiddleware(Permission.VIEW_FINANCIALS),
   validateMiddleware(recordPaymentSchema),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -1143,13 +1495,29 @@ router.post(
         res.status(409).json({ error: 'Payment has already been recorded' });
         return;
       }
+      const againstVouchers = pr.type === VOUCHER_PAYMENT_TYPE;
       if (Number(req.body.amount) !== Number(pr.amount)) {
         res.status(400).json({ error: `Payment amount must match the approved amount of ${pr.amount}` });
         return;
       }
 
+      // A bank transfer needs the vendor account confirmed, now or when the request was raised.
+      const payee = req.body.mode === 'BANK_TRANSFER' && req.body.bankAccountId
+        ? await resolvePayee({ projectId, vendorId: pr.vendorId, accountId: req.body.vendorBankAccountId, confirmed: req.body.payeeConfirmed, earlier: pr })
+        : null;
+
+      // Last check before money is recorded: no held or duplicate bill, no reused reference.
+      await assertRequestBillsProcessable(prisma, pr);
+
       const payment = await prisma.$transaction(async (tx) => {
         const paymentAmount = Number(req.body.amount);
+        await assertPaymentReferenceUnused(tx, {
+          projectId,
+          vendorId: pr.vendorId,
+          reference: req.body.reference ?? pr.chequeNumber,
+          amount: paymentAmount,
+          paymentRequestId: pr.id,
+        });
         const bankAccountId = (req.body.bankAccountId as string) ?? null;
         const cashAccountId = (req.body.cashAccountId as string) ?? null;
 
@@ -1175,6 +1543,14 @@ router.post(
             throw new Error(`Payment amount ${paymentAmount} exceeds current outstanding ${outstanding.toFixed(2)}`);
           }
         }
+
+        // Voucher balances are re-checked under lock before the request counts as paid.
+        const allocations = againstVouchers ? await assertSettlable(tx, pr) : [];
+        if (pr.type === 'ADVANCE' && pr.poId) await assertAdvanceFits(tx, pr.poId, Number(pr.amount));
+        // One debit and one funding line per budget head; a single head (or none) is one line each.
+        const heads = againstVouchers
+          ? splitByBudgetHead(allocations)
+          : [{ budgetHeadId: pr.budgetHeadId ?? null, amount: paymentAmount }];
 
         // ── A15: Atomically claim the payment request to prevent double payment ──
         // Two concurrent /pay calls can both pass the pre-transaction check
@@ -1266,15 +1642,16 @@ router.post(
         // 5. Over-budget check for payments with a budget head.
         //    All payment types (EXPENSE/INVOICE/ADVANCE) increase actualAmount
         //    when posted, so the check applies to all of them.
-        if (pr.budgetHeadId) {
+        for (const share of heads) {
+          if (!share.budgetHeadId) continue;
           const head = await tx.budgetHead.findFirst({
-            where: { id: pr.budgetHeadId, projectId, deletedAt: null },
+            where: { id: share.budgetHeadId, projectId, deletedAt: null },
           });
           if (head) {
-            const projectedActual = Number(head.actualAmount) + paymentAmount;
+            const projectedActual = Number(head.actualAmount) + share.amount;
             if (projectedActual > Number(head.allocatedAmount) + 0.01) {
               throw new Error(
-                `Payment of ₹${paymentAmount.toFixed(2)} would exceed the allocated budget for "${head.particulars}" ` +
+                `Payment of ₹${share.amount.toFixed(2)} would exceed the allocated budget for "${head.particulars}" ` +
                 `(allocated: ₹${Number(head.allocatedAmount).toFixed(2)}, current actual: ₹${Number(head.actualAmount).toFixed(2)})`
               );
             }
@@ -1294,12 +1671,14 @@ router.post(
           jvNumber,
           voucherType: VoucherType.PAYMENT,
           voucherDate: new Date(),
-          description: `Payment: ${pr.paymentCode} (${pr.type})`,
+          description: againstVouchers
+            ? `${pr.paymentCode}: ${pr.description ?? 'Payment against vouchers'}`
+            : `Payment: ${pr.paymentCode} (${pr.type})`,
           totalDebit: paymentAmount,
           totalCredit: paymentAmount,
           entries: [
-            { ledgerId: debitLedgerId, debit: paymentAmount, credit: 0, description: `Payment: ${pr.paymentCode}`, budgetHeadId: pr.budgetHeadId ?? undefined },
-            { ledgerId: creditLedgerId, debit: 0, credit: paymentAmount, description: `Payment: ${pr.paymentCode}` },
+            ...heads.map((h) => ({ ledgerId: debitLedgerId, debit: h.amount, credit: 0, description: `Payment: ${pr.paymentCode}`, budgetHeadId: h.budgetHeadId ?? undefined })),
+            ...heads.map((h) => ({ ledgerId: creditLedgerId, debit: 0, credit: h.amount, description: `Payment: ${pr.paymentCode}`, txnBudgetHeadId: h.budgetHeadId })),
           ],
           ledgerMap,
           budgetHeadMap: new Map(),
@@ -1307,23 +1686,40 @@ router.post(
           billSettlements: [],
           userId: req.user!.id,
           tx,
-          budgetHeadId: pr.budgetHeadId ?? null,
+          budgetHeadId: againstVouchers ? null : (pr.budgetHeadId ?? null),
+          budgetSplit: againstVouchers ? heads : undefined,
         });
 
         // ── Create Payment record with finance links ──
-        const created = await tx.payment.create({
-          data: {
-            paymentRequestId: pr.id,
-            amount: paymentAmount,
-            mode: req.body.mode,
-            reference: req.body.reference ?? null,
-            bankAccountId,
-            cashAccountId,
-            budgetHeadId: pr.budgetHeadId ?? null,
-            journalVoucherId: voucherResult.voucherId,
-            postedAt: new Date(),
-          },
-        });
+        const records = [];
+        for (const share of heads) {
+          records.push(
+            await tx.payment.create({
+              data: {
+                paymentRequestId: pr.id,
+                // A single record keeps what was actually paid (may differ from the approved amount by ≤ ₹1).
+                amount: share.amount,
+                mode: req.body.mode,
+                reference: req.body.reference ?? null,
+                bankAccountId,
+                cashAccountId,
+                budgetHeadId: share.budgetHeadId,
+                journalVoucherId: voucherResult.voucherId,
+                postedAt: new Date(),
+                ...(payee ? { payeeSnapshot: payee.snapshot } : {}),
+              },
+            }),
+          );
+        }
+        const created = records[0];
+
+        if (againstVouchers) {
+          await tx.paymentAllocation.updateMany({
+            where: { paymentRequestId: pr.id, budgetHeadId: { not: null } },
+            data: { budgetPosted: true },
+          });
+          await recalcAllocationInvoices(tx, pr.id);
+        }
 
         // Recalculate invoice payment status inside the transaction
         if (pr.invoiceId) {
@@ -1357,6 +1753,7 @@ router.post(
 // voucher here would double-book the expense and deduct the account again.
 router.post(
   '/:id/link-voucher',
+  idempotent,
   rbacMiddleware(Permission.VIEW_FINANCIALS),
   validateMiddleware(linkPaymentVoucherSchema),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -1424,7 +1821,25 @@ router.post(
         return;
       }
 
+      if (pr.type === VOUCHER_PAYMENT_TYPE) {
+        // The existing voucher must have paid exactly this much to this vendor.
+        const toVendor = await prisma.ledgerEntry.aggregate({
+          where: { journalVoucherId: voucher.id, ledger: { linkedEntityType: 'VENDOR', linkedEntityId: pr.vendorId } },
+          _sum: { debit: true, credit: true },
+        });
+        const paidToVendor = Number(toVendor._sum.debit ?? 0) - Number(toVendor._sum.credit ?? 0);
+        if (Math.abs(paidToVendor - Number(pr.amount)) > 0.005 || Math.abs(Number(voucher.totalDebit) - Number(pr.amount)) > 0.005) {
+          res.status(400).json({ error: `The voucher must pay exactly ${Number(pr.amount).toFixed(2)} to this vendor` });
+          return;
+        }
+      }
+
+      await assertRequestBillsProcessable(prisma, pr);
+
       const payment = await prisma.$transaction(async (tx) => {
+        if (pr.type === VOUCHER_PAYMENT_TYPE) await assertSettlable(tx, pr);
+        if (pr.type === 'ADVANCE' && pr.poId) await assertAdvanceFits(tx, pr.poId, Number(pr.amount));
+
         // Serialize with other payments against the same invoice (same as /pay):
         // lock the invoice row and verify the approved amount still fits the
         // outstanding before this request is counted as paid.
@@ -1468,12 +1883,14 @@ router.post(
             budgetHeadId: pr.budgetHeadId ?? null,
             journalVoucherId: voucher.id,
             postedAt: voucher.postedAt ?? new Date(),
+            ...payeeCopy(bankAccountId, voucher.payeeSnapshot ?? pr.payeeSnapshot),
           },
         });
 
         if (pr.invoiceId) {
           await recalcInvoicePaymentStatus(pr.invoiceId, tx);
         }
+        if (pr.type === VOUCHER_PAYMENT_TYPE) await recalcAllocationInvoices(tx, pr.id);
 
         return created;
       });
@@ -1502,6 +1919,7 @@ router.post(
 // The request amounts must add up exactly to the voucher total.
 router.post(
   '/link-voucher-multi',
+  idempotent,
   rbacMiddleware(Permission.VIEW_FINANCIALS),
   validateMiddleware(linkPaymentVoucherMultiSchema),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -1550,6 +1968,10 @@ router.post(
         return;
       }
       for (const pr of requests) {
+        if (pr.type === VOUCHER_PAYMENT_TYPE) {
+          res.status(400).json({ error: `${pr.requestNumber} is a payment against vouchers; link it on its own` });
+          return;
+        }
         if (pr.status !== PaymentStatus.APPROVED) {
           res.status(400).json({ error: `${pr.requestNumber} must be APPROVED. Current status: ${pr.status}` });
           return;
@@ -1580,6 +2002,8 @@ router.post(
         return;
       }
 
+      for (const pr of requests) await assertRequestBillsProcessable(prisma, pr);
+
       const payments = await prisma.$transaction(async (tx) => {
         // Serialize concurrent links of the same voucher, then re-check inside the lock
         await tx.$queryRaw`SELECT id FROM "journal_vouchers" WHERE id = ${voucher.id}::uuid FOR UPDATE`;
@@ -1592,6 +2016,7 @@ router.post(
 
         const created = [];
         for (const pr of requests) {
+          if (pr.type === 'ADVANCE' && pr.poId) await assertAdvanceFits(tx, pr.poId, Number(pr.amount));
           if (pr.invoiceId) {
             await tx.$queryRaw`SELECT id FROM "vendor_invoices" WHERE id = ${pr.invoiceId}::uuid FOR UPDATE`;
             const { outstanding } = await getInvoicePaymentSummary(pr.invoiceId, tx);
@@ -1622,6 +2047,7 @@ router.post(
                 budgetHeadId: pr.budgetHeadId ?? null,
                 journalVoucherId: voucher.id,
                 postedAt: voucher.postedAt ?? new Date(),
+                ...payeeCopy(bankAccountId, voucher.payeeSnapshot ?? pr.payeeSnapshot),
               },
             }),
           );

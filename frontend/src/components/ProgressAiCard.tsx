@@ -1,18 +1,23 @@
+import { useState } from 'react';
 import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Stack, Typography } from '@mui/material';
 import {
   AutoAwesome as AiIcon,
   CheckCircle as DoneIcon,
   Construction as NowIcon,
   Lightbulb as NextIcon,
+  Upload as UploadIcon,
 } from '@mui/icons-material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import api, { extractErrorMessage } from '../config/api';
 import { dateLocale } from '../i18n';
+import AiPhotoUpload from './AiPhotoUpload';
+import DayPhotos from './DayPhotos';
 
 interface ProgressAi {
   configured: boolean;
-  notes: number;
+  photos: number;
+  unread: number;
   result: {
     summary: string;
     stage: string;
@@ -47,9 +52,9 @@ function Column({
 }
 
 /**
- * Construction Progress, AI part: where the work is and what usually comes next,
- * worked out by the server from the descriptions typed on Site Photos. Pressing
- * Update asks again; the server answers from memory when nothing has changed.
+ * Construction Progress, AI part: it has its own photo upload, and the server's AI looks
+ * at those photos (not at Daily Progress) to say where the work is and what usually comes
+ * next. Pressing Update asks again; the answer is reused when no photo is new.
  */
 export default function ProgressAiCard() {
   const { t, i18n } = useTranslation('progress');
@@ -64,7 +69,18 @@ export default function ProgressAiCard() {
   const update = useMutation({
     mutationFn: async () => (await api.post('/progress-ai', { lang })).data as ProgressAi,
     onSuccess: (fresh) => queryClient.setQueryData(key, fresh),
+    // What the AI saw in each photo may be new, even if the answer then failed.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['/progress-ai-photos'] }),
   });
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const { data: aiPhotos } = useQuery({
+    queryKey: ['/progress-ai-photos'],
+    queryFn: async () => (await api.get('/progress-ai/photos')).data.data as { id: string; takenAt: string; caption: string | null; aiNote: string | null }[],
+  });
+  const thumbs = (aiPhotos ?? []).map((p) => ({
+    id: p.id,
+    caption: p.caption || p.aiNote || new Date(p.takenAt).toLocaleDateString(dateLocale()),
+  }));
 
   const result = data?.result ?? null;
   const done = result?.areas.filter((a) => a.status === 'DONE') ?? [];
@@ -82,12 +98,20 @@ export default function ProgressAiCard() {
             size="small"
             variant="contained"
             onClick={() => update.mutate()}
-            disabled={update.isPending || isLoading || data?.configured === false || data?.notes === 0}
+            disabled={update.isPending || isLoading || data?.configured === false || data?.photos === 0}
             startIcon={update.isPending ? <CircularProgress size={16} color="inherit" /> : <AiIcon />}
           >
             {update.isPending ? t('aiUpdating') : result ? t('aiUpdate') : t('aiAsk')}
           </Button>
         </Stack>
+
+        <Box sx={{ mb: 1.5 }}>
+          <Button fullWidth variant="outlined" startIcon={<UploadIcon />} onClick={() => setUploadOpen(true)}>
+            {t('aiUpload')}
+          </Button>
+          <DayPhotos photos={thumbs} route="progress-ai/photos" />
+        </Box>
+        <AiPhotoUpload open={uploadOpen} onClose={() => setUploadOpen(false)} />
 
         {update.isError && <Alert severity="error" sx={{ mb: 1 }}>{extractErrorMessage(update.error)}</Alert>}
 
@@ -95,7 +119,7 @@ export default function ProgressAiCard() {
           <Box sx={{ py: 3, textAlign: 'center' }}><CircularProgress size={24} /></Box>
         ) : data?.configured === false && !result ? (
           <Typography color="text.secondary">{t('aiNotConfigured')}</Typography>
-        ) : data?.notes === 0 ? (
+        ) : data?.photos === 0 ? (
           <Typography color="text.secondary">{t('aiNoNotes')}</Typography>
         ) : !result ? (
           <Typography color="text.secondary">{t('aiHint')}</Typography>
@@ -143,7 +167,7 @@ export default function ProgressAiCard() {
             <Typography variant="caption" color="text.secondary">
               {t('aiFooter', {
                 when: data?.generatedAt ? new Date(data.generatedAt).toLocaleString(dateLocale()) : '',
-                count: data?.notes ?? 0,
+                count: (data?.photos ?? 0) - (data?.unread ?? 0),
               })}
             </Typography>
           </Stack>

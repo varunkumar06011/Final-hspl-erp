@@ -42,6 +42,8 @@ const ENTITY_ROUTES: Record<string, string> = {
   CASH_ACCOUNT: '/cash-accounts',
   LEDGER: '/ledgers',
   SITE_PHOTO: '/photos',
+  PROGRESS_PHOTO: '/construction-progress',
+  PROGRESS_AI_PHOTO: '/construction-progress',
   WORK_TASK: '/work',
 };
 

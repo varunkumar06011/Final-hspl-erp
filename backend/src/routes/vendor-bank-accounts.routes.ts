@@ -1,28 +1,74 @@
 import { Router, Response, NextFunction } from 'express';
 import {
-  AuditAction,
   Permission,
+  canVerifyBankAccount,
+  canViewBankNumbers,
   createVendorBankAccountSchema,
+  maskAccountNumber,
   updateVendorBankAccountSchema,
+  verifyVendorBankAccountSchema,
 } from '@hospital-erp/shared';
+import { Prisma, VendorBankAccount } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
 import { validateMiddleware } from '../middleware/validate';
-import { logAudit } from '../services/audit.service';
-import { makePrimary, mirrorOf } from '../services/vendor-bank.service';
+import {
+  addAccount,
+  lockVendor,
+  recordBankChanges,
+  removeAccount,
+  updateAccount,
+  verifyAccount,
+} from '../services/vendor-bank.service';
 
 /**
  * A vendor's bank accounts (several per vendor, one primary). Mounted under /vendors:
- *   GET    /vendors/:id/bank-accounts
+ *   GET    /vendors/:id/bank-accounts            (?masked=true for read-only listings)
  *   POST   /vendors/:id/bank-accounts
  *   PATCH  /vendors/:id/bank-accounts/:accountId
  *   DELETE /vendors/:id/bank-accounts/:accountId
+ *   POST   /vendors/:id/bank-accounts/:accountId/verify   (heads / admins)
  */
 const router = Router();
 
 async function findVendor(projectId: string, vendorId: string) {
   return prisma.vendor.findFirst({ where: { id: vendorId, projectId, deletedAt: null }, select: { id: true } });
+}
+
+function present(a: VendorBankAccount, full: boolean) {
+  return full ? a : { ...a, accountNumber: maskAccountNumber(a.accountNumber) };
+}
+
+/** Runs one account write in a transaction on a vendor of this project, then audits it. */
+async function write<T extends { account?: VendorBankAccount; change?: unknown }>(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+  status: number,
+  run: (tx: Prisma.TransactionClient, vendorId: string) => Promise<T>,
+) {
+  try {
+    const projectId = requireProjectId(req);
+    const vendorId = req.params.id;
+    if (!(await findVendor(projectId, vendorId))) {
+      res.status(404).json({ error: 'Vendor not found' });
+      return;
+    }
+    const result = await prisma.$transaction(async (tx) => {
+      await lockVendor(tx, vendorId);
+      return run(tx, vendorId);
+    });
+    const change = result.change as Parameters<typeof recordBankChanges>[3][number] | null | undefined;
+    if (change) await recordBankChanges(projectId, vendorId, req.user!.id, [change]);
+    res.status(status).json(
+      result.account
+        ? present(result.account, canViewBankNumbers(req.user!.role, req.user!.extraPermissions))
+        : { message: 'Bank account removed' },
+    );
+  } catch (error) {
+    next(error);
+  }
 }
 
 router.get(
@@ -37,10 +83,11 @@ router.get(
         return;
       }
       const accounts = await prisma.vendorBankAccount.findMany({
-        where: { vendorId: req.params.id },
+        where: { vendorId: req.params.id, deletedAt: null },
         orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
       });
-      res.json(accounts);
+      const full = req.query?.masked !== 'true' && canViewBankNumbers(req.user!.role, req.user!.extraPermissions);
+      res.json(accounts.map((a) => present(a, full)));
     } catch (error) {
       next(error);
     }
@@ -52,56 +99,8 @@ router.post(
   authMiddleware,
   rbacMiddleware(Permission.CREATE_VENDOR),
   validateMiddleware(createVendorBankAccountSchema),
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const projectId = requireProjectId(req);
-      const vendorId = req.params.id;
-      if (!(await findVendor(projectId, vendorId))) {
-        res.status(404).json({ error: 'Vendor not found' });
-        return;
-      }
-      const b = req.body as {
-        bankName?: string; accountHolderName?: string; accountNumber: string; ifscCode: string; makePrimary?: boolean;
-      };
-      const duplicate = await prisma.vendorBankAccount.findFirst({
-        where: { vendorId, accountNumber: b.accountNumber, ifscCode: b.ifscCode },
-        select: { id: true },
-      });
-      if (duplicate) {
-        res.status(409).json({ error: 'This bank account is already saved for the vendor' });
-        return;
-      }
-
-      const existingCount = await prisma.vendorBankAccount.count({ where: { vendorId } });
-      const primary = existingCount === 0 || b.makePrimary === true;
-      const created = await prisma.$transaction(async (tx) => {
-        const account = await tx.vendorBankAccount.create({
-          data: {
-            vendorId,
-            bankName: b.bankName || null,
-            accountHolderName: b.accountHolderName || null,
-            accountNumber: b.accountNumber,
-            ifscCode: b.ifscCode,
-            isPrimary: false,
-          },
-        });
-        if (primary) await makePrimary(tx, vendorId, account.id);
-        return tx.vendorBankAccount.findUniqueOrThrow({ where: { id: account.id } });
-      });
-
-      await logAudit({
-        userId: req.user!.id,
-        action: AuditAction.CREATE,
-        entityType: 'VENDOR',
-        entityId: vendorId,
-        projectId,
-        newValue: { bankAccount: { accountNumber: created.accountNumber, ifscCode: created.ifscCode, isPrimary: created.isPrimary } },
-      });
-      res.status(201).json(created);
-    } catch (error) {
-      next(error);
-    }
-  },
+  (req: AuthenticatedRequest, res: Response, next: NextFunction) =>
+    write(req, res, next, 201, (tx, vendorId) => addAccount(tx, vendorId, req.body, req.user!)),
 );
 
 router.patch(
@@ -109,125 +108,34 @@ router.patch(
   authMiddleware,
   rbacMiddleware(Permission.CREATE_VENDOR),
   validateMiddleware(updateVendorBankAccountSchema),
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const projectId = requireProjectId(req);
-      const { id: vendorId, accountId } = req.params;
-      if (!(await findVendor(projectId, vendorId))) {
-        res.status(404).json({ error: 'Vendor not found' });
-        return;
-      }
-      const current = await prisma.vendorBankAccount.findFirst({ where: { id: accountId, vendorId } });
-      if (!current) {
-        res.status(404).json({ error: 'Bank account not found' });
-        return;
-      }
-      const b = req.body as {
-        bankName?: string | null; accountHolderName?: string | null; accountNumber?: string; ifscCode?: string; makePrimary?: boolean;
-      };
-      if (b.makePrimary === false && current.isPrimary) {
-        res.status(400).json({ error: 'Make another account primary instead. A vendor always has one primary account' });
-        return;
-      }
-      const accountNumber = b.accountNumber ?? current.accountNumber;
-      const ifscCode = b.ifscCode ?? current.ifscCode;
-      if (accountNumber !== current.accountNumber || ifscCode !== current.ifscCode) {
-        const duplicate = await prisma.vendorBankAccount.findFirst({
-          where: { vendorId, accountNumber, ifscCode, NOT: { id: accountId } },
-          select: { id: true },
-        });
-        if (duplicate) {
-          res.status(409).json({ error: 'This bank account is already saved for the vendor' });
-          return;
-        }
-      }
-
-      const updated = await prisma.$transaction(async (tx) => {
-        const account = await tx.vendorBankAccount.update({
-          where: { id: accountId },
-          data: {
-            ...(b.bankName !== undefined ? { bankName: b.bankName || null } : {}),
-            ...(b.accountHolderName !== undefined ? { accountHolderName: b.accountHolderName || null } : {}),
-            accountNumber,
-            ifscCode,
-          },
-        });
-        if (b.makePrimary === true) {
-          await makePrimary(tx, vendorId, accountId);
-        } else if (account.isPrimary) {
-          // The primary's details changed: keep the vendor's mirror columns in step.
-          await tx.vendor.update({ where: { id: vendorId }, data: mirrorOf(account) });
-        }
-        return tx.vendorBankAccount.findUniqueOrThrow({ where: { id: accountId } });
-      });
-
-      await logAudit({
-        userId: req.user!.id,
-        action: AuditAction.UPDATE,
-        entityType: 'VENDOR',
-        entityId: vendorId,
-        projectId,
-        oldValue: { bankAccount: { accountNumber: current.accountNumber, ifscCode: current.ifscCode, isPrimary: current.isPrimary } },
-        newValue: { bankAccount: { accountNumber: updated.accountNumber, ifscCode: updated.ifscCode, isPrimary: updated.isPrimary } },
-      });
-      res.json(updated);
-    } catch (error) {
-      next(error);
-    }
-  },
+  (req: AuthenticatedRequest, res: Response, next: NextFunction) =>
+    write(req, res, next, 200, (tx, vendorId) => updateAccount(tx, vendorId, req.params.accountId, req.body, req.user!)),
 );
 
 router.delete(
   '/:id/bank-accounts/:accountId',
   authMiddleware,
   rbacMiddleware(Permission.CREATE_VENDOR),
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const projectId = requireProjectId(req);
-      const { id: vendorId, accountId } = req.params;
-      if (!(await findVendor(projectId, vendorId))) {
-        res.status(404).json({ error: 'Vendor not found' });
-        return;
-      }
-      const current = await prisma.vendorBankAccount.findFirst({ where: { id: accountId, vendorId } });
-      if (!current) {
-        res.status(404).json({ error: 'Bank account not found' });
-        return;
-      }
-      const used = await prisma.materialPurchaseRequest.count({ where: { paymentBankAccountId: accountId } });
-      if (used > 0) {
-        res.status(409).json({ error: `This account is used by ${used} material request(s) and cannot be removed` });
-        return;
-      }
+  (req: AuthenticatedRequest, res: Response, next: NextFunction) =>
+    write(req, res, next, 200, async (tx, vendorId) => ({
+      account: undefined,
+      change: await removeAccount(tx, vendorId, req.params.accountId, req.user!),
+    })),
+);
 
-      await prisma.$transaction(async (tx) => {
-        if (current.isPrimary) {
-          // Another account takes over as primary; with none left the vendor's mirror columns clear.
-          const successor = await tx.vendorBankAccount.findFirst({
-            where: { vendorId, NOT: { id: accountId } },
-            orderBy: { createdAt: 'desc' },
-          });
-          if (successor) {
-            await makePrimary(tx, vendorId, successor.id);
-          } else {
-            await tx.vendor.update({ where: { id: vendorId }, data: mirrorOf(null) });
-          }
-        }
-        await tx.vendorBankAccount.delete({ where: { id: accountId } });
-      });
-
-      await logAudit({
-        userId: req.user!.id,
-        action: AuditAction.DELETE,
-        entityType: 'VENDOR',
-        entityId: vendorId,
-        projectId,
-        oldValue: { bankAccount: { accountNumber: current.accountNumber, ifscCode: current.ifscCode, isPrimary: current.isPrimary } },
-      });
-      res.json({ message: 'Bank account removed' });
-    } catch (error) {
-      next(error);
+router.post(
+  '/:id/bank-accounts/:accountId/verify',
+  authMiddleware,
+  rbacMiddleware(Permission.VIEW_VENDORS),
+  validateMiddleware(verifyVendorBankAccountSchema),
+  (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!canVerifyBankAccount(req.user!.role, req.user!.extraPermissions)) {
+      res.status(403).json({ error: 'Only a Project Head, Head of Construction or Admin can approve bank details' });
+      return;
     }
+    return write(req, res, next, 200, (tx, vendorId) =>
+      verifyAccount(tx, vendorId, req.params.accountId, req.body.approve, req.body.updatedAt, req.user!),
+    );
   },
 );
 

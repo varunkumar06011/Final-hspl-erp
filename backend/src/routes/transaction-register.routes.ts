@@ -138,7 +138,7 @@ router.get(
         }),
         // Payments reach the vendor through the payment request (Payment has no projectId)
         prisma.payment.findMany({
-          where: { date: inYear, paymentRequest: { projectId, vendorId: { not: null }, deletedAt: null, status: { not: 'DELETED' } } },
+          where: { date: inYear, status: { not: 'CANCELLED' }, paymentRequest: { projectId, vendorId: { not: null }, deletedAt: null, status: { not: 'DELETED' } } },
           select: { date: true, amount: true, status: true, budgetHeadId: true, budgetHead: { select: { particulars: true } }, paymentRequest: { select: { vendorId: true, poId: true } } },
         }),
         prisma.paymentSheet.findMany({

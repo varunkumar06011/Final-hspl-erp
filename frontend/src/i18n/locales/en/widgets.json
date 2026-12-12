@@ -156,6 +156,7 @@
   "type_Inspection": "Inspection",
   "type_Document": "Document",
   "type_Staff": "Labour",
+  "type_ProgressPhoto": "Progress Photo",
   "type_SitePhoto": "Site Photo",
   "type_Phase": "Phase",
   "gsField_POItem": "PO Item",

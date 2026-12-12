@@ -57,6 +57,7 @@ import { shareOnWhatsApp, buildInvoiceShareMessage } from '../utils/whatsappShar
 import AcknowledgementCheckbox from '../components/AcknowledgementCheckbox';
 import ApprovalActionDialog from '../components/ApprovalActionDialog';
 import OcrAutoFill, { type OcrInvoiceData } from '../components/OcrAutoFill';
+import { DuplicateBillAlert, useDuplicateCheck } from '../components/DuplicateBill';
 import ResponsiveTable from '../components/ResponsiveTable';
 import RefreshButton from '../components/RefreshButton';
 import { useApprovalDeepLink } from '../utils/useApprovalDeepLink';
@@ -95,6 +96,7 @@ interface InvoiceRow {
   id: string;
   invoiceCode: string;
   invoiceNumber: string;
+  duplicateStatus?: 'REVIEW' | 'CONFIRMED' | null;
   vendorId: string;
   vendor: { id: string; name: string; vendorCode: string };
   poId: string | null;
@@ -271,6 +273,7 @@ export default function InvoicesPage() {
   const [selectedVendorId, setSelectedVendorId] = useState('');
   const [selectedPoId, setSelectedPoId] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [billDate, setBillDate] = useState('');
   const [amount, setAmount] = useState('');
   const [taxAmount, setTaxAmount] = useState('');
   const [cgstAmount, setCgstAmount] = useState(0);
@@ -397,6 +400,21 @@ export default function InvoicesPage() {
     }
   }, [amount, taxAmount, selectedPoId]);
 
+  const { t: td } = useTranslation('dupbills');
+  const duplicate = useDuplicateCheck(
+    {
+      sourceType: 'VENDOR_INVOICE',
+      vendorId: selectedVendorId,
+      poId: selectedPoId,
+      billNumber: invoiceNumber,
+      billDate,
+      amount: totalAmount,
+      files: selectedFile ? [selectedFile] : [],
+    },
+    createOpen,
+  );
+  const duplicateLevel = duplicate.result?.level ?? 'NONE';
+
   const review = useCreateReview();
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -404,6 +422,7 @@ export default function InvoicesPage() {
       formData.append('vendorId', selectedVendorId);
       if (selectedPoId) formData.append('poId', selectedPoId);
       if (invoiceNumber) formData.append('invoiceNumber', invoiceNumber);
+      if (billDate) formData.append('date', billDate);
       formData.append('amount', amount);
       formData.append('taxAmount', taxAmount || '0');
       formData.append('totalAmount', totalAmount);
@@ -416,7 +435,11 @@ export default function InvoicesPage() {
       formData.append('acknowledged', String(acknowledged));
       if (selectedFile) formData.append('file', selectedFile);
       const response = await api.post('/invoices', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+        headers: {
+          'Content-Type': 'multipart/form-data',
+          // The button already says the warned bill is being sent for review.
+          ...(duplicateLevel === 'SUSPECTED' ? { 'x-duplicate-review': 'request' } : {}),
+        },
       });
       return response.data;
     },
@@ -612,6 +635,7 @@ export default function InvoicesPage() {
     setAdvanceType('');
     setAdvanceOtherType('');
     setDeliveryDate('');
+    setBillDate('');
     setAcknowledged(false);
     setSelectedFile(null);
     setError('');
@@ -632,6 +656,7 @@ export default function InvoicesPage() {
 
   function handleOcrExtract(data: OcrInvoiceData) {
     if (data.invoiceNumber) setInvoiceNumber(data.invoiceNumber);
+    if (data.date && /^\d{4}-\d{2}-\d{2}$/.test(data.date)) setBillDate(data.date);
     if (data.amount != null) setAmount(String(data.amount));
     if (data.taxAmount != null) setTaxAmount(String(data.taxAmount));
     if (data.totalAmount != null) setTotalAmount(String(data.totalAmount));
@@ -707,7 +732,12 @@ export default function InvoicesPage() {
                       </TableCell>
                     )}
                     <TableCell data-label={t('colInvoiceCode')}>{row.invoiceCode}</TableCell>
-                    <TableCell data-label={t('colInvoiceNo')}>{row.invoiceNumber}</TableCell>
+                    <TableCell data-label={t('colInvoiceNo')}>
+                      {row.invoiceNumber}
+                      {row.duplicateStatus && (
+                        <Chip size="small" sx={{ ml: 0.5 }} color={row.duplicateStatus === 'CONFIRMED' ? 'error' : 'warning'} label={td(row.duplicateStatus === 'CONFIRMED' ? 'duplicate' : 'held')} />
+                      )}
+                    </TableCell>
                     <TableCell data-label={t('colVendor')}>{row.vendor?.vendorCode} - {row.vendor?.name ?? '—'}</TableCell>
                     <TableCell data-label={t('colPO')}>
                       {row.purchaseOrder?.poNumber ?? '—'}
@@ -933,6 +963,15 @@ export default function InvoicesPage() {
               helperText={t('invoiceNumberHelp')}
             />
             <TextField
+              type="date"
+              label={td('billDate')}
+              value={billDate}
+              onChange={(e) => setBillDate(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+              fullWidth
+              size="small"
+            />
+            <TextField
               label={t('invoiceAmount')}
               type="text"
               value={formatIndianNumber(amount)}
@@ -1072,6 +1111,7 @@ export default function InvoicesPage() {
               onChange={setAcknowledged}
               entityLabel={t('entityInvoice')}
             />
+            <DuplicateBillAlert result={duplicate.result} />
           </Box>
         </DialogContent>
         <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
@@ -1079,9 +1119,10 @@ export default function InvoicesPage() {
           <Button
             variant="contained"
             onClick={() => { setError(''); if (validateInvoiceForm()) review(() => createMutation.mutate()); }}
-            disabled={createMutation.isPending}
+            disabled={createMutation.isPending || duplicateLevel === 'CONFIRMED'}
+            color={duplicateLevel === 'SUSPECTED' ? 'warning' : 'primary'}
           >
-            {createMutation.isPending ? <CircularProgress size={20} /> : t('createInvoice')}
+            {createMutation.isPending ? <CircularProgress size={20} /> : duplicateLevel === 'SUSPECTED' ? td('saveForReview') : t('createInvoice')}
           </Button>
         </DialogActions>
       </ResponsiveDialog>
