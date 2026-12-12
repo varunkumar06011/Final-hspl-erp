@@ -25,6 +25,8 @@ import { isPartPo, partPoBalance } from '../services/part-po.service';
 import { syncChainDescription, chainDescription } from '../services/description-sync.service';
 import { propagateFromPo, editsStandWithoutReapproval } from '../services/mpr-revision.service';
 
+import { paidThroughVouchers } from '../services/voucher-settlement.service';
+
 const router = Router();
 router.use(authMiddleware);
 
@@ -1489,6 +1491,10 @@ router.get(
         const subId = p.paymentRequest?.poId ?? p.paymentRequest?.invoice?.poId;
         if (subId) paidBySub.set(subId, (paidBySub.get(subId) ?? 0) + Number(p.amount));
       }
+      for (const id of ids) {
+        const viaVouchers = await paidThroughVouchers(prisma, { poId: id });
+        if (viaVouchers > 0) paidBySub.set(id, (paidBySub.get(id) ?? 0) + viaVouchers);
+      }
 
       const rows = allRows.map((s) => {
         const grandTotal = Number(s.grandTotal);
@@ -1923,7 +1929,7 @@ router.post(
             where: { budgetHeadId: po.budgetHeadId, paymentRequest: { poId: po.id, deletedAt: null } },
             _sum: { amount: true },
           });
-          const paidSoFar = Number(paymentsAgg._sum.amount) || 0;
+          const paidSoFar = (Number(paymentsAgg._sum.amount) || 0) + (await paidThroughVouchers(prisma, { poId: po.id }));
           const remainingCommitment = Number(po.grandTotal) - paidSoFar;
           if (remainingCommitment > 0) {
             // Atomic decrement — DB applies the delta.
@@ -1976,7 +1982,8 @@ router.post(
             where: { budgetHeadId: po.budgetHeadId, paymentRequest: { poId: po.id, deletedAt: null } },
             _sum: { amount: true },
           });
-          const remainingCommitment = Number(po.grandTotal) - (Number(paymentsAgg._sum.amount) || 0);
+          const remainingCommitment =
+            Number(po.grandTotal) - (Number(paymentsAgg._sum.amount) || 0) - (await paidThroughVouchers(tx, { poId: po.id }));
           if (remainingCommitment > 0) {
             await tx.budgetHead.update({
               where: { id: po.budgetHeadId },
@@ -2932,6 +2939,12 @@ router.post(
           newValue: { budgetHeadId: newBudgetHeadId, budgetHead: newBudgetHead.particulars, committed: toCommit, noReapproval: true },
         });
         res.json(tagged);
+        return;
+      }
+
+      // A voucher payment's budget posting can cover several POs at once, so it cannot be moved from here.
+      if ((await paidThroughVouchers(prisma, { poId: po.id })) > 0) {
+        res.status(409).json({ error: 'This PO was paid through a payment against vouchers. Reverse that payment before changing the budget head.' });
         return;
       }
 

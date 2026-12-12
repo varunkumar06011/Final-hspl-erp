@@ -5,6 +5,8 @@ import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middl
 import { rbacMiddleware } from '../middleware/rbac';
 import PDFDocument from 'pdfkit';
 
+import { invoicePaidThroughVouchers } from '../services/voucher-settlement.service';
+
 const router = Router();
 router.use(authMiddleware);
 
@@ -549,6 +551,9 @@ router.get(
         orderBy: { name: 'asc' },
       });
 
+      // Payments made against the invoices' purchase vouchers.
+      const viaVouchers = await invoicePaidThroughVouchers(vendors.flatMap((v) => v.invoices.map((i) => i.id)));
+
       const now = new Date();
       const report = vendors.map((vendor) => {
         let totalInvoiced = 0;
@@ -568,10 +573,9 @@ router.get(
         for (const inv of vendor.invoices) {
           const invTotal = Number(inv.totalAmount);
           // Paid = sum of all payment amounts across all payment requests for this invoice
-          const paid = inv.paymentRequests.reduce(
-            (s, pr) => s + pr.payments.reduce((ps, p) => ps + Number(p.amount), 0),
-            0,
-          );
+          const paid =
+            inv.paymentRequests.reduce((s, pr) => s + pr.payments.reduce((ps, p) => ps + Number(p.amount), 0), 0) +
+            (viaVouchers.get(inv.id) ?? 0);
           const outstanding = invTotal - paid;
           const ageMs = now.getTime() - new Date(inv.date).getTime();
           const ageDays = Math.floor(ageMs / (1000 * 60 * 60 * 24));

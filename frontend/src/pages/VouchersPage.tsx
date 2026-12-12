@@ -55,6 +55,7 @@ import RefreshButton from '../components/RefreshButton';
 import { enumLabel, formatCurrency, formatIndianNumber, formatDate, amountToWords, todayLocalDate } from '../utils/enumOptions';
 import { VoucherType, LedgerGroup, Permission, UserRole, hasPermission } from '@hospital-erp/shared';
 import LedgerAutocomplete, { type LedgerOption } from '../components/LedgerAutocomplete';
+import PayeeAccountSelect, { NO_PAYEE, PayeeChoice, payeePayload } from '../components/bank/PayeeAccountSelect';
 import { useAuthStore } from '../stores/authStore';
 import VoucherProofAttachment from '../components/VoucherProofAttachment';
 import { useDeepLinkRow } from '../hooks/useDeepLinkRow';
@@ -123,6 +124,42 @@ interface BillSettlementForm {
   amount: string;
 }
 
+/** Paid / part-paid state of a voucher and links to the payments behind it. */
+function VoucherPaymentRefs({ voucher, detailed }: { voucher: Voucher; detailed?: boolean }) {
+  const navigate = useNavigate();
+  const open = (id: string) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    navigate(`/payments?id=${id}`);
+  };
+  const { settlement, paidBy = [], records = [] } = voucher;
+  return (
+    <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', flexDirection: detailed ? 'column' : 'row', alignItems: 'flex-start' }}>
+      {settlement && !detailed && (
+        <Chip
+          size="small"
+          variant="outlined"
+          color={settlement.status === 'PAID' ? 'success' : settlement.status === 'PARTIALLY_PAID' ? 'warning' : 'default'}
+          label={enumLabel(settlement.status)}
+        />
+      )}
+      {paidBy.map((p) => (
+        <Chip
+          key={p.id}
+          size="small"
+          variant="outlined"
+          color="primary"
+          onClick={open(p.payment.id)}
+          label={detailed ? `${p.payment.paymentCode} · ${formatCurrency(p.amount)} · ${enumLabel(p.payment.status)}` : p.payment.paymentCode}
+          sx={{ opacity: p.payment.status === 'PAID' ? 1 : 0.65 }}
+        />
+      ))}
+      {records.map((r) => (
+        <Chip key={r.id} size="small" variant="outlined" color="primary" onClick={open(r.id)} label={r.paymentCode} />
+      ))}
+    </Box>
+  );
+}
+
 const VOUCHER_TYPES = [
   { value: VoucherType.RECEIPT, label: 'Receipt (F6)', icon: <ReceiptIcon />, color: 'success' as const, desc: 'Money received — debit bank/cash, credit party/income' },
   { value: VoucherType.PAYMENT, label: 'Payment (F5)', icon: <PaymentIcon />, color: 'error' as const, desc: 'Money paid — debit expense/party, credit bank/cash' },
@@ -144,6 +181,7 @@ const VOUCHER_TYPE_COLORS: Record<string, 'success' | 'error' | 'info' | 'warnin
 
 export default function VouchersPage() {
   const { t: tr } = useTranslation('vouchers2');
+  const { t: tv } = useTranslation('vendors');
   const user = useAuthStore((s) => s.user);
   const canReverseVoucher = !!user && hasPermission(user.role as UserRole, Permission.REVERSE_VOUCHER, user.extraPermissions);
   const [page, setPage] = useState(0);
@@ -162,6 +200,8 @@ export default function VouchersPage() {
   const [voucherNumberSuffix, setVoucherNumberSuffix] = useState('');
   const [voucherDate, setVoucherDate] = useState('');
   const [voucherDescription, setVoucherDescription] = useState('');
+  const [vendorBillNumber, setVendorBillNumber] = useState('');
+  const { t: td } = useTranslation('dupbills');
   const [entries, setEntries] = useState<EntryForm[]>([]);
   // Bill-wise settlement (for PAYMENT vouchers paying a vendor)
   const [billSettlements, setBillSettlements] = useState<BillSettlementForm[]>([]);
@@ -197,7 +237,12 @@ export default function VouchersPage() {
   // updatedAt of the voucher when its edit dialog was opened (stale-edit guard).
   const [editingVoucherOpenedAt, setEditingVoucherOpenedAt] = useState<string | undefined>(undefined);
   // Set when the voucher form was opened from a payment request ("Post to Ledgers")
-  const [linkedPaymentRequest, setLinkedPaymentRequest] = useState<{ id: string; paymentCode: string; type: string; amount: number } | null>(null);
+  const [linkedPaymentRequest, setLinkedPaymentRequest] = useState<{
+    id: string; paymentCode: string; type: string; amount: number;
+    vendorId?: string | null; paymentMode?: string | null; vendorBankAccountId?: string | null;
+  } | null>(null);
+  // The vendor bank account a bank payment goes to, confirmed by the payer.
+  const [payee, setPayee] = useState<PayeeChoice>(NO_PAYEE);
 
   const queryClient = useQueryClient();
   // Status changes show on the list at once and are undone if the server refuses.
@@ -275,7 +320,10 @@ export default function VouchersPage() {
       .then((res) => {
         const { paymentRequest: pr, partyLedger } = res.data;
         openCreate(VoucherType.PAYMENT);
-        setLinkedPaymentRequest({ id: pr.id, paymentCode: pr.paymentCode, type: pr.type, amount: Number(pr.amount) });
+        setLinkedPaymentRequest({
+          id: pr.id, paymentCode: pr.paymentCode, type: pr.type, amount: Number(pr.amount),
+          vendorId: pr.vendor?.id, paymentMode: pr.paymentMode, vendorBankAccountId: pr.vendorBankAccountId,
+        });
         setSimpleAmount(String(Number(pr.amount)));
         setVoucherDescription(`Payment: ${pr.paymentCode} (${pr.type})`);
         setVoucherDate(todayLocalDate());
@@ -440,6 +488,7 @@ export default function VouchersPage() {
   const resetForm = () => {
     setVoucherDate('');
     setVoucherDescription('');
+    setVendorBillNumber('');
     setEntries([
       { ledgerId: '', ledgerName: '', ledgerGroup: '', debit: '', credit: '', description: '', budgetHeadId: '' },
       { ledgerId: '', ledgerName: '', ledgerGroup: '', debit: '', credit: '', description: '', budgetHeadId: '' },
@@ -466,6 +515,7 @@ export default function VouchersPage() {
     setSelectedVoucherType(type);
     setEditingVoucherId(null);
     resetForm();
+    setPayee(NO_PAYEE);
     setCreateOpen(true);
   };
 
@@ -496,6 +546,7 @@ export default function VouchersPage() {
   const duplicateVoucher = (voucher: Voucher) => {
     setEditingVoucherId(null);
     setSelectedVoucherType(voucher.voucherType as VoucherType);
+    setPayee(NO_PAYEE);
     setVoucherDate(todayLocalDate()); // today, not the original date
     setVoucherDescription(voucher.description ?? '');
     setBillSettlements([]);
@@ -682,6 +733,19 @@ export default function VouchersPage() {
   const isBalanced = Math.abs(totalDebit - totalCredit) < 0.01 && totalDebit > 0;
   const balanceDiff = totalDebit - totalCredit;
 
+  // A new payment from a bank account to a vendor (not by cheque) needs the vendor's account.
+  const payeeVendorId = (() => {
+    if (editingVoucherId || selectedVoucherType !== VoucherType.PAYMENT || chequeNumber.trim()) return null;
+    const linkOf = (id: string) => ((ledgersData?.data ?? []) as Ledger[]).find((l) => l.id === id);
+    if (linkOf(simpleCashBankLedger)?.linkedEntityType !== 'BANK_ACCOUNT') return null;
+    if (linkedPaymentRequest) {
+      const mode = linkedPaymentRequest.paymentMode;
+      return !mode || mode === 'BANK_TRANSFER' ? (linkedPaymentRequest.vendorId ?? null) : null;
+    }
+    const party = linkOf(simplePartyLedger);
+    return party?.linkedEntityType === 'VENDOR' ? party.linkedEntityId : null;
+  })();
+
   const submitVoucher = (payload: Record<string, unknown>) => {
     if (editingVoucherId) {
       updateMutation.mutate({ id: editingVoucherId, data: { ...payload, jvNumber: voucherNumberSuffix }, openedAt: editingVoucherOpenedAt });
@@ -754,7 +818,13 @@ export default function VouchersPage() {
         return;
       }
 
+      if (payeeVendorId && !payee.ready) {
+        setError(tv('payeeRequired'));
+        return;
+      }
+
       const payload = {
+        ...(payeeVendorId ? payeePayload(payee) : {}),
         voucherType: selectedVoucherType,
         date: voucherDate || undefined,
         description: voucherDescription || undefined,
@@ -791,6 +861,7 @@ export default function VouchersPage() {
       voucherType: selectedVoucherType,
       date: voucherDate || undefined,
       description: voucherDescription || undefined,
+      billNumber: !editingVoucherId && (selectedVoucherType === VoucherType.PURCHASE || selectedVoucherType === VoucherType.JOURNAL) ? vendorBillNumber.trim() || undefined : undefined,
       entries: entries.map((e) => ({
         ledgerId: e.ledgerId,
         debit: Number(e.debit) || 0,
@@ -970,7 +1041,12 @@ export default function VouchersPage() {
                     <TableCell data-label={tr('type')}><Chip label={v.voucherType.replace(/_/g, ' ')} size="small" color={VOUCHER_TYPE_COLORS[v.voucherType] ?? 'default'} /></TableCell>
                     <TableCell sx={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }} data-label={tr('description')}>{v.description ?? '—'}</TableCell>
                     <TableCell align="right" data-label={tr('amount')}>{formatCurrency(v.totalDebit)}</TableCell>
-                    <TableCell data-label={tr('status')}><Chip label={v.status} size="small" color={v.status === 'POSTED' ? 'success' : v.status === 'CANCELLED' ? 'error' : 'default'} /></TableCell>
+                    <TableCell data-label={tr('status')}>
+                      <Stack spacing={0.5} alignItems="flex-start">
+                        <Chip label={v.status} size="small" color={v.status === 'POSTED' ? 'success' : v.status === 'CANCELLED' ? 'error' : 'default'} />
+                        <VoucherPaymentRefs voucher={v} />
+                      </Stack>
+                    </TableCell>
                     <TableCell data-label={tr('createdBy')}>{v.createdBy ?? '—'}</TableCell>
                     <TableCell align="right" data-label={tr('actions')}>
                       <Stack direction="row" spacing={0.5} justifyContent="flex-end">
@@ -1211,6 +1287,15 @@ export default function VouchersPage() {
                     />
                   </Box>
 
+                  {payeeVendorId && (
+                    <PayeeAccountSelect
+                      vendorId={payeeVendorId}
+                      value={payee}
+                      onChange={setPayee}
+                      preferredId={linkedPaymentRequest?.vendorBankAccountId}
+                    />
+                  )}
+
                   {/* Bill-wise settlement — only for Payment */}
                   {selectedVoucherType === VoucherType.PAYMENT && pendingInvoices.length > 0 && (
                     <Box>
@@ -1410,6 +1495,17 @@ export default function VouchersPage() {
                 placeholder={tr('enterNarrationForThis')}
               />
 
+              {!editingVoucherId && (selectedVoucherType === VoucherType.PURCHASE || selectedVoucherType === VoucherType.JOURNAL) && (
+                <TextField
+                  fullWidth
+                  size="small"
+                  label={td('billNumber')}
+                  value={vendorBillNumber}
+                  onChange={(e) => setVendorBillNumber(e.target.value)}
+                  sx={{ mt: 2 }}
+                />
+              )}
+
               {/* Proof Attachment — optional, after narration */}
               <Box sx={{ mt: 2 }}>
                 <VoucherProofAttachment
@@ -1608,6 +1704,22 @@ export default function VouchersPage() {
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1, fontStyle: 'italic' }}>
                 {amountToWords(detailVoucher.totalDebit)}
               </Typography>
+
+              {(detailVoucher.settlement || !!detailVoucher.paidBy?.length || !!detailVoucher.records?.length) && (
+                <Box sx={{ mt: 3 }}>
+                  <Typography variant="subtitle2" gutterBottom>{tr('vpPayments')}</Typography>
+                  {detailVoucher.settlement && (
+                    <Typography variant="body2" sx={{ mb: 1 }}>
+                      {tr('vpBalance', {
+                        total: formatCurrency(detailVoucher.settlement.total),
+                        paid: formatCurrency(detailVoucher.settlement.paid),
+                        due: formatCurrency(detailVoucher.settlement.outstanding),
+                      })}
+                    </Typography>
+                  )}
+                  <VoucherPaymentRefs voucher={detailVoucher} detailed />
+                </Box>
+              )}
 
               {/* Bill settlements section */}
               {detailVoucher.billSettlements && detailVoucher.billSettlements.length > 0 && (
