@@ -251,6 +251,80 @@
         fetch(healthUrl, { cache: 'no-store' }).catch(function () {});
       } catch (e) {}
     </script>
+    <script>
+      // Boot watchdog (plain ES5 on purpose: it must run on the oldest phones).
+      // If the app never mounts - bundle blocked/corrupt/too slow, or an old
+      // Chrome cannot run it - the black spinner would turn forever with no
+      // way out. This shows what is wrong and a Reload that also wipes this
+      // site's cached files, which is what fixes a phone holding a bad copy.
+      (function () {
+        var errs = [], shown = false;
+        function mounted() { return !document.querySelector('.boot-splash'); }
+        function chromeVer() {
+          var m = /Chrom(?:e|ium)\/(\d+)/.exec(navigator.userAgent || '');
+          return m ? m[1] : '?';
+        }
+        function esc(t) { return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }
+        function repairAndReload() {
+          var done = false;
+          function go() { if (done) return; done = true; location.reload(); }
+          setTimeout(go, 4000);
+          try {
+            var jobs = [];
+            if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+              jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
+                return Promise.all(rs.map(function (r) { return r.unregister(); }));
+              }));
+            }
+            if (window.caches && caches.keys) {
+              jobs.push(caches.keys().then(function (ks) {
+                return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+              }));
+            }
+            jobs.push(fetch(location.href, { cache: 'reload' }));
+            Promise.all(jobs.map(function (j) { return j.catch(function () {}); })).then(go, go);
+          } catch (e) { go(); }
+        }
+        function show(hard) {
+          if (mounted()) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          var box = document.getElementById('boot-help');
+          if (!box) {
+            box = document.createElement('div');
+            box.id = 'boot-help';
+            box.style.cssText = 'margin-top:22px;max-width:320px;padding:0 20px;text-align:center;color:#c9d3e3;font-size:14px;line-height:1.5';
+            var splash = root.querySelector('.boot-splash');
+            if (!splash) return;
+            splash.appendChild(box);
+          }
+          var oldBrowser = Number(chromeVer()) > 0 && Number(chromeVer()) < 80;
+          box.innerHTML =
+            '<div style="margin-bottom:12px">' +
+            (hard ? 'The app could not start on this phone.' : 'Still loading. The connection may be slow.') +
+            (oldBrowser ? '<br>Your Chrome (version ' + esc(chromeVer()) + ') is old - please update Chrome from the Play Store.' : '') +
+            '</div>' +
+            '<button id="boot-reload" style="background:#4f9cf9;color:#fff;border:0;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600">Reload</button>' +
+            (hard && errs.length ? '<div style="margin-top:14px;font-size:11px;opacity:.6;word-break:break-word">' + esc(errs[0]).slice(0, 160) + '</div>' : '');
+          var b = document.getElementById('boot-reload');
+          if (b) b.onclick = function () { b.disabled = true; b.textContent = 'Reloading...'; repairAndReload(); };
+        }
+        // Script files that fail to download/parse, and errors thrown before React mounts.
+        window.addEventListener('error', function (e) {
+          var t = e && e.target;
+          if (t && t !== window && t.tagName === 'SCRIPT') errs.push('Could not load ' + (t.src || 'script'));
+          else if (e && e.message) errs.push(e.message);
+          else return;
+          setTimeout(function () { show(true); }, 1500);
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e && e.reason;
+          errs.push(String((r && r.message) || r || 'Unhandled error'));
+        });
+        setTimeout(function () { show(errs.length > 0); }, 12000);
+        setTimeout(function () { if (!mounted()) show(true); }, 30000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
