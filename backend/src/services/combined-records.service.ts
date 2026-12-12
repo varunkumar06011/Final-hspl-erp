@@ -1,3 +1,4 @@
+import { allocationsAsPayments } from './voucher-settlement.service';
 import {
   PAYMENT_MATCH_TOLERANCE,
   Permission,
@@ -328,6 +329,9 @@ export async function listCombinedRecords(projectId: string, viewer: Viewer, que
       : [],
   ]);
 
+  // Payments made against a PO's or invoice's purchase voucher belong to its record too.
+  const viaVouchers = fin ? await allocationsAsPayments(projectId) : [];
+
   // ── group into records ──
   interface Rec {
     type: RootType;
@@ -376,7 +380,7 @@ export async function listCombinedRecords(projectId: string, viewer: Viewer, que
   const grsByPo = groupBy(grs, (g) => g.poId);
   const invByPo = groupBy(invoices, (i) => i.poId ?? '');
   const invPo = new Map(invoices.map((i) => [i.id, i.poId]));
-  const payByPo = groupBy(payments, (p) => p.poId ?? (p.invoiceId ? invPo.get(p.invoiceId) ?? '' : ''));
+  const payByPo = groupBy([...payments, ...viaVouchers], (p) => p.poId ?? (p.invoiceId ? invPo.get(p.invoiceId) ?? '' : ''));
   const billsByPo = groupBy(siteBills, (b) => b.sitePoId ?? '');
 
   const rows = records.map((r) => {
@@ -644,6 +648,7 @@ export async function getCombinedRecord(projectId: string, viewer: Viewer, type:
         orderBy: { createdAt: 'asc' },
       })
     : [];
+  if (poIds.length) payments.push(...(await allocationsAsPayments(projectId, { poIds, invoiceIds })));
 
   const finalizerName = new Map(finalizers.map((u) => [u.id, u.name]));
   const isSiteBatch = pos.some((p) => p.isSiteBillBatch);

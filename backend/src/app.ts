@@ -13,8 +13,10 @@ import { logger } from './utils/logger';
 import { INTERNAL_HEADER, INTERNAL_SECRET } from './services/assistant/internalApi';
 import { SECRET_HEADER as TASKHUB_HEADER, isValidTaskHubSecret } from './services/taskhub.service';
 import { storageModuleContext } from './services/storage/drive-context';
+import { maskBankNumbers } from './utils/maskBankNumbers';
 
 const app = express();
+app.set('json replacer', maskBankNumbers);
 
 app.use(helmet());
 app.use(cors({ origin: '*' }));

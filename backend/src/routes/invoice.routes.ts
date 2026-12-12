@@ -1,5 +1,17 @@
 import { rejectIfStale } from '../utils/staleEdit';
 import { checkInvoiceDuplicate } from '../services/duplicate.service';
+import { idempotent } from '../middleware/idempotency';
+import {
+  assertBillProcessable,
+  BillDuplicateError,
+  billFromSource,
+  crossCheckDocument,
+  digestFiles,
+  precheckBill,
+  registerBill,
+  type BillInput,
+} from '../services/bill-registry.service';
+import { recordAttempt } from '../services/duplicate-attempts.service';
 import { Router, Response, NextFunction } from 'express';
 import { isUmbrellaContract, Permission, AuditAction, InvoiceVerificationStatus, PaymentStatus, StockStatus, UserRole, GoodsReceiptStatus, getRequiredApproverCount, isAdminRole } from '@hospital-erp/shared';
 import { createInvoiceSchema, listInvoicesSchema, approvalActionSchema, updateInvoiceSchema } from '@hospital-erp/shared';
@@ -17,6 +29,8 @@ import multer from 'multer';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 const allowedInvoiceFileTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff'];
+
+import { paidThroughVouchers } from '../services/voucher-settlement.service';
 
 const router = Router();
 router.use(authMiddleware);
@@ -207,12 +221,20 @@ router.get(
           })
         : [];
       const postedMap = new Map(postedVouchers.map((v) => [v.sourceInvoiceId, v.jvNumber]));
+      const held = invoiceIds.length > 0
+        ? await prisma.billIdentity.findMany({
+            where: { sourceType: 'VENDOR_INVOICE', sourceId: { in: invoiceIds }, status: { in: ['REVIEW', 'CONFIRMED'] } },
+            select: { sourceId: true, status: true },
+          })
+        : [];
+      const heldMap = new Map(held.map((h) => [h.sourceId, h.status]));
 
       res.json({
         data: data.map((inv) => ({
           ...inv,
           isPostedToBooks: postedMap.has(inv.id),
           postedVoucherNumber: postedMap.get(inv.id) ?? null,
+          duplicateStatus: heldMap.get(inv.id) ?? null,
         })),
         pagination: { page: pageNum, pageSize: size, total, totalPages: Math.ceil(total / size) },
       });
@@ -247,6 +269,7 @@ router.get(
 // POST / — create invoice (with optional file upload)
 router.post(
   '/',
+  idempotent,
   rbacMiddleware(Permission.VERIFY_INVOICE),
   upload.single('file'),
   validateMiddleware(createInvoiceSchema),
@@ -336,6 +359,28 @@ router.post(
       const taxAmt = Number(taxAmount) || 0;
       const split = splitGst(taxAmt, vendor.gstNumber, project?.gstNumber ?? null);
 
+      // ── Duplicate bill check, before the number is taken and the file stored ──
+      const billDate = req.body.date ? new Date(req.body.date) : new Date();
+      if (billDate.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+        res.status(400).json({ error: 'The bill date cannot be in the future' });
+        return;
+      }
+      const requestReview = req.header('x-duplicate-review') === 'request';
+      const billFacts: Omit<BillInput, 'sourceId' | 'reference'> = {
+        projectId,
+        sourceType: 'VENDOR_INVOICE',
+        vendorId,
+        vendorName: vendor.name,
+        gstin: vendor.gstNumber,
+        billNumber: invoiceNumber || null,
+        billDate,
+        amount: Number(totalAmount),
+        poId: poId ?? null,
+        ...(await digestFiles(req.file ? [req.file] : [])),
+        createdBy: req.user!.id,
+      };
+      await precheckBill(billFacts, requestReview);
+
       const invoiceCode = await generateInvoiceCode(projectId);
       const finalInvoiceNumber = invoiceNumber || invoiceCode;
 
@@ -361,7 +406,7 @@ router.post(
       // Create invoice + approval workflow atomically so a rollback can't leave
       // an orphan workflow or an invoice without its workflow linkage.
       const approverRoles = await getAllApproverRoles(projectId);
-      const { invoice, workflow } = await prisma.$transaction(async (tx) => {
+      const { invoice, workflow, bill } = await prisma.$transaction(async (tx) => {
         const invoice = await tx.vendorInvoice.create({
           data: {
             projectId,
@@ -369,6 +414,7 @@ router.post(
             poId: poId ?? null,
             invoiceCode,
             invoiceNumber: finalInvoiceNumber,
+            date: billDate,
             amount: Number(amount),
             taxAmount: taxAmt,
             cgstAmount: split.cgstAmount,
@@ -389,6 +435,9 @@ router.post(
           },
           include: invoiceInclude,
         });
+
+        // Registered in the same transaction: two people cannot both save this bill.
+        const bill = await registerBill(tx, { ...billFacts, sourceId: invoice.id, reference: invoiceCode }, { mode: 'new', requestReview });
 
         // Initiate approval workflow — any 2 of 4 head roles
         const workflow = await tx.approvalWorkflow.create({
@@ -416,7 +465,7 @@ router.post(
           data: { approvalWorkflowId: workflow.id },
         });
 
-        return { invoice, workflow };
+        return { invoice, workflow, bill };
       });
 
       await logAudit({
@@ -444,6 +493,20 @@ router.post(
       });
 
       if (result) {
+        if (bill.identity.status === 'REVIEW') {
+          await recordAttempt(req.user!, {
+            projectId,
+            module: 'Invoices',
+            action: 'HELD_FOR_REVIEW',
+            vendorName: vendor.name,
+            billReference: finalInvoiceNumber,
+            amount: Number(totalAmount),
+            matchReference: bill.match?.identity.reference,
+            reason: bill.identity.reason ?? 'Suspected duplicate',
+          });
+        } else if (req.file) {
+          void crossCheckDocument('VENDOR_INVOICE', invoice.id, req.file);
+        }
         await checkInvoiceDuplicate(
           { id: result.id, projectId, vendorId: result.vendorId, invoiceCode: result.invoiceCode, date: result.date, totalAmount: result.totalAmount },
           req.user!.id,
@@ -552,6 +615,24 @@ router.patch(
         updateData.deliveryDate = req.body.deliveryDate ? new Date(req.body.deliveryDate) : null;
       }
 
+      // An edit that changes the amount or the document is checked like a new bill.
+      const requestReview = req.header('x-duplicate-review') === 'request';
+      let editedBill: BillInput | null = null;
+      if (req.file || req.body.totalAmount !== undefined) {
+        const current = await billFromSource(prisma, 'VENDOR_INVOICE', existing.id);
+        if (current) {
+          const digest = await digestFiles(req.file ? [req.file] : []);
+          editedBill = {
+            ...current,
+            amount: totalAmount,
+            ...(req.file ? { fileHashes: digest.fileHashes, textHashes: digest.textHashes } : {}),
+          };
+          if (req.file || Math.abs(totalAmount - Number(existing.totalAmount)) > 0.001) {
+            await precheckBill(editedBill, requestReview);
+          }
+        }
+      }
+
       if (req.file) {
         if (!allowedInvoiceFileTypes.includes(req.file.mimetype)) {
           res.status(400).json({ error: 'Invoice file must be a PDF or supported image' });
@@ -576,6 +657,8 @@ router.patch(
         data: updateData,
         include: invoiceInclude,
       });
+
+      if (editedBill) await registerBill(prisma, { ...editedBill, sourceId: existing.id }, { mode: 'existing' });
 
       // ── A23: Recalculate payment status after PATCH ──
       // PATCH can change totalAmount, amount, taxAmount, and advancePaid.
@@ -684,6 +767,9 @@ router.post(
         res.status(404).json({ error: 'Invoice or approval workflow not found' });
         return;
       }
+
+      // A held or duplicate bill cannot be approved by anyone.
+      await assertBillProcessable(prisma, 'VENDOR_INVOICE', invoice.id);
 
       if (invoice.poId) {
         const receipts = await prisma.goodsReceipt.findMany({
@@ -975,7 +1061,7 @@ router.post(
       const result = await postInvoiceToBooks(req.params.id, projectId, req.user!.id);
       res.status(201).json(result);
     } catch (error) {
-      if (error instanceof Error) {
+      if (error instanceof Error && !(error instanceof BillDuplicateError)) {
         res.status(400).json({ error: error.message });
         return;
       }
@@ -1045,7 +1131,8 @@ router.get(
       const totalSettled = invoice.billSettlements.reduce((s, bs) => s + Number(bs.amount), 0);
       const totalPaid = invoice.paymentRequests
         .filter((pr) => pr.status === 'PAID')
-        .reduce((s, pr) => s + pr.payments.reduce((ps, p) => ps + Number(p.amount), 0), 0);
+        .reduce((s, pr) => s + pr.payments.reduce((ps, p) => ps + Number(p.amount), 0), 0)
+        + (await paidThroughVouchers(prisma, { invoiceId: invoice.id }));
 
       res.json({
         invoice: {

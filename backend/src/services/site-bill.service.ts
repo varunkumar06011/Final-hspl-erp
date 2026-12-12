@@ -1,3 +1,4 @@
+import { assertBillProcessable, registerBill, type BillInput } from './bill-registry.service';
 import { billableQuantity } from '@hospital-erp/shared';
 import {
   AuditAction,
@@ -108,6 +109,8 @@ export interface CreateSiteBillInput {
   voucherNumber?: string | null;
   budgetHeadId?: string | null;
   mprNumber: string;
+  /** Duplicate-check facts; registered in the transaction that saves the bill. */
+  bill?: { facts: BillInput; requestReview: boolean };
 }
 
 /** Entity type the request's attachments are stored under (same as the request's other files). */
@@ -125,7 +128,8 @@ export async function createSiteBill(input: CreateSiteBillInput) {
   if (input.budgetHeadId) await assertBudgetHead(input.projectId, input.budgetHeadId);
   const vendorId = await ensureSitePurchasesVendor(input.projectId, input.userId);
 
-  const bill = await prisma.materialPurchaseRequest.create({
+  const bill = await prisma.$transaction(async (tx) => {
+  const created = await tx.materialPurchaseRequest.create({
     data: {
       projectId: input.projectId,
       mprNumber: input.mprNumber,
@@ -161,6 +165,11 @@ export async function createSiteBill(input: CreateSiteBillInput) {
         })),
       },
     },
+  });
+    if (input.bill) {
+      await registerBill(tx, { ...input.bill.facts, sourceId: created.id, reference: created.mprNumber }, { mode: 'new', requestReview: input.bill.requestReview });
+    }
+    return created;
   });
 
   if (input.extraFiles?.length) {
@@ -342,6 +351,8 @@ export interface UpdateSiteBillInput {
   paidById?: string | null;
   budgetHeadId?: string | null;
   items: SiteBillItemInput[];
+  /** Duplicate-check facts; checked in the transaction that saves the edit. */
+  bill?: { facts: BillInput; requestReview: boolean };
   /** Extra photos / PDFs added while editing (the existing files stay). */
   newFiles?: { filePath: string; fileName: string; mimeType: string }[];
   /** Edited by an admin: saved as is, no new approval round. */
@@ -391,6 +402,9 @@ export async function updateSiteBill(input: UpdateSiteBillInput) {
       workflowId = workflow.id;
     }
     await tx.materialPurchaseRequestItem.deleteMany({ where: { mprId: bill.id } });
+    if (input.bill) {
+      await registerBill(tx, { ...input.bill.facts, sourceId: bill.id, reference: bill.mprNumber }, { mode: 'new', requestReview: input.bill.requestReview });
+    }
     return tx.materialPurchaseRequest.update({
       where: { id: bill.id },
       data: {
@@ -509,6 +523,8 @@ export async function generateSiteBillPo(input: GenerateSiteBillPoInput) {
     orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }],
   });
   if (bills.length !== billIds.length) throw new SiteBillError('Some of the selected bills were not found. Refresh and try again.');
+  // A held or duplicate site bill cannot become a liability.
+  for (const b of bills) await assertBillProcessable(prisma, 'SITE_BILL', b.id);
   const unapproved = bills.filter((b) => b.status === MPRStatus.SUBMITTED || b.status === MPRStatus.REJECTED || b.status === MPRStatus.DRAFT);
   if (unapproved.length > 0) {
     throw new SiteBillError(`Waiting for approval (an edit sends a bill back to the heads): ${unapproved.map((b) => b.mprNumber).join(', ')}`);

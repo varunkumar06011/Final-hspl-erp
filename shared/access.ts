@@ -91,7 +91,7 @@ export const APP_MODULES: readonly AppModule[] = [
   { key: 'assets', label: 'Assets', section: 'Site Operations', path: '/assets', permission: Permission.MANAGE_INVENTORY, defaultFor: (role) => !adminOrAccountant(role), grants: [Permission.MANAGE_INVENTORY], apiPrefixes: ['/assets'] },
   { key: 'labour', label: 'Attendance', section: 'Site Operations', path: '/labour', permission: Permission.MANAGE_LABOUR, defaultFor: (role) => !adminOrAccountant(role), grants: [Permission.MANAGE_LABOUR], apiPrefixes: ['/labour'] },
   // Words only: what happened at site, day by day, read from the Site Photos descriptions.
-  { key: 'constructionProgress', label: 'Construction Progress', section: 'Site Operations', path: '/construction-progress', grants: [], apiPrefixes: ['/progress-ai'] },
+  { key: 'constructionProgress', label: 'Construction Progress', section: 'Site Operations', path: '/construction-progress', grants: [], apiPrefixes: ['/progress-ai', '/progress-photos'] },
   { key: 'photos', label: 'Site Photos', section: 'Site Operations', path: '/photos', permission: Permission.UPLOAD_PHOTOS, grants: [Permission.UPLOAD_PHOTOS], apiPrefixes: ['/photos'] },
   { key: 'issues', label: 'Issues', section: 'Site Operations', path: '/issues', permission: Permission.MANAGE_ISSUES, grants: [Permission.MANAGE_ISSUES], apiPrefixes: ['/issues'] },
   { key: 'inspections', label: 'Inspections', section: 'Site Operations', path: '/inspections', permission: Permission.MANAGE_INSPECTIONS, defaultFor: (role) => !adminOrAccountant(role), grants: [Permission.MANAGE_INSPECTIONS], apiPrefixes: ['/inspections'] },
@@ -102,6 +102,7 @@ export const APP_MODULES: readonly AppModule[] = [
   { key: 'activityLog', label: 'Activity & Audit Log', section: 'Admin', path: '/activity-log', grants: [], apiPrefixes: [] },
   { key: 'audit', label: 'Audit details (in Activity & Audit Log)', section: 'Admin', permission: Permission.VIEW_AUDIT_LOG, grants: [Permission.VIEW_AUDIT_LOG], apiPrefixes: [] },
   { key: 'duplicates', label: 'Possible Duplicates', section: 'Admin', path: '/duplicates', defaultFor: (role) => isAdminRole(role), grants: [], apiPrefixes: [] },
+  { key: 'duplicateBills', label: 'Duplicate Bill Review', section: 'Admin', path: '/duplicate-bills', defaultFor: (role) => isAdminRole(role) || role === UserRole.ACCOUNTS_HEAD, grants: [], apiPrefixes: [] },
   { key: 'users', label: 'Users', section: 'Admin', path: '/users', permission: Permission.MANAGE_USERS, grants: [Permission.MANAGE_USERS], apiPrefixes: ['/auth/users'] },
   { key: 'projects', label: 'Projects', section: 'Admin', path: '/projects', permission: Permission.MANAGE_PROJECTS, grants: [Permission.MANAGE_PROJECTS], apiPrefixes: ['/projects'] },
   { key: 'settings', label: 'Settings', section: 'Admin', path: '/settings', grants: [], apiPrefixes: ['/settings'] },

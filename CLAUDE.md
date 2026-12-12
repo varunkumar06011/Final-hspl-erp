@@ -99,6 +99,12 @@ Saves should feel instant: the screen changes on click, the request runs behind 
 - Not optimistic yet: creates with line items or files (MPR, PO, GRN, invoice, quotation, payments, vouchers, site bills, uploads). They keep the button spinner.
 - Backend: responses are gzip-compressed (`compression` in `app.ts`), and `authMiddleware` keeps the user row for 10 s (cleared on any `User` write through this server) so a click costs one database round trip less.
 
+## Construction Progress and Site Photos
+
+They share no data. Construction Progress is the site's daily update (what the supervisor used to post in a WhatsApp group): words and photos per day, grouped by month with days nobody uploaded marked (`buildMonths`, `ProgressMonths.tsx`), in its own table `progress_photos` (`/api/progress-photos`); past work is added with an earlier date of work. The upload form is `components/ProgressUpload.tsx` (opened from inside the Today card; no photo list tab); Miko's "Daily progress photos" button opens the same form (no model call, no new assistant tool).
+
+The AI card has its own upload (`progress_ai_photos`, `/api/progress-ai/photos`, optional description sent to the model with what it saw). On Update the model looks at each new photo once (`describePhotos`, line kept in `aiNote`) and answers from those lines; it never reads daily progress or site photos. Card and API are for Supervisors, admin roles and super admins only (`canSeeProgressAi`); `ProgressAiPhoto` is excluded from search and Miko.
+
 ## Internationalization (English / Telugu)
 
 The frontend is bilingual via `react-i18next` (`frontend/src/i18n/`). A language toggle sits in the AppShell top bar and on the login page; the choice persists in `localStorage` (`appLanguage`).
