@@ -102,7 +102,7 @@ named description / notes / remarks / purpose is transaction-specific and is **n
 | Shared description | Source of truth | Copies that follow (same record chain only) | Editable from |
 |--------------------|-----------------|----------------------------------------------|---------------|
 | Purchase description | `material_purchase_requests.description` | `quotations.notes`, `purchase_orders.notes`, `payment_requests.description` (INVOICE / ADVANCE types) | request, quotation, PO (edit details, edit-unapproved, contract terms), invoice / advance payment edit; reads on invoice, GRN, gate pass and reports are live joins |
-| Item description (name + specification) | `catalog_items.name` and `catalog_item_specs.value` | `materialName` / `specification` on request, quotation, PO, gate pass, receipt and stock-entry lines; `inventory_items.name`; assets read the stock item | Settings -> Items & specifications, Inventory item edit (needs catalog rights) |
+| Item description (name + specification) | `catalog_items.name` and `catalog_item_specs.value` | `materialName` / `specification` on request, quotation, PO, gate pass, receipt and stock-entry lines; `inventory_items.name`; assets read the stock item | Settings -> Items & specifications, Inventory item edit, and the pencil beside a material line on requests, quotations, POs, invoices, gate pass, goods receipt, inventory and asset screens (`ItemNameEdit.tsx`; needs catalog rights) |
 
 `services/description-sync.service.ts` does the purchase sync (`syncChainDescription`, called by every editor above;
 the payment edit calls it inside its own transaction). Not synced on purpose: gate pass purpose / remarks, stock entry
@@ -110,6 +110,14 @@ and asset notes, invoice notes, expense descriptions, voucher and ledger narrati
 vendors. Closing a request with a receipt appends a closing remark to the request description only (not propagated).
 Free typing in a PO / request line chooses a different material; it never renames the shared item, because that would
 rename it for every project.
+
+**Finalized documents keep their wording.** Before an item, specification or merge rewrites lines, approved /
+delivered POs, finalized quotations and posted goods receipts save what they said in `recordedName` /
+`recordedSpecification` (first approval wins). `materialName` still follows the catalog, so quantity matching across the
+chain is unchanged; API responses and PDFs show the recorded wording (`utils/recordedWording.ts`, applied by the JSON
+replacer). A fixed `select` on those line tables must include both columns. A revision (PO edit, request revision) clears
+them. List summaries that rebuild lines (My Work, approval pop-up, combined-record search) show the current name.
+Test: `DESC_E2E_DB=<throwaway db> npx vitest run tests/e2e-real-description-sync.test.ts`.
 
 Before relying on it for old data, run the read-only report (writes nothing):
 

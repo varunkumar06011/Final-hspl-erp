@@ -35,10 +35,12 @@ import { useTranslation } from 'react-i18next';
 import CommentsButton from '../components/CommentsButton';
 import ReceiptChecklist, { receiptChecklistKey, useReceiptChecklist } from '../components/ReceiptChecklist';
 import { useCreateReview } from '../components/CreateReview';
+import ItemNameEdit from '../components/ItemNameEdit';
 
 interface ReceiptItem {
   id: string;
   materialName: string;
+  itemId?: string | null;
   specification?: string | null;
   unit: string | null;
   deliveredQty: number;
@@ -55,7 +57,7 @@ interface GRNDetail {
   inspectedAt: string | null;
   postedAt: string | null;
   items: {
-    id: string; materialName: string; specification?: string | null; unit: string | null; deliveredQty: number; acceptedQty: number;
+    id: string; materialName: string; itemId?: string | null; specification?: string | null; unit: string | null; deliveredQty: number; acceptedQty: number;
     rejectedQty: number; rejectionReason: string | null; itemType: string;
     poItem: { unitPrice: string; gstRate: string; quantity: string } | null;
   }[];
@@ -222,7 +224,7 @@ function GRNDetailDialog({ id, open, onClose }: { id: string | null; open: boole
                   <TableBody>
                     {data.items.map((item) => (
                       <TableRow key={item.id}>
-                        <TableCell data-label={t('material')}>{lineLabel(item)}</TableCell>
+                        <TableCell data-label={t('material')}>{lineLabel(item)}<ItemNameEdit itemId={item.itemId} specification={item.specification} /></TableCell>
                         <TableCell data-label={t('delivered')}>{item.deliveredQty}</TableCell>
                         <TableCell data-label={t('accepted')} sx={{ color: 'success.main' }}>{item.acceptedQty}</TableCell>
                         <TableCell data-label={t('rejected')} sx={{ color: item.rejectedQty > 0 ? 'error.main' : 'text.secondary' }}>{item.rejectedQty}</TableCell>

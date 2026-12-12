@@ -1,4 +1,5 @@
 import { lineLabel } from '@hospital-erp/shared';
+import { recordedLine } from '../utils/recordedWording';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import { getStorageService } from './storage.service';
@@ -218,7 +219,7 @@ export async function streamQuotationPdf(res: NodeJS.WritableStream, quotation: 
 
   const rowH = 24;
   for (let i = 0; i < quotation.items.length; i++) {
-    const item = quotation.items[i];
+    const item = recordedLine(quotation.items[i]);
     if (y > pageH - 60) { doc.addPage(); y = 40; }
     if (i % 2 === 0) doc.rect(left, y, width, rowH).fill(primaryLight);
     doc.rect(left, y, width, rowH).stroke(border);

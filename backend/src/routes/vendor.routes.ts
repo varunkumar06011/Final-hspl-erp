@@ -609,7 +609,7 @@ router.get(
           where: { vendorId: vendor.id, projectId, deletedAt: null },
           select: {
             id: true, quotationNumber: true, date: true, status: true, grandTotal: true,
-            items: { select: { materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } },
+            items: { select: { recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } },
             createdByUser: { select: { id: true, name: true } },
           },
           orderBy: { date: 'desc' },
@@ -619,7 +619,7 @@ router.get(
           select: {
             id: true, poNumber: true, date: true, status: true, paymentType: true,
             advanceAmount: true, grandTotal: true, totalDeductions: true, netPayable: true,
-            items: { select: { materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } },
+            items: { select: { recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } },
             budgetHead: { select: { id: true, particulars: true } },
             quotation: { select: { id: true, quotationNumber: true } },
             createdByUser: { select: { id: true, name: true } },
@@ -667,7 +667,7 @@ router.get(
           select: {
             id: true, receiptNumber: true, status: true, createdAt: true,
             purchaseOrder: { select: { id: true, poNumber: true } },
-            items: { select: { materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, unit: true } },
+            items: { select: { recordedName: true, recordedSpecification: true, materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, unit: true } },
           },
           orderBy: { createdAt: 'desc' },
         }),

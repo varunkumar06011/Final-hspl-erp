@@ -78,8 +78,8 @@ async function resolveUniqueRequestNumber(projectId: string, base: string): Prom
 
 const prInclude = {
   vendor: { select: { id: true, name: true, vendorCode: true } },
-  invoice: { select: { id: true, invoiceCode: true, invoiceNumber: true, totalAmount: true, purchaseOrder: { select: { paymentTerms: true, mpr: { select: { technicalRequirements: true } }, items: { select: { materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } } } } } },
-  purchaseOrder: { select: { id: true, poNumber: true, grandTotal: true, paymentType: true, paymentTerms: true, mpr: { select: { technicalRequirements: true } }, items: { select: { materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } } } },
+  invoice: { select: { id: true, invoiceCode: true, invoiceNumber: true, totalAmount: true, purchaseOrder: { select: { paymentTerms: true, mpr: { select: { technicalRequirements: true } }, items: { select: { recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } } } } } },
+  purchaseOrder: { select: { id: true, poNumber: true, grandTotal: true, paymentType: true, paymentTerms: true, mpr: { select: { technicalRequirements: true } }, items: { select: { recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } } } },
   createdByUser: { select: { id: true, name: true } },
   payments: {
     select: {
@@ -1336,8 +1336,8 @@ async function loadConfirmation(projectId: string, id: string) {
           bankAccounts: { where: { isPrimary: true, deletedAt: null }, select: { updatedAt: true } },
         },
       },
-      invoice: { select: { invoiceCode: true, date: true, purchaseOrder: { select: { poNumber: true, date: true, mprId: true, items: { select: { materialName: true, specification: true } } } } } },
-      purchaseOrder: { select: { poNumber: true, date: true, mprId: true, items: { select: { materialName: true, specification: true } } } },
+      invoice: { select: { invoiceCode: true, date: true, purchaseOrder: { select: { poNumber: true, date: true, mprId: true, items: { select: { recordedName: true, recordedSpecification: true, materialName: true, specification: true } } } } } },
+      purchaseOrder: { select: { poNumber: true, date: true, mprId: true, items: { select: { recordedName: true, recordedSpecification: true, materialName: true, specification: true } } } },
       payments: {
         orderBy: { createdAt: 'desc' },
         take: 1,

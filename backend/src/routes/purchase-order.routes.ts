@@ -24,6 +24,7 @@ import { hasPoAccrual, payableAfterDeductions } from '../services/po-accrual.ser
 import { isPartPo, partPoBalance } from '../services/part-po.service';
 import { syncChainDescription, chainDescription } from '../services/description-sync.service';
 import { propagateFromPo, editsStandWithoutReapproval } from '../services/mpr-revision.service';
+import { recordedLine } from '../utils/recordedWording';
 
 import { paidThroughVouchers } from '../services/voucher-settlement.service';
 
@@ -121,7 +122,7 @@ const poInclude = {
       quotationNumber: true,
       date: true,
       createdAt: true,
-      items: { select: { materialName: true, quantity: true, unit: true, unitPrice: true } },
+      items: { select: { recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true } },
       mpr: { select: { id: true, mprNumber: true, technicalRequirements: true, items: { select: { materialName: true, quantity: true, unit: true, estimatedRate: true } } } },
     },
   },
@@ -344,7 +345,7 @@ router.get(
               createdAt: true,
               inspectedAt: true,
               postedAt: true,
-              items: { select: { materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, rejectionReason: true } },
+              items: { select: { recordedName: true, recordedSpecification: true, materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, rejectionReason: true } },
             },
           },
           gatePasses: {
@@ -366,7 +367,7 @@ router.get(
                   postedAt: true,
                   items: {
                     select: {
-                      materialName: true,
+                      recordedName: true, recordedSpecification: true, materialName: true,
                       deliveredQty: true,
                       acceptedQty: true,
                       rejectedQty: true,
@@ -390,7 +391,8 @@ router.get(
         const ordered = Number(item.quantity);
         const accepted = acceptedForPoItem(acceptedMap, item);
         return {
-          materialName: item.materialName,
+          id: item.id,
+          materialName: recordedLine(item).materialName,
           unit: item.unit,
           orderedQuantity: ordered,
           acceptedQuantity: accepted,
@@ -416,7 +418,7 @@ router.get(
           inspectedAt: gr.inspectedAt,
           postedAt: gr.postedAt,
           items: gr.items.map((gri) => ({
-            materialName: gri.materialName,
+            materialName: recordedLine(gri).materialName,
             deliveredQty: Number(gri.deliveredQty),
             acceptedQty: Number(gri.acceptedQty),
             rejectedQty: Number(gri.rejectedQty),
@@ -433,7 +435,7 @@ router.get(
           gatePassStatus: null,
           gatePassDate: gr.createdAt,
           approvedDate: null,
-          items: gr.items.map((gri) => ({ materialName: gri.materialName, deliveredQty: Number(gri.deliveredQty), unit: null })),
+          items: gr.items.map((gri) => ({ materialName: recordedLine(gri).materialName, deliveredQty: Number(gri.deliveredQty), unit: null })),
           goodsReceipts: [
             {
               receiptNumber: gr.receiptNumber,
@@ -441,7 +443,7 @@ router.get(
               inspectedAt: gr.inspectedAt,
               postedAt: gr.postedAt,
               items: gr.items.map((gri) => ({
-                materialName: gri.materialName,
+                materialName: recordedLine(gri).materialName,
                 deliveredQty: Number(gri.deliveredQty),
                 acceptedQty: Number(gri.acceptedQty),
                 rejectedQty: Number(gri.rejectedQty),
@@ -572,7 +574,7 @@ router.post(
           },
           select: {
             id: true, poNumber: true, date: true, status: true, grandTotal: true,
-            items: { select: { materialName: true } },
+            items: { select: { recordedName: true, recordedSpecification: true, materialName: true } },
           },
           orderBy: { createdAt: 'desc' },
           take: 5,
@@ -862,7 +864,7 @@ router.post(
       const projectId = requireProjectId(req);
       const po = await prisma.purchaseOrder.findFirst({
         where: { id: req.params.id, projectId, deletedAt: null },
-        include: { items: { select: { materialName: true }, take: 1, orderBy: { createdAt: 'asc' } } },
+        include: { items: { select: { recordedName: true, recordedSpecification: true, materialName: true }, take: 1, orderBy: { createdAt: 'asc' } } },
       });
       if (!po) {
         res.status(404).json({ error: 'Purchase order not found' });
@@ -2591,6 +2593,8 @@ router.post(
                 materialName: i.materialName,
                 itemId: i.itemId ?? null,
                 specification: i.specification ?? null,
+                recordedName: null,
+                recordedSpecification: null,
                 quantity: i.quantity,
                 unit: i.unit,
                 unitPrice: i.unitPrice,

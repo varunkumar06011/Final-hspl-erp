@@ -503,7 +503,7 @@ router.get(
           date: true,
           editedAt: true,
           parentPoId: true,
-          items: { select: { materialName: true } },
+          items: { select: { recordedName: true, recordedSpecification: true, materialName: true } },
         },
         orderBy: { date: 'asc' },
       });

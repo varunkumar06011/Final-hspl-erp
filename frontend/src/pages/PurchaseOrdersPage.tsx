@@ -93,6 +93,7 @@ import PriceFlag, { LinePriceFlag, usePriceCheck } from '../components/PriceFlag
 import { NewContractDialog, ContractPanel, ConvertToContractDialog, AttachToContractDialog } from '../components/ContractPO';
 import { PartPoDialog } from '../components/PartPoDialog';
 import { useCreateReview } from '../components/CreateReview';
+import ItemNameEdit from '../components/ItemNameEdit';
 
 interface POItemLedgerPost {
   id: string;
@@ -1271,6 +1272,7 @@ export default function PurchaseOrdersPage() {
                                       <Box key={i} component="tr" sx={{ borderBottom: '1px solid', borderColor: 'action.hover', '&:last-child': { borderBottom: 'none' } }}>
                                         <Box component="td" sx={{ py: 0.25, px: 0.5, fontWeight: 600, fontSize: '0.8rem' }}>
                                           {item.materialName}
+                                          <ItemNameEdit itemId={item.itemId} specification={item.specification} />
                                           {item.specification && <Box component="span" sx={{ display: 'block', fontWeight: 400, fontSize: '0.72rem', color: 'text.secondary' }}>{item.specification}</Box>}
                                         </Box>
                                         {row.quotation?.mpr && (
@@ -2386,7 +2388,7 @@ function EditPODialog({ row, onClose, onSuccess }: { row: PORow | null; onClose:
   );
   const [editReason, setEditReason] = useState('');
   const [error, setError] = useState('');
-  const [deliveryData, setDeliveryData] = useState<{ itemSummary: { materialName: string; acceptedQuantity: number; orderedQuantity: number; remainingQuantity: number }[] } | null>(null);
+  const [deliveryData, setDeliveryData] = useState<{ itemSummary: { id?: string; materialName: string; acceptedQuantity: number; orderedQuantity: number; remainingQuantity: number }[] } | null>(null);
 
   // Fetch delivery trail data to show accepted quantities
   useEffect(() => {
@@ -2402,7 +2404,8 @@ function EditPODialog({ row, onClose, onSuccess }: { row: PORow | null; onClose:
     const acceptedMap = new Map<string, number>();
     if (deliveryData?.itemSummary) {
       for (const item of deliveryData.itemSummary) {
-        acceptedMap.set(item.materialName.toLowerCase(), item.acceptedQuantity);
+        // By PO line id: an approved PO may show wording the material has since been renamed from.
+        acceptedMap.set(item.id ?? item.materialName.toLowerCase(), item.acceptedQuantity);
       }
     }
     setItems(row.items.map((item) => ({
@@ -2414,7 +2417,7 @@ function EditPODialog({ row, onClose, onSuccess }: { row: PORow | null; onClose:
       unit: item.unit ?? 'nos',
       unitPrice: String(item.unitPrice),
       gstRate: String(item.gstRate ?? 0),
-      accepted: acceptedMap.get(item.materialName.toLowerCase()) ?? 0,
+      accepted: acceptedMap.get(item.id ?? '') ?? acceptedMap.get(item.materialName.toLowerCase()) ?? 0,
       selected: true,
     })));
     setEditReason('');

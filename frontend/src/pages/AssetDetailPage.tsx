@@ -51,6 +51,7 @@ import TraceabilityChain, { TraceData } from '../components/TraceabilityChain';
 
 import { useTranslation } from 'react-i18next';
 import { useCreateReview } from '../components/CreateReview';
+import ItemNameEdit from '../components/ItemNameEdit';
 const STATUS_COLORS: Record<string, 'success' | 'warning' | 'info' | 'error' | 'default'> = {
   ACTIVE: 'success',
   ISSUED: 'warning',
@@ -95,7 +96,7 @@ interface AssetRow {
   movements: { id: string; type: string; fromLocation: string | null; toLocation: string | null; fromStatus: string | null; toStatus: string | null; reason: string | null; notes: string | null; timestamp: string; user: { id: string; name: string; role: string } }[];
   maintenances: { id: string; reason: string; maintenanceVendor: string | null; technician: string | null; notes: string | null; cost: string | null; sentAt: string; completedAt: string | null; completionNotes: string | null; finalCost: string | null; sentByUser: { name: string }; completedByUser: { name: string } | null }[];
   scans: { id: string; timestamp: string; location: string | null; user: { id: string; name: string } | null }[];
-  inventoryItem: { id: string; name: string; category: string | null; unit: string; itemType: string };
+  inventoryItem: { id: string; name: string; category: string | null; unit: string; itemType: string; catalogItemId?: string | null; specification?: string | null };
 }
 
 export default function AssetDetailPage() {
@@ -513,7 +514,7 @@ export default function AssetDetailPage() {
                   <Box sx={{ textAlign: 'center' }}>
                     <Card variant="outlined" sx={{ p: 2, display: 'inline-block' }}>
                       <QRCodeSVG value={`${qrBaseUrl}/scan/${selectedAsset.assetId}`} size={160} level="M" />
-                      <Typography variant="h6" fontWeight={700} sx={{ mt: 1 }}>{assetDisplayName(selectedAsset.inventoryItem.name, selectedAsset)}</Typography>
+                      <Typography variant="h6" fontWeight={700} sx={{ mt: 1 }}>{assetDisplayName(selectedAsset.inventoryItem.name, selectedAsset)}<ItemNameEdit itemId={selectedAsset.inventoryItem.catalogItemId} specification={selectedAsset.inventoryItem.specification} /></Typography>
                       <Typography variant="body2" color="text.secondary">{selectedAsset.assetId}</Typography>
                       <Typography variant="caption" color="text.secondary">{selectedAsset.location}</Typography>
                     </Card>

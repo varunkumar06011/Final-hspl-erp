@@ -60,6 +60,7 @@ import StockEntriesTab from '../components/inventory/StockEntriesTab';
 import { useTranslation } from 'react-i18next';
 import FilePicker from '../components/FilePicker';
 import { useCreateReview } from '../components/CreateReview';
+import ItemNameEdit from '../components/ItemNameEdit';
 const CATEGORY_OPTIONS = GUESSED_CATEGORIES.map((c) => ({ value: c, label: c }));
 
 export default function InventoryPage() {
@@ -424,7 +425,7 @@ export default function InventoryPage() {
                       }}
                       onClick={isAsset ? () => navigate(`/assets/${row.id}`) : undefined}
                     >
-                      <TableCell data-label={tr('name')} sx={{ fontWeight: 500 }}>{String(row.name ?? '—')}</TableCell>
+                      <TableCell data-label={tr('name')} sx={{ fontWeight: 500 }}>{String(row.name ?? '—')}<ItemNameEdit itemId={row.catalogItemId as string | null} specification={row.specification as string | null} /></TableCell>
                       <TableCell data-label={tr('sku')}>
                         <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.8rem', color: 'text.secondary' }}>
                           {String(row.sku ?? '—')}
