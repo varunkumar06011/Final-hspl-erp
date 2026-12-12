@@ -915,6 +915,14 @@ export function isSuperAdmin(extraPermissions?: readonly string[] | null): boole
   return !!extraPermissions?.includes(SUPER_ADMIN_GRANT);
 }
 
+/** Who sees the AI answers on Construction Progress: Supervisors, admins and super admins. */
+export function canSeeProgressAi(
+  role: UserRole | string,
+  extraPermissions?: readonly string[] | null,
+): boolean {
+  return role === UserRole.SUPERVISOR || isAdminRole(role) || isSuperAdmin(extraPermissions);
+}
+
 /**
  * Quotations have no approval process: one of these picks ("finalizes") the
  * quotation to buy from, which makes it approved and raises its PO.

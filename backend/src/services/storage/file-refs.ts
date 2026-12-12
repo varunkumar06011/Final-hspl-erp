@@ -40,6 +40,8 @@ export const FILE_COLUMNS: FileColumn[] = [
   },
   { model: 'gatePass', column: 'photoProofPath', defaultMime: 'image/jpeg', module: 'Gate Passes' },
   { model: 'sitePhoto', column: 'imageUrl', defaultMime: 'image/jpeg', module: 'Site Photos' },
+  { model: 'progressPhoto', column: 'imageUrl', defaultMime: 'image/jpeg', module: 'Construction Progress' },
+  { model: 'progressAiPhoto', column: 'imageUrl', defaultMime: 'image/jpeg', module: 'Construction Progress AI' },
   { model: 'issue', column: 'closurePhotoUrl', defaultMime: 'image/jpeg', module: 'Site Issues' },
   { model: 'document', column: 'filePath', mimeColumn: 'mimeType', nameColumn: 'fileName', module: 'Documents' },
   { model: 'attachment', column: 'filePath', mimeColumn: 'mimeType', nameColumn: 'fileName', module: 'Attachments' },

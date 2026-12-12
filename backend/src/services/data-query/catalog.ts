@@ -22,6 +22,8 @@ import { REGISTRY, SENSITIVE_COLUMN } from '../search/registry';
 export const DATA_EXCLUDED: Record<string, string> = {
   Project: 'the tenant itself; the current project is pinned by the server',
   Document: 'general documents can be PIN-locked',
+  ProgressPhoto: 'Construction Progress has its own page',
+  ProgressAiPhoto: 'AI answers are for supervisors and admins only',
   PushSubscription: 'device tokens',
   AppNotification: 'per-user inbox',
   AuditLog: 'raw before/after snapshots; has its own page',
