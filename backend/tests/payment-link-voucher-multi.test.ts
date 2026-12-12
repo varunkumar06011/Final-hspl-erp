@@ -105,6 +105,7 @@ function makeVoucher(total: number, overrides: Record<string, unknown> = {}) {
     chequeNumber: null,
     postedAt: new Date('2026-09-30'),
     payments: [],
+    paymentSheets: [],
     ledgerEntries: [{ credit: total, ledger: { linkedEntityType: 'BANK_ACCOUNT', linkedEntityId: 'bank-1' } }],
     ...overrides,
   };
@@ -160,6 +161,13 @@ describe('POST /payments/link-voucher-multi', () => {
 
   it('rejects a voucher that is already linked to a payment', async () => {
     db.voucher = makeVoucher(38000, { payments: [{ id: 'p' }] });
+    const res = await post([1, 2, 3, 4].map(reqId));
+    expect(res.status).toBe(409);
+    expect(db.created).toHaveLength(0);
+  });
+
+  it('rejects a voucher already used on a payment sheet entry', async () => {
+    db.voucher = makeVoucher(38000, { paymentSheets: [{ id: 's' }] });
     const res = await post([1, 2, 3, 4].map(reqId));
     expect(res.status).toBe(409);
     expect(db.created).toHaveLength(0);

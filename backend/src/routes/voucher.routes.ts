@@ -31,6 +31,7 @@ import {
 import { prisma } from '../config/prisma';
 import { resolvePayee } from '../services/vendor-payee.service';
 import { Prisma } from '@prisma/client';
+import { UNLINKED_VOUCHER } from '../services/voucher-link.service';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
 import { validateMiddleware } from '../middleware/validate';
@@ -372,7 +373,7 @@ router.get(
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const projectId = requireProjectId(req);
-      const { page = 1, pageSize = 20, search, voucherType, status, date, startDate, endDate, ids, minAmount, maxAmount } = req.query as Record<string, unknown>;
+      const { page = 1, pageSize = 20, search, voucherType, status, date, startDate, endDate, ids, minAmount, maxAmount, unlinked } = req.query as Record<string, unknown>;
 
       const where: Prisma.JournalVoucherWhereInput = {
         projectId,
@@ -384,6 +385,8 @@ router.get(
         ledgerEntries: { some: {} },
         ...(voucherType ? { voucherType: String(voucherType) } : {}),
         ...(status ? { status: String(status) } : {}),
+        // Link pickers: a voucher already linked (any type: payment, contra, receipt...) never shows again.
+        ...(unlinked === 'true' ? UNLINKED_VOUCHER : {}),
         ...(search ? { jvNumber: { contains: String(search), mode: 'insensitive' } } : {}),
         ...(date ? (() => {
           const dayStart = new Date(String(date));

@@ -49,6 +49,7 @@ import { streamPaymentConfirmationPdf } from '../services/payment-confirmation-p
 import { paymentConfirmationPng } from '../services/payment-confirmation-image.service';
 import { getStorageService, serveFile } from '../services/storage.service';
 import { postVoucher, generateVoucherNumber } from './voucher.routes';
+import { LINK_CHECK_INCLUDE, isVoucherLinked } from '../services/voucher-link.service';
 import { ensureVendorLedger, ensureBankLedger, ensureCashLedger, findLedgerByName } from './ledger.routes';
 import { getInvoicePaymentSummary, recalcInvoicePaymentStatus } from '../services/invoice-payment.service';
 import multer from 'multer';
@@ -1779,7 +1780,7 @@ router.post(
       const voucher = await prisma.journalVoucher.findFirst({
         where: { id: String(req.body.journalVoucherId), projectId, deletedAt: null },
         include: {
-          payments: { select: { id: true } },
+          ...LINK_CHECK_INCLUDE,
           ledgerEntries: {
             where: { credit: { gt: 0 } },
             include: { ledger: { select: { linkedEntityType: true, linkedEntityId: true } } },
@@ -1798,7 +1799,7 @@ router.post(
         res.status(400).json({ error: 'Only PAYMENT vouchers can be linked to a payment request' });
         return;
       }
-      if (voucher.payments.length > 0) {
+      if (isVoucherLinked(voucher)) {
         res.status(409).json({ error: 'This voucher is already linked to a payment' });
         return;
       }
@@ -1935,7 +1936,7 @@ router.post(
       const voucher = await prisma.journalVoucher.findFirst({
         where: { id: journalVoucherId, projectId, deletedAt: null },
         include: {
-          payments: { select: { id: true } },
+          ...LINK_CHECK_INCLUDE,
           ledgerEntries: {
             where: { credit: { gt: 0 } },
             include: { ledger: { select: { linkedEntityType: true, linkedEntityId: true } } },
@@ -1954,7 +1955,7 @@ router.post(
         res.status(400).json({ error: 'Only PAYMENT vouchers can be linked to payment requests' });
         return;
       }
-      if (voucher.payments.length > 0) {
+      if (isVoucherLinked(voucher)) {
         res.status(409).json({ error: 'This voucher is already linked to a payment' });
         return;
       }

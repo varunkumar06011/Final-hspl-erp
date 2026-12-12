@@ -1855,6 +1855,8 @@ export const listVouchersSchema = z.object({
     endDate: dateStr.optional(),
     minAmount: z.coerce.number().optional(),
     maxAmount: z.coerce.number().optional(),
+    // 'true' = only vouchers not yet linked to a payment or a payment sheet entry (any voucher type)
+    unlinked: z.enum(['true', 'false']).optional(),
   }),
 });
 

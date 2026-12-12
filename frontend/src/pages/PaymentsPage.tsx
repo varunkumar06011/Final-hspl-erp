@@ -426,6 +426,7 @@ export default function PaymentsPage() {
           status: 'POSTED',
           minAmount: linkVoucherRow!.amount,
           maxAmount: linkVoucherRow!.amount,
+          unlinked: 'true',
           pageSize: 100,
         },
       });
@@ -480,7 +481,7 @@ export default function PaymentsPage() {
     queryKey: ['/vouchers', 'linkable-multi'],
     enabled: multiLinkOpen,
     queryFn: async () => {
-      const response = await api.get('/vouchers', { params: { voucherType: 'PAYMENT', status: 'POSTED', pageSize: 100 } });
+      const response = await api.get('/vouchers', { params: { voucherType: 'PAYMENT', status: 'POSTED', unlinked: 'true', pageSize: 100 } });
       return response.data;
     },
   });
