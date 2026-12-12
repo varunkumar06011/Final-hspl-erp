@@ -29,7 +29,13 @@ export async function getInvoicePaymentSummary(invoiceId: string, tx?: Prisma.Tr
     select: { amount: true },
   });
 
-  const installmentsPaid = paidRequests.reduce((sum, pr) => sum + Number(pr.amount), 0);
+  // Voucher payments that settled this invoice's own purchase voucher.
+  const allocated = await client.paymentAllocation.aggregate({
+    where: { invoiceId, paymentRequest: { status: PaymentStatus.PAID, deletedAt: null } },
+    _sum: { amount: true },
+  });
+  const allocationsPaid = Number(allocated._sum.amount) || 0;
+  const installmentsPaid = paidRequests.reduce((sum, pr) => sum + Number(pr.amount), 0) + allocationsPaid;
 
   const advancePaid = Number(invoice.advancePaid) || 0;
   const totalAmount = Number(invoice.totalAmount) || 0;
@@ -42,7 +48,7 @@ export async function getInvoicePaymentSummary(invoiceId: string, tx?: Prisma.Tr
   let unclaimedAdvance = 0;
   let allocatedUnclaimed = 0;
   if (invoice.poId) {
-    const [paidAdvancesOnPo, claimedByInvoices] = await Promise.all([
+    const [paidAdvancesOnPo, claimedByInvoices, paidOnPoVouchers] = await Promise.all([
       client.paymentRequest.aggregate({
         where: { poId: invoice.poId, type: 'ADVANCE', status: PaymentStatus.PAID, deletedAt: null },
         _sum: { amount: true },
@@ -51,8 +57,13 @@ export async function getInvoicePaymentSummary(invoiceId: string, tx?: Prisma.Tr
         where: { poId: invoice.poId, deletedAt: null },
         _sum: { advancePaid: true },
       }),
+      // Voucher payments against the PO's own payable count like an advance on it.
+      client.paymentAllocation.aggregate({
+        where: { poId: invoice.poId, paymentRequest: { status: PaymentStatus.PAID, deletedAt: null } },
+        _sum: { amount: true },
+      }),
     ]);
-    poAdvancePaid = Number(paidAdvancesOnPo._sum.amount) || 0;
+    poAdvancePaid = (Number(paidAdvancesOnPo._sum.amount) || 0) + (Number(paidOnPoVouchers._sum.amount) || 0);
     const totalClaimed = Number(claimedByInvoices._sum.advancePaid) || 0;
     unclaimedAdvance = Math.max(0, poAdvancePaid - totalClaimed);
 
@@ -84,7 +95,7 @@ export async function getInvoicePaymentSummary(invoiceId: string, tx?: Prisma.Tr
   const paidToDate = effectiveAdvance + installmentsPaid;
   const outstanding = totalAmount - paidToDate;
 
-  return { totalAmount, advancePaid, installmentsPaid, paidToDate, outstanding, poAdvancePaid, unclaimedAdvance };
+  return { totalAmount, advancePaid, installmentsPaid, paidToDate, outstanding, poAdvancePaid, unclaimedAdvance, allocationsPaid };
 }
 
 /**

@@ -20,6 +20,8 @@ import {
   priceSiteBill,
   setSiteBillBudgetHead,
 } from '../services/site-bill.service';
+import { idempotent } from '../middleware/idempotency';
+import { billFromSource, crossCheckDocument, digestFiles, precheckBill, type BillInput } from '../services/bill-registry.service';
 
 /**
  * Site bills (≤ ₹5,000, paid at site, reimbursed). The bill photo is served by
@@ -69,6 +71,7 @@ const MAX_BILL_FILES = 10;
 // several, or a single `file`)
 router.post(
   '/',
+  idempotent,
   rbacMiddleware(Permission.CREATE_MPR),
   upload.fields([{ name: 'file', maxCount: 1 }, { name: 'files', maxCount: MAX_BILL_FILES }]),
   validateMiddleware(createSiteBillSchema),
@@ -86,7 +89,7 @@ router.post(
         return;
       }
       // Check the amount before the number is taken and the file stored.
-      priceSiteBill(req.body.items);
+      const { total } = priceSiteBill(req.body.items);
 
       const paidById: string | null = req.body.paidById ?? null;
       if (paidById) {
@@ -96,6 +99,20 @@ router.post(
           return;
         }
       }
+
+      // Duplicate check before anything is stored.
+      const requestReview = req.header('x-duplicate-review') === 'request';
+      const facts: BillInput = {
+        projectId,
+        sourceType: 'SITE_BILL',
+        vendorName: req.body.shopName,
+        billNumber: req.body.billNumber ?? null,
+        billDate: req.body.billDate,
+        amount: total,
+        ...(await digestFiles(uploads)),
+        createdBy: req.user!.id,
+      };
+      await precheckBill(facts, requestReview);
 
       // A proof number issued from the form already holds the bill's request number.
       let mprNumber = (await reservedNumberForProof(projectId, req.header('x-proof-number'))) ?? '';
@@ -129,7 +146,9 @@ router.post(
         extraFiles,
         budgetHeadId: req.body.budgetHeadId ?? null,
         mprNumber,
+        bill: { facts, requestReview },
       });
+      if (uploads[0]) void crossCheckDocument('SITE_BILL', bill.id, uploads[0]);
       // Proof number: the one the supervisor wrote on the bill (or a fresh one), and the same-shop check.
       const proofNumber = await attachSiteBillProof(projectId, req.user!.id, bill, req.header('x-proof-number'));
       await checkSiteBillDuplicate(bill, req.user!.id);
@@ -155,7 +174,24 @@ router.put(
         res.status(400).json({ error: 'The bill must be a PDF or an image' });
         return;
       }
-      priceSiteBill(req.body.items);
+      const { total } = priceSiteBill(req.body.items);
+      const requestReview = req.header('x-duplicate-review') === 'request';
+      const known = await prisma.billIdentity.findFirst({ where: { sourceType: 'SITE_BILL', sourceId: req.params.id, projectId } });
+      const current = await billFromSource(prisma, 'SITE_BILL', req.params.id, { billNumber: req.body.billNumber ?? known?.billNumber });
+      let facts: BillInput | null = null;
+      if (current && current.projectId === projectId) {
+        const added = await digestFiles(uploads);
+        facts = {
+          ...current,
+          vendorName: req.body.shopName,
+          billDate: req.body.billDate,
+          amount: total,
+          poId: null,
+          fileHashes: [...(current.fileHashes ?? []), ...added.fileHashes],
+          textHashes: [...(known?.textHashes ?? []), ...added.textHashes],
+        };
+        await precheckBill(facts, requestReview || known?.status === 'RELEASED');
+      }
       const newFiles: { filePath: string; fileName: string; mimeType: string }[] = [];
       for (const [idx, f] of uploads.entries()) {
         const subPath = f.mimetype.startsWith('image/') ? 'images' : 'documents';
@@ -180,6 +216,7 @@ router.put(
         budgetHeadId: req.body.budgetHeadId ?? null,
         items: req.body.items,
         newFiles,
+        ...(facts ? { bill: { facts, requestReview } } : {}),
         byAdmin: isAdminRole(req.user!.role) || approvalService.canOverride(req.user!),
       });
       res.json(bill);
@@ -208,6 +245,7 @@ router.post(
 // POST /generate-po —one PO for the selected bills, sent straight for approval
 router.post(
   '/generate-po',
+  idempotent,
   rbacMiddleware(Permission.CREATE_MPR),
   validateMiddleware(generateSiteBillPoSchema),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {

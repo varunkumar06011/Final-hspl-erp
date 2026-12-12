@@ -1,3 +1,4 @@
+import { assertBillProcessable, digestFiles, precheckBill, registerBill, type BillInput } from '../services/bill-registry.service';
 import { Router, Response, NextFunction } from 'express';
 import {
   Permission,
@@ -29,7 +30,7 @@ import { nextCode, resolveCatalogLines } from '../services/catalog.service';
 import { CatalogItemKind, catalogNameKey, lineKey, isAdminRole, billableQuantity } from '@hospital-erp/shared';
 import multer from 'multer';
 import { syncChainDescription } from '../services/description-sync.service';
-import { makePrimary } from '../services/vendor-bank.service';
+import { addAccount, lockVendor, recordBankChanges, BankActor } from '../services/vendor-bank.service';
 import { findMprDuplicates, type DuplicateLine } from '../services/mpr-duplicate.service';
 import { draftSubmitProblems } from '../services/mpr-draft.service';
 import { z } from 'zod';
@@ -175,6 +176,12 @@ async function validatePayment(
       select: { bankAccountNumber: true, ifscCode: true },
     });
     if (v?.bankAccountNumber && v?.ifscCode) return;
+    // A primary account still waiting for approval is not on the vendor's columns yet.
+    const primary = await prisma.vendorBankAccount.findFirst({
+      where: { vendorId: vendor.vendorId, isPrimary: true, deletedAt: null, vendor: { projectId, deletedAt: null } },
+      select: { id: true },
+    });
+    if (primary) return;
   }
   throw new PaymentInputError('Account number and IFSC code are required for a bank transfer');
 }
@@ -193,13 +200,13 @@ async function resolvePayeeAccount(args: {
   details?: AccountDetails;
   vendorBankAccountId?: string | null;
   projectId: string;
-  userId: string;
+  actor: BankActor;
 }): Promise<string | null> {
   if (args.method !== MPRPaymentMethod.BANK_TRANSFER) return null;
   if (!args.vendorId) throw new PaymentInputError('Choose a vendor before selecting bank transfer');
   const vendorId = args.vendorId;
   const projectId = args.projectId;
-  const ownedBy = { vendorId, vendor: { projectId, deletedAt: null } };
+  const ownedBy = { vendorId, deletedAt: null, vendor: { projectId, deletedAt: null } };
 
   if (args.vendorBankAccountId) {
     const chosen = await prisma.vendorBankAccount.findFirst({ where: { id: args.vendorBankAccountId, ...ownedBy }, select: { id: true } });
@@ -218,30 +225,13 @@ async function resolvePayeeAccount(args: {
   });
   if (existing) return existing.id;
 
-  const { id, count } = await prisma.$transaction(async (tx) => {
-    const existingCount = await tx.vendorBankAccount.count({ where: { vendorId } });
-    const account = await tx.vendorBankAccount.create({
-      data: {
-        vendorId,
-        bankName: d.bankName ?? null,
-        accountHolderName: d.accountHolderName ?? null,
-        accountNumber: d.accountNumber,
-        ifscCode: d.ifscCode,
-        isPrimary: false,
-      },
-    });
-    if (existingCount === 0) await makePrimary(tx, vendorId, account.id);
-    return { id: account.id, count: existingCount };
+  // Typed on a request by someone who cannot approve bank details: it waits for verification.
+  const { account, change } = await prisma.$transaction(async (tx) => {
+    await lockVendor(tx, vendorId);
+    return addAccount(tx, vendorId, d, args.actor);
   });
-  await logAudit({
-    userId: args.userId,
-    action: AuditAction.UPDATE,
-    entityType: 'VENDOR',
-    entityId: vendorId,
-    projectId,
-    newValue: { bankAccountAdded: { accountNumber: d.accountNumber, ifscCode: d.ifscCode, isPrimary: count === 0 } },
-  });
-  return id;
+  await recordBankChanges(projectId, vendorId, args.actor.id, [change]);
+  return account.id;
 }
 
 /** Whether the account a request would pay to is the one it already pays to (no new account is made). */
@@ -642,7 +632,7 @@ router.post(
         details: req.body.accountDetails,
         vendorBankAccountId: req.body.vendorBankAccountId,
         projectId,
-        userId: req.user!.id,
+        actor: req.user!,
       });
 
       const items = await catalogLines(req.body.items, req.body.requestType, req.user!.id);
@@ -857,7 +847,7 @@ router.put(
             details: req.body.accountDetails,
             vendorBankAccountId: req.body.vendorBankAccountId,
             projectId,
-            userId: req.user!.id,
+            actor: req.user!,
           });
         }
       } else {
@@ -1032,7 +1022,7 @@ router.post(
         details: accountDetails,
         vendorBankAccountId,
         projectId,
-        userId: req.user!.id,
+        actor: req.user!,
       });
       const record = await prisma.materialPurchaseRequest.update({
         where: { id: existing.id },
@@ -1159,6 +1149,7 @@ router.post(
         res.status(403).json({ error: 'Only heads can approve material purchase requests' });
         return;
       }
+      if (mpr.isSiteBill) await assertBillProcessable(prisma, 'SITE_BILL', mpr.id);
 
       const step = approvalService.findApprovableStep(mpr.approvalWorkflow.steps, req.user!);
       if (!step) {
@@ -1287,6 +1278,22 @@ router.post(
         return;
       }
 
+      // The same bill document must not close a second request.
+      const requestReview = req.header('x-duplicate-review') === 'request';
+      const receiptBill: BillInput & { sourceId: string } = {
+        projectId,
+        sourceType: 'REQUEST_RECEIPT',
+        sourceId: mpr.id,
+        reference: mpr.mprNumber,
+        vendorId: mpr.vendorId,
+        vendorName: mpr.vendor?.name,
+        billDate: new Date(),
+        amount: Number(mpr.estimatedTotal ?? 0),
+        ...(await digestFiles([req.file])),
+        createdBy: req.user!.id,
+      };
+      await precheckBill(receiptBill, requestReview);
+
       const isImage = req.file.mimetype.startsWith('image/');
       const subPath = isImage ? 'images' : 'documents';
       const prefixedFileName = `mpr-receipts/${subPath}/${mpr.mprNumber}-${req.file.originalname}`;
@@ -1304,6 +1311,7 @@ router.post(
         },
         include: mprInclude,
       });
+      await registerBill(prisma, receiptBill, { mode: 'existing' });
 
       await logAudit({ userId: req.user!.id, action: AuditAction.CLOSE_MPR, entityType: 'material_purchase_requests', entityId: record.id, projectId, newValue: { mprNumber: record.mprNumber, receiptFileName: req.file.originalname } });
       res.json(record);

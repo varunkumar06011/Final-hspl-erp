@@ -20,6 +20,9 @@ import { REGISTRY, SENSITIVE_COLUMN } from '../search/registry';
 
 /** Tables Miko can never read, with the reason. */
 export const DATA_EXCLUDED: Record<string, string> = {
+  BillIdentity: 'duplicate-detection keys and file hashes',
+  DuplicateAttempt: 'refused attempts; finance reviewers only',
+  IdempotencyKey: 'request replay cache with raw response bodies',
   Project: 'the tenant itself; the current project is pinned by the server',
   Document: 'general documents can be PIN-locked',
   ProgressPhoto: 'Construction Progress has its own page',

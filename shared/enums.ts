@@ -22,6 +22,11 @@ export enum UserRole {
  * either the fixed ADMIN / ADMIN_2 enum values, or a dynamic
  * ADMIN_N (N >= 3) generated at runtime.
  */
+/** Who may release or confirm a duplicate bill: Accounts Head, admins and super admins. */
+export function canReviewDuplicateBills(role: string, extraPermissions?: readonly string[] | null): boolean {
+  return role === 'ACCOUNTS_HEAD' || isAdminRole(role) || !!extraPermissions?.includes('*');
+}
+
 export function isAdminRole(role: string): boolean {
   if (!role) return false;
   if (role === UserRole.ADMIN || role === UserRole.ADMIN_2) return true;
@@ -1008,3 +1013,37 @@ export function isWorkflowOpenToRole(
   if (workflow.approvalPolicy !== 'HEAD_THEN_ADMIN' || !isAdminRole(role)) return true;
   return workflow.steps.some((s) => s.status === 'APPROVED' && isFirstLevelApproverRole(s.approverRole));
 }
+
+// ═══ Vendor bank accounts ═══
+export enum VendorBankAccountType {
+  SAVINGS = 'SAVINGS',
+  CURRENT = 'CURRENT',
+  OTHER = 'OTHER',
+}
+
+/** A new or changed account can be paid to only once it is VERIFIED. */
+export enum BankVerificationStatus {
+  PENDING = 'PENDING',
+  VERIFIED = 'VERIFIED',
+  REJECTED = 'REJECTED',
+}
+
+/** Who may approve new / changed vendor bank details: the same people who finalize quotations. */
+export const canVerifyBankAccount = canFinalizeQuotation;
+
+/** Who may see full vendor account numbers: those who edit them or pay to them. */
+export function canViewBankNumbers(role: UserRole | string, extraPermissions?: readonly string[] | null): boolean {
+  return [Permission.CREATE_VENDOR, Permission.CREATE_PAYMENT, Permission.MANAGE_FINANCE].some((p) =>
+    hasPermission(role, p, extraPermissions),
+  );
+}
+
+/** "••••1234": how an account number is shown outside the screens that need all of it. */
+export function maskAccountNumber(value: string): string {
+  const v = value.replace(/\s/g, '');
+  return v ? `••••${v.slice(-4)}` : '';
+}
+
+/** Payment request type that settles several payable vouchers at once. */
+export const VOUCHER_PAYMENT_TYPE = 'VOUCHERS';
+export type VoucherSettlementStatus = 'UNPAID' | 'PARTIALLY_PAID' | 'PAID';

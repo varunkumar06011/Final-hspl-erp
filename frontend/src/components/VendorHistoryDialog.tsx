@@ -14,6 +14,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import ResponsiveDialog from './ResponsiveDialog';
 import ResponsiveTable from './ResponsiveTable';
+import VendorBankList from './bank/VendorBankList';
 import api from '../config/api';
 import { formatDate, formatCurrency, formatIndianNumber, STATUS_COLORS, enumLabel, roleLabel } from '../utils/enumOptions';
 import { useTranslation } from 'react-i18next';
@@ -221,10 +222,15 @@ export default function VendorHistoryDialog({ vendorId, open, onClose, focusMont
               {data.vendor.address && (
                 <Typography variant="body2" color="text.secondary">{t('address', { v: data.vendor.address })}</Typography>
               )}
-              {(data.vendor.bankName || data.vendor.bankAccountNumber) && (
-                <Typography variant="body2" color="text.secondary">
-                  {t('bank', { v: [data.vendor.bankName, data.vendor.bankAccountNumber && t('account', { v: data.vendor.bankAccountNumber }), data.vendor.ifscCode && t('ifsc', { v: data.vendor.ifscCode })].filter(Boolean).join(' · ') })}
-                </Typography>
+              {vendorId && (
+                <VendorBankList
+                  vendorId={vendorId}
+                  fallback={(data.vendor.bankName || data.vendor.bankAccountNumber) && (
+                    <Typography variant="body2" color="text.secondary">
+                      {t('bank', { v: [data.vendor.bankName, data.vendor.bankAccountNumber && t('account', { v: data.vendor.bankAccountNumber }), data.vendor.ifscCode && t('ifsc', { v: data.vendor.ifscCode })].filter(Boolean).join(' · ') })}
+                    </Typography>
+                  )}
+                />
               )}
             </Box>
 
