@@ -1,3 +1,12 @@
+import { idempotent } from '../middleware/idempotency';
+import {
+  assertBillProcessable,
+  assertPaymentReferenceUnused,
+  assertRequestBillsProcessable,
+  billFromSource,
+  lockBills,
+  registerBill,
+} from '../services/bill-registry.service';
 import { Router, Response, NextFunction } from 'express';
 import {
   Permission,
@@ -19,6 +28,7 @@ import {
   creditDebitNoteSchema,
 } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
+import { resolvePayee } from '../services/vendor-payee.service';
 import { Prisma } from '@prisma/client';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
@@ -26,6 +36,9 @@ import { validateMiddleware } from '../middleware/validate';
 import { logAudit } from '../services/audit.service';
 import { getProjectCode } from '../services/project.service';
 import { ensureVendorLedger, findLedgerByName } from './ledger.routes';
+
+import { VOUCHER_PAYMENT_TYPE } from '@hospital-erp/shared';
+import { assertAdvanceFits, livePaymentsOnVoucher, payableVouchers, reverseVoucherPayments, voucherPaymentsOf } from '../services/voucher-settlement.service';
 
 const router = Router();
 router.use(authMiddleware);
@@ -46,11 +59,42 @@ const voucherInclude = {
   },
   // Non-empty when a payment request already claims this voucher — used by the
   // "Link Voucher" picker to hide vouchers that are already spoken for.
-  payments: { select: { id: true } },
+  payments: { select: { id: true, paymentRequest: { select: { id: true, paymentCode: true, type: true, status: true } } } },
+  // Payments made against this (payable) voucher.
+  paymentAllocations: {
+    where: { paymentRequest: { deletedAt: null } },
+    select: {
+      id: true,
+      amount: true,
+      createdAt: true,
+      paymentRequest: { select: { id: true, paymentCode: true, status: true } },
+    },
+    orderBy: { createdAt: 'asc' as const },
+  },
   createdByUser: { select: { id: true, name: true } },
   postedByUser: { select: { id: true, name: true } },
   updatedByUser: { select: { id: true, name: true } },
 };
+
+/** Adds Paid / Partially paid / Unpaid balances to the vouchers that owe a vendor something. */
+async function withSettlement<T extends { id: string; status: string; voucherType: string; ledgerEntries: Array<{ ledgerId: string; credit: unknown }> }>(
+  projectId: string,
+  vouchers: T[],
+) {
+  const payable = vouchers.filter((v) => v.status === 'POSTED' && (v.voucherType === VoucherType.PURCHASE || v.voucherType === VoucherType.JOURNAL));
+  const credited = payable.flatMap((v) => (v.ledgerEntries ?? []).filter((e) => Number(e.credit) > 0).map((e) => e.ledgerId));
+  if (credited.length === 0) return vouchers;
+  const ledgers = await prisma.ledger.findMany({
+    where: { id: { in: [...new Set(credited)] }, projectId, linkedEntityType: 'VENDOR' },
+    select: { linkedEntityId: true },
+  });
+  const vendorIds = [...new Set(ledgers.map((l) => l.linkedEntityId).filter((id): id is string => !!id))];
+  const balances = new Map((await payableVouchers(projectId, vendorIds)).map((b) => [b.id, b]));
+  return vouchers.map((v) => {
+    const b = balances.get(v.id);
+    return b ? { ...v, settlement: { status: b.status, total: b.total, paid: b.paid, outstanding: b.outstanding } } : v;
+  });
+}
 
 // ── Generate voucher number per type ──
 // The project code (e.g. VGH) is prepended per project: VGH-PAY0001, ABC-PAY0001, ...
@@ -250,6 +294,37 @@ async function arrangeSeriesByDate(
   return moves.length;
 }
 
+/** The confirmed vendor account of a bank PAYMENT voucher, or null when none applies. */
+async function voucherPayee(args: {
+  projectId: string;
+  body: { voucherType?: unknown; chequeNumber?: unknown; entries?: unknown; vendorBankAccountId?: string; payeeConfirmed?: boolean };
+  ledgerMap: Map<string, { linkedEntityType: string | null; linkedEntityId: string | null }>;
+  request: { vendorId: string | null; paymentMode: string | null; vendorBankAccountId: string | null; payeeSnapshot: unknown } | null;
+}) {
+  const { body, ledgerMap, request } = args;
+  if (body.voucherType !== VoucherType.PAYMENT || String(body.chequeNumber ?? '').trim()) return null;
+  const entries = body.entries as Array<{ ledgerId: string; debit: number; credit: number }>;
+  const linkOf = (e: { ledgerId: string }) => ledgerMap.get(e.ledgerId);
+  if (!entries.some((e) => Number(e.credit) > 0 && linkOf(e)?.linkedEntityType === 'BANK_ACCOUNT')) return null;
+  // A request raised for another mode (UPI, DD...) goes to no account unless one is chosen now.
+  if (request?.paymentMode && request.paymentMode !== 'BANK_TRANSFER' && !body.vendorBankAccountId) return null;
+
+  const vendorIds = [...new Set(
+    entries
+      .filter((e) => Number(e.debit) > 0 && linkOf(e)?.linkedEntityType === 'VENDOR')
+      .map((e) => linkOf(e)!.linkedEntityId)
+      .filter((id): id is string => !!id),
+  )];
+  const vendorId = request?.vendorId ?? (vendorIds.length === 1 ? vendorIds[0] : null);
+  return resolvePayee({
+    projectId: args.projectId,
+    vendorId,
+    accountId: body.vendorBankAccountId,
+    confirmed: body.payeeConfirmed,
+    earlier: request,
+  });
+}
+
 // ── Arrange voucher numbers in date order (one type, or every type) ──
 router.post(
   '/arrange-by-date',
@@ -346,7 +421,7 @@ router.get(
       ]);
 
       res.json({
-        data,
+        data: await withSettlement(projectId, data),
         pagination: {
           page: Number(page),
           pageSize: Number(pageSize),
@@ -374,7 +449,7 @@ router.get(
         res.status(404).json({ error: 'Voucher not found' });
         return;
       }
-      res.json(voucher);
+      res.json((await withSettlement(requireProjectId(req), [voucher]))[0]);
     } catch (error) {
       next(error);
     }
@@ -431,6 +506,7 @@ router.post(
 // ── Create + post voucher in one step (no approval for new voucher types) ──
 router.post(
   '/',
+  idempotent,
   rbacMiddleware(Permission.MANAGE_FINANCE),
   validateMiddleware(createVoucherSchema),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -466,6 +542,7 @@ router.post(
       // pointing at this voucher — identical semantics to POST /payments/:id/pay.
       let linkedPaymentRequest: {
         id: string; amount: number; type: string; invoiceId: string | null; budgetHeadId: string | null;
+        vendorId: string | null; paymentMode: string | null; vendorBankAccountId: string | null; payeeSnapshot: unknown;
       } | null = null;
       let linkedBankAccountId: string | null = null;
       let linkedCashAccountId: string | null = null;
@@ -480,6 +557,10 @@ router.post(
         });
         if (!pr) {
           res.status(404).json({ error: 'Payment request not found' });
+          return;
+        }
+        if (pr.type === VOUCHER_PAYMENT_TYPE) {
+          res.status(400).json({ error: 'Record a payment against vouchers from the Payments page' });
           return;
         }
         if (pr.status !== PaymentStatus.APPROVED) {
@@ -512,6 +593,10 @@ router.post(
           type: pr.type,
           invoiceId: pr.invoiceId,
           budgetHeadId: pr.budgetHeadId,
+          vendorId: pr.vendorId,
+          paymentMode: pr.paymentMode,
+          vendorBankAccountId: pr.vendorBankAccountId,
+          payeeSnapshot: pr.payeeSnapshot,
         };
       }
 
@@ -572,6 +657,17 @@ router.post(
           vendorId: invoiceMap.get(s.invoiceId)!.vendorId,
           amount: Number(s.amount),
         }));
+      }
+
+      // A voucher cannot book or settle a held or duplicate bill.
+      if (sourceInvoiceId) await assertBillProcessable(prisma, 'VENDOR_INVOICE', sourceInvoiceId);
+      for (const s of validatedSettlements) await assertBillProcessable(prisma, 'VENDOR_INVOICE', s.invoiceId);
+      if (linkedPaymentRequest) {
+        const paying = await prisma.paymentRequest.findUnique({
+          where: { id: linkedPaymentRequest.id },
+          select: { id: true, type: true, invoiceId: true, poId: true },
+        });
+        if (paying) await assertRequestBillsProcessable(prisma, paying);
       }
 
       const jvNumber = await generateVoucherNumber(String(voucherType), projectId);
@@ -644,10 +740,30 @@ router.post(
         }
       }
 
+      // ── Which vendor account a bank payment goes to ──
+      // Paying a vendor from a bank ledger (not by cheque) needs the account confirmed, here or
+      // when the linked payment request was raised.
+      const payee = await voucherPayee({
+        projectId,
+        body: req.body,
+        ledgerMap,
+        request: linkedPaymentRequest,
+      });
+
       // Post the voucher atomically: create JV + ledger entries + update ledger
       // balances. When linked to a payment request, the PR claim and Payment
       // record ride along in the same transaction — all-or-nothing.
       const result = await prisma.$transaction(async (tx) => {
+        // Two requests posting the same invoice at once: the second waits, then is refused.
+        if (voucherType === VoucherType.PURCHASE && sourceInvoiceId) {
+          await lockBills(tx, projectId);
+          const posted = await tx.journalVoucher.findFirst({
+            where: { sourceInvoiceId, projectId, voucherType: VoucherType.PURCHASE, status: 'POSTED', deletedAt: null },
+            select: { jvNumber: true },
+          });
+          if (posted) throw Object.assign(new Error(`Invoice already posted to books as ${posted.jvNumber}`), { status: 409 });
+        }
+
         const voucherResult = await postVoucher({
           projectId,
           jvNumber,
@@ -668,7 +784,31 @@ router.post(
           tx,
         });
 
+        // A hand-made purchase / journal voucher that credits a vendor is a bill of its own.
+        if (!sourceInvoiceId && (voucherType === VoucherType.PURCHASE || voucherType === VoucherType.JOURNAL)) {
+          const bill = await billFromSource(tx, 'VOUCHER', voucherResult.voucherId, { billNumber: req.body.billNumber });
+          if (bill) {
+            await registerBill(tx, { ...bill, sourceId: voucherResult.voucherId }, { mode: 'new', requestReview: req.header('x-duplicate-review') === 'request' });
+          }
+        }
+
+        if (payee) {
+          await tx.journalVoucher.update({ where: { id: voucherResult.voucherId }, data: { payeeSnapshot: payee.snapshot } });
+        }
+
         if (linkedPaymentRequest) {
+          if (linkedPaymentRequest.type === 'ADVANCE') {
+            const request = await tx.paymentRequest.findUnique({ where: { id: linkedPaymentRequest.id }, select: { poId: true } });
+            if (request?.poId) await assertAdvanceFits(tx, request.poId, linkedPaymentRequest.amount);
+          }
+          const paying = await tx.paymentRequest.findUnique({ where: { id: linkedPaymentRequest.id }, select: { vendorId: true } });
+          await assertPaymentReferenceUnused(tx, {
+            projectId,
+            vendorId: paying?.vendorId,
+            reference: req.body.chequeNumber,
+            amount: Number(linkedPaymentRequest.amount),
+            paymentRequestId: linkedPaymentRequest.id,
+          });
           // Atomically claim the request — only one poster can flip APPROVED → PAID
           const claimed = await tx.paymentRequest.updateMany({
             where: { id: linkedPaymentRequest.id, status: PaymentStatus.APPROVED },
@@ -689,6 +829,7 @@ router.post(
               budgetHeadId: paymentBudgetHeadId ?? linkedPaymentRequest.budgetHeadId ?? null,
               journalVoucherId: voucherResult.voucherId,
               postedAt: new Date(),
+              ...(payee ? { payeeSnapshot: payee.snapshot } : {}),
             },
           });
 
@@ -791,6 +932,13 @@ router.post(
         }
       }
 
+      // Funding rows as posted, so a payment split over budget heads reverses head by head.
+      const fundingRows = [
+        ...((await prisma.bankTransaction.findMany({ where: { referenceId: voucher.id, status: 'POSTED' }, select: { amount: true, budgetHeadId: true } })) ?? []),
+        ...((await prisma.cashTransaction.findMany({ where: { referenceId: voucher.id, status: 'POSTED' }, select: { amount: true, budgetHeadId: true } })) ?? []),
+      ];
+      let reversedRequestIds: string[] = [];
+
       await prisma.$transaction(async (tx) => {
         // Atomically claim the voucher (prevent double-cancel)
         const claimed = await tx.journalVoucher.updateMany({
@@ -800,6 +948,21 @@ router.post(
         if (claimed.count !== 1) {
           throw new Error('Voucher is already being cancelled or is not POSTED');
         }
+
+        const heldBy = await livePaymentsOnVoucher(tx, voucher.id);
+        if (heldBy.length > 0) {
+          const err = new Error(`${voucher.jvNumber} has payments against it (${heldBy.join(', ')}). Reverse or delete those first.`);
+          (err as Error & { status: number }).status = 409;
+          throw err;
+        }
+        // Cancelling the voucher that recorded a payment against vouchers reverses that payment.
+        const settlement = await reverseVoucherPayments(tx, voucher.id);
+        reversedRequestIds = settlement.requestIds;
+        if (settlement.budget) paymentBudgetHeadId = null;
+        const headOfAmount = (amount: number) => {
+          const at = fundingRows.findIndex((r) => Math.abs(Number(r.amount) - amount) < 0.005);
+          return at < 0 ? null : fundingRows.splice(at, 1)[0].budgetHeadId;
+        };
 
         for (const entry of voucher.ledgerEntries) {
           const ledger = await tx.ledger.findUnique({ where: { id: entry.ledgerId } });
@@ -858,7 +1021,7 @@ router.post(
                   referenceId: voucher.id,
                   status: 'POSTED',
                   // A refunded expense keeps its budget head so recompute nets it.
-                  budgetHeadId: !wasDeposit && !isReceiptVoucher ? paymentBudgetHeadId : null,
+                  budgetHeadId: !wasDeposit && !isReceiptVoucher ? (settlement.budget ? headOfAmount(reverseAmount) : paymentBudgetHeadId) : null,
                   createdBy: req.user!.id,
                 },
               });
@@ -891,12 +1054,24 @@ router.post(
                   referenceType: transfer ? AccountTxnRefType.TRANSFER : AccountTxnRefType.JOURNAL_VOUCHER,
                   referenceId: voucher.id,
                   status: 'POSTED',
-                  budgetHeadId: !wasIn && !isReceiptVoucher ? paymentBudgetHeadId : null,
+                  budgetHeadId: !wasIn && !isReceiptVoucher ? (settlement.budget ? headOfAmount(reverseAmount) : paymentBudgetHeadId) : null,
                   createdBy: req.user!.id,
                 },
               });
             }
           }
+        }
+
+        for (const share of settlement.budget ?? []) {
+          if (!share.budgetHeadId) continue;
+          await tx.budgetHead.update({
+            where: { id: share.budgetHeadId },
+            data: {
+              actualAmount: { decrement: share.amount },
+              paidAmount: { decrement: share.amount },
+              committedAmount: { increment: share.amount },
+            },
+          });
         }
 
         // ── Reverse Budget Head totals for cancelled PAYMENT/RECEIPT vouchers ──
@@ -932,6 +1107,17 @@ router.post(
         projectId,
         newValue: { status: 'CANCELLED' },
       });
+      for (const id of reversedRequestIds) {
+        await logAudit({
+          userId: req.user!.id,
+          action: AuditAction.UPDATE,
+          entityType: 'PAYMENT_REQUEST',
+          entityId: id,
+          projectId,
+          oldValue: { status: PaymentStatus.PAID },
+          newValue: { status: PaymentStatus.CANCELLED, reversedVoucher: voucher.jvNumber },
+        });
+      }
 
       res.json({ message: 'Voucher cancelled and reversed', jvNumber: voucher.jvNumber });
     } catch (error) {
@@ -1087,6 +1273,22 @@ router.patch(
       }
 
       const { date, description, entries, billSettlements, jvNumber: requestedJvNumber } = req.body;
+
+      // A recorded voucher payment is never edited; a voucher with payments keeps its amounts.
+      if ((await voucherPaymentsOf(prisma, voucher.id)).length > 0) {
+        res.status(409).json({ error: 'This voucher records a payment against vouchers. Cancel it to reverse the payment instead of editing it.' });
+        return;
+      }
+      const paidBy = await livePaymentsOnVoucher(prisma, voucher.id);
+      if (paidBy.length > 0) {
+        const lines = (rows: Array<{ ledgerId: string; debit: unknown; credit: unknown }>) =>
+          rows.map((e) => `${e.ledgerId}:${Math.round(Number(e.debit) * 100)}:${Math.round(Number(e.credit) * 100)}`).sort().join('|');
+        const posted = voucher.ledgerEntries.filter((e) => !e.description?.startsWith('REVERSAL:'));
+        if (!Array.isArray(entries) || lines(entries) !== lines(posted)) {
+          res.status(409).json({ error: `${voucher.jvNumber} has payments against it (${paidBy.join(', ')}). Its ledgers and amounts cannot change.` });
+          return;
+        }
+      }
       const expectedPrefix = await voucherPrefix(voucher.voucherType, projectId);
       let requestedSequence = Number(String(voucher.jvNumber).match(/(\d+)$/)?.[1] ?? 0);
       if (requestedJvNumber !== undefined) {
@@ -1412,6 +1614,13 @@ router.patch(
             }
           }
 
+          // The bill this voucher books may now match another one.
+          const known = await tx.billIdentity.findUnique({ where: { sourceType_sourceId: { sourceType: 'VOUCHER', sourceId: voucher.id } } });
+          if (known) {
+            const bill = await billFromSource(tx, 'VOUCHER', voucher.id, { billNumber: known.billNumber });
+            if (bill) await registerBill(tx, { ...bill, sourceId: voucher.id }, { mode: 'existing' });
+          }
+
           // 6. Update bill settlements if changed
           if (validatedSettlements.length > 0 || voucher.billSettlements.length > 0) {
             await tx.billSettlement.deleteMany({ where: { journalVoucherId: voucher.id } });
@@ -1725,7 +1934,10 @@ export interface PostVoucherArgs {
   description: string | null;
   totalDebit: number;
   totalCredit: number;
-  entries: Array<{ ledgerId: string; debit: number; credit: number; description?: string; budgetHeadId?: string }>;
+  // txnBudgetHeadId tags only this line's bank/cash transaction (not its ledger entry).
+  entries: Array<{ ledgerId: string; debit: number; credit: number; description?: string; budgetHeadId?: string; txnBudgetHeadId?: string | null }>;
+  // A payment spread over several budget heads: each moves by its own share (use instead of budgetHeadId).
+  budgetSplit?: Array<{ budgetHeadId: string | null; amount: number }>;
   ledgerMap: Map<string, { id: string; name: string; group: string; linkedEntityType: string | null; linkedEntityId: string | null }>;
   budgetHeadMap: Map<string, string>;
   sourceInvoiceId: string | null;
@@ -1832,7 +2044,7 @@ export async function postVoucher(args: PostVoucherArgs) {
               referenceType: refType,
               referenceId: jv.id,
               status: 'POSTED',
-              budgetHeadId: args.budgetHeadId ?? null,
+              budgetHeadId: entry.txnBudgetHeadId ?? args.budgetHeadId ?? null,
               createdBy: args.userId,
             },
           });
@@ -1861,7 +2073,7 @@ export async function postVoucher(args: PostVoucherArgs) {
               referenceType: refType,
               referenceId: jv.id,
               status: 'POSTED',
-              budgetHeadId: args.budgetHeadId ?? null,
+              budgetHeadId: entry.txnBudgetHeadId ?? args.budgetHeadId ?? null,
               createdBy: args.userId,
             },
           });
@@ -1914,6 +2126,19 @@ export async function postVoucher(args: PostVoucherArgs) {
       }
     }
 
+    for (const share of args.budgetSplit ?? []) {
+      if (!share.budgetHeadId || share.amount <= 0) continue;
+      const head = await tx.budgetHead.findUnique({ where: { id: share.budgetHeadId }, select: { committedAmount: true } });
+      await tx.budgetHead.update({
+        where: { id: share.budgetHeadId },
+        data: {
+          actualAmount: { increment: share.amount },
+          paidAmount: { increment: share.amount },
+          committedAmount: { decrement: Math.min(share.amount, Number(head?.committedAmount ?? 0)) },
+        },
+      });
+    }
+
     // 6. Update Budget Head totals for RECEIPT vouchers with a budget head.
     // A receipt adds money INTO the budget head: allocatedAmount increases so
     // the available balance goes up. This is a budget augmentation — money
@@ -1950,6 +2175,7 @@ export async function postVoucher(args: PostVoucherArgs) {
 // ═══════════════════════════════════════════════════════════
 
 export async function postInvoiceToBooks(invoiceId: string, projectId: string, userId: string) {
+  await assertBillProcessable(prisma, 'VENDOR_INVOICE', invoiceId);
   const invoice = await prisma.vendorInvoice.findFirst({
     where: { id: invoiceId, projectId, deletedAt: null },
     include: { vendor: true, purchaseOrder: true },
@@ -2076,20 +2302,30 @@ export async function postInvoiceToBooks(invoiceId: string, projectId: string, u
   const jvNumber = await generateVoucherNumber(VoucherType.PURCHASE, projectId);
   const voucherDate = new Date(invoice.date);
 
-  const result = await postVoucher({
-    projectId,
-    jvNumber,
-    voucherType: VoucherType.PURCHASE,
-    voucherDate,
-    description: `Purchase - Invoice ${invoice.invoiceNumber} (${invoice.vendor.name})`,
-    totalDebit,
-    totalCredit,
-    entries,
-    ledgerMap,
-    budgetHeadMap: new Map(), // no cost center for auto-generated purchase vouchers
-    sourceInvoiceId: invoiceId,
-    billSettlements: [], // purchase vouchers create payable, don't settle
-    userId,
+  const result = await prisma.$transaction(async (tx) => {
+    // One purchase voucher per invoice, also when two people press the button together.
+    await lockBills(tx, projectId);
+    const posted = await tx.journalVoucher.findFirst({
+      where: { sourceInvoiceId: invoiceId, projectId, voucherType: VoucherType.PURCHASE, status: 'POSTED', deletedAt: null },
+      select: { jvNumber: true },
+    });
+    if (posted) throw new Error(`Invoice already posted as ${posted.jvNumber}`);
+    return postVoucher({
+      projectId,
+      jvNumber,
+      voucherType: VoucherType.PURCHASE,
+      voucherDate,
+      description: `Purchase - Invoice ${invoice.invoiceNumber} (${invoice.vendor.name})`,
+      totalDebit,
+      totalCredit,
+      entries,
+      ledgerMap,
+      budgetHeadMap: new Map(), // no cost center for auto-generated purchase vouchers
+      sourceInvoiceId: invoiceId,
+      billSettlements: [], // purchase vouchers create payable, don't settle
+      userId,
+      tx,
+    });
   });
 
   await logAudit({

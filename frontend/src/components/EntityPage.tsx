@@ -75,8 +75,19 @@ export interface FieldDef {
   otherLabel?: string;
   otherFieldLabel?: string;
   createOptionLabel?: string;
-  /** For type 'custom': renders its own content in the form (not part of the saved payload). */
-  render?: (ctx: { editing: Record<string, unknown> | null }) => ReactNode;
+  /**
+   * For type 'custom': renders its own content in the form. What it stores with setValue is part
+   * of the form (buildPayload turns it into API fields).
+   */
+  render?: (ctx: {
+    editing: Record<string, unknown> | null;
+    value: unknown;
+    setValue: (v: unknown) => void;
+    /** True after a save was refused by validate. */
+    showErrors: boolean;
+  }) => ReactNode;
+  /** For type 'custom': an error message that blocks saving, or null. */
+  validate?: (value: unknown) => string | null;
 }
 
 export interface ColumnDef {
@@ -93,6 +104,8 @@ interface EntityPageProps {
   columns: ColumnDef[];
   fields: FieldDef[];
   buildPayload?: (form: Record<string, unknown>) => Record<string, unknown>;
+  /** True for saves that must not look done before the server confirms (the dialog stays open). */
+  awaitServer?: (form: Record<string, unknown>) => boolean;
   statusKey?: string;
   statusColors?: Record<string, 'default' | 'primary' | 'secondary' | 'error' | 'info' | 'success' | 'warning'>;
   canCreate?: boolean;
@@ -118,6 +131,7 @@ export default function EntityPage({
   columns,
   fields,
   buildPayload,
+  awaitServer,
   statusKey,
   statusColors,
   canCreate = true,
@@ -164,6 +178,17 @@ export default function EntityPage({
   const [form, setForm] = useState<Record<string, unknown>>({});
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [showCustomErrors, setShowCustomErrors] = useState(false);
+  // Stable per field, so a custom field's effects do not rerun on every keystroke.
+  const customSetters = useRef(new Map<string, (v: unknown) => void>());
+  const customSetter = (name: string) => {
+    let set = customSetters.current.get(name);
+    if (!set) {
+      set = (v: unknown) => setForm((f) => ({ ...f, [name]: v }));
+      customSetters.current.set(name, set);
+    }
+    return set;
+  };
   const [exporting, setExporting] = useState(false);
   const queryClient = useQueryClient();
   const { apply, undo } = useOptimistic();
@@ -187,8 +212,12 @@ export default function EntityPage({
     },
     // Instant: the dialog closes and the new row shows (dimmed) while it saves.
     onMutate: (payload) => {
+      if (awaitServer?.(payload)) return undefined;
       closeDialog();
       return apply([endpoint], insertRow(payload));
+    },
+    onSuccess: (_data, payload) => {
+      if (awaitServer?.(payload)) closeDialog();
     },
     onError: (err: unknown, payload, snapshot) => {
       undo(snapshot, err);
@@ -210,10 +239,17 @@ export default function EntityPage({
       const response = await api.patch(`${endpoint}/${id}`, body);
       return response.data;
     },
-    onMutate: ({ id, payload }) => {
-      const row = editing;
+    onSuccess: (_data, { id, payload }) => {
+      if (!awaitServer?.(payload)) return;
       closeDialog();
-      return apply([endpoint], patchRow(id, payload)).then((snapshot) => ({ snapshot, row }));
+      queryClient.removeQueries({ queryKey: [endpoint, id] });
+    },
+    onMutate: async ({ id, payload }) => {
+      const row = editing;
+      if (awaitServer?.(payload)) return { snapshot: undefined, row };
+      closeDialog();
+      const snapshot = await apply([endpoint], patchRow(id, payload));
+      return { snapshot, row };
     },
     onError: (err: unknown, { payload }, context) => {
       undo(context?.snapshot, err);
@@ -251,6 +287,7 @@ export default function EntityPage({
       if (f.defaultValue !== undefined) defaults[f.name] = f.defaultValue;
     });
     setForm(defaults);
+    setShowCustomErrors(false);
     setEditing(null);
     setError('');
     setDialogOpen(true);
@@ -260,9 +297,10 @@ export default function EntityPage({
     (row: Record<string, unknown>) => {
       const formData: Record<string, unknown> = {};
       fields.forEach((f) => {
-        formData[f.name] = row[f.name] ?? f.defaultValue ?? '';
+        if (f.type !== 'custom') formData[f.name] = row[f.name] ?? f.defaultValue ?? '';
       });
       setForm(formData);
+      setShowCustomErrors(false);
       setEditing(row);
       setError('');
       setDialogOpen(true);
@@ -294,6 +332,13 @@ export default function EntityPage({
     const endDate = form.endDate ?? form.plannedEnd;
     if (startDate && endDate && new Date(String(endDate)) < new Date(String(startDate))) {
       setError(t('entity.endBeforeStart'));
+      return;
+    }
+
+    const customError = fields.map((f) => f.validate?.(form[f.name])).find(Boolean);
+    if (customError) {
+      setShowCustomErrors(true);
+      setError(customError);
       return;
     }
 
@@ -590,7 +635,9 @@ export default function EntityPage({
       <ResponsiveDialog open={dialogOpen} onClose={closeDialog} maxWidth="sm" fullWidth sx={{ '& .MuiDialog-paper': { margin: { xs: 1 } } }}>
         <DialogTitle>{editing ? t('entity.editName', { name: entityName }) : t('entity.new', { name: entityName })}</DialogTitle>
         <DialogContent>
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1, flexWrap: 'wrap' }}>
+          {/* The page's own error line is hidden behind the dialog. */}
+          {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1 }}>{error}</Alert>}
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
             {fields.map((field) => {
               if (field.type === 'select') {
                 return (
@@ -623,7 +670,11 @@ export default function EntityPage({
                 );
               }
               if (field.type === 'custom') {
-                return <Box key={field.name}>{field.render?.({ editing })}</Box>;
+                return (
+                  <Box key={field.name}>
+                    {field.render?.({ editing, value: form[field.name], setValue: customSetter(field.name), showErrors: showCustomErrors })}
+                  </Box>
+                );
               }
               if (field.type === 'materials-list') {
                 const materials = (form[field.name] as MaterialEntry[] | undefined) ?? [];

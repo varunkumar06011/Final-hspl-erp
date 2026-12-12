@@ -1,14 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * Construction Progress AI: the notes sent to the model, the cleaned-up answer, and the
- * route's cost guards (unchanged photos reuse the last answer, cooldown, no key, nothing to read).
- * Auth, database and the AI provider are faked.
+ * Construction Progress AI: it looks at its own photos (each only once), the notes sent to
+ * the model, the cleaned-up answer, and the route's cost guards (nothing new reuses the last
+ * answer, cooldown, no key, no photos). Auth, database, storage and the AI are faked.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 
-const { state } = vi.hoisted(() => ({ state: { photos: [] as any[], key: 'k' as string | undefined } }));
+const { state } = vi.hoisted(() => ({
+  state: { photos: [] as any[], key: 'k' as string | undefined, role: 'SUPERVISOR', extra: [] as string[] },
+}));
 
 vi.mock('../src/config/env', () => ({
   env: {
@@ -19,13 +21,25 @@ vi.mock('../src/config/env', () => ({
 }));
 vi.mock('../src/config/prisma', () => ({
   prisma: {
-    sitePhoto: { findMany: vi.fn(async () => state.photos) },
+    progressAiPhoto: {
+      findMany: vi.fn(async () => state.photos),
+      update: vi.fn(async ({ where, data }: any) => Object.assign(state.photos.find((p) => p.id === where.id), data)),
+    },
     project: { findUnique: vi.fn(async () => ({ name: 'Test Hospital' })) },
   },
 }));
+vi.mock('../src/services/storage.service', () => ({
+  getStorageService: () => ({ getFile: vi.fn(async () => Buffer.from('file')) }),
+  serveFile: vi.fn(),
+}));
+vi.mock('../src/services/audit.service', () => ({ logAudit: vi.fn() }));
+vi.mock('sharp', () => {
+  const chain: any = { rotate: () => chain, resize: () => chain, jpeg: () => chain, toBuffer: async () => Buffer.from('jpg') };
+  return { default: () => chain };
+});
 vi.mock('../src/middleware/auth', () => ({
   authMiddleware: (req: any, _res: any, next: any) => {
-    req.user = { id: 'u1', role: 'SUPERVISOR', projectId: 'p1', extraPermissions: [] };
+    req.user = { id: 'u1', role: state.role, projectId: 'p1', extraPermissions: state.extra };
     next();
   },
   requireProjectId: (req: any) => req.user.projectId,
@@ -53,19 +67,26 @@ const answer = {
 };
 
 let calls: any[] = [];
+let looks: any[] = [];
 beforeEach(() => {
   resetProgressCache();
   calls = [];
   state.key = 'k';
+  state.role = 'SUPERVISOR';
+  state.extra = [];
+  looks = [];
   state.photos = [
-    { caption: 'Bhumi puja', zone: 'Site', tag: 'DURING', takenAt: new Date('2026-09-08T05:00:00Z') },
-    { caption: '50 pile holes dug', zone: null, tag: 'DURING', takenAt: new Date('2026-10-05T05:00:00Z') },
+    { id: 'a', imageUrl: 'a.jpg', aiNote: 'Bhumi puja', takenAt: new Date('2026-09-08T05:00:00Z') },
+    { id: 'b', imageUrl: 'b.jpg', aiNote: '50 pile holes dug', takenAt: new Date('2026-10-05T05:00:00Z') },
   ];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (_url: string, init: any) => {
-      calls.push(JSON.parse(init.body));
-      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(answer) } }] }) };
+      const body = JSON.parse(init.body);
+      const images = Array.isArray(body.messages[1].content) ? body.messages[1].content.length : 0;
+      (images ? looks : calls).push(body);
+      const content = images ? { notes: Array.from({ length: images }, (_, i) => `Seen ${i + 1}`) } : answer;
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(content) } }] }) };
     }),
   );
 });
@@ -115,11 +136,35 @@ describe('answer clean-up', () => {
   });
 });
 
+describe('who sees the AI answers', () => {
+  it('lets supervisors, every admin role and super admins in', async () => {
+    for (const role of ['SUPERVISOR', 'ADMIN', 'ADMIN_2', 'ADMIN_3']) {
+      state.role = role;
+      expect((await request(app).get('/progress-ai')).status, role).toBe(200);
+    }
+    state.role = 'PROJECT_HEAD';
+    state.extra = ['*'];
+    expect((await request(app).get('/progress-ai')).status).toBe(200);
+  });
+
+  it('refuses everyone else, without calling the AI', async () => {
+    await request(app).post('/progress-ai').send({});
+    for (const role of ['SITE_SUPERVISOR', 'ACCOUNTANT', 'PROJECT_HEAD', 'HEAD_OF_CONSTRUCTION', 'ACCOUNTS_HEAD']) {
+      state.role = role;
+      const seen = await request(app).get('/progress-ai');
+      expect(seen.status, role).toBe(403);
+      expect(seen.body.result).toBeUndefined();
+      expect((await request(app).post('/progress-ai').send({})).status, role).toBe(403);
+    }
+    expect(calls).toHaveLength(1);
+  });
+});
+
 describe('GET /progress-ai', () => {
   it('has no answer before the first ask and never calls the AI', async () => {
     const res = await request(app).get('/progress-ai');
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ configured: true, notes: 2, result: null, stale: false });
+    expect(res.body).toMatchObject({ configured: true, photos: 2, unread: 0, result: null, stale: false });
     expect(calls).toHaveLength(0);
   });
 });
@@ -133,7 +178,8 @@ describe('POST /progress-ai', () => {
     const [system, user] = calls[0].messages.map((m: any) => m.content);
     expect(system).toContain('Telugu');
     expect(system).toContain('Test Hospital');
-    expect(user).toContain('2026-10-05 | DURING | - | 50 pile holes dug');
+    expect(user).toContain('2026-10-05 | - | - | 50 pile holes dug');
+    expect(looks).toHaveLength(0);
     expect(calls[0].response_format.type).toBe('json_schema');
   });
 
@@ -143,7 +189,7 @@ describe('POST /progress-ai', () => {
     expect(again.body.unchanged).toBe(true);
     expect(calls).toHaveLength(1);
 
-    state.photos.push({ caption: 'Pile caps started', zone: null, tag: 'DURING', takenAt: new Date('2026-10-20T05:00:00Z') });
+    state.photos.push({ id: 'c', imageUrl: 'c.jpg', aiNote: null, takenAt: new Date('2026-10-20T05:00:00Z') });
     const seen = await request(app).get('/progress-ai');
     expect(seen.body.stale).toBe(true);
     expect(seen.body.result).not.toBeNull();
@@ -151,7 +197,7 @@ describe('POST /progress-ai', () => {
 
   it('makes a project wait between real asks', async () => {
     await request(app).post('/progress-ai').send({});
-    state.photos.push({ caption: 'More work', zone: null, tag: null, takenAt: new Date('2026-10-21T05:00:00Z') });
+    state.photos.push({ id: 'c', imageUrl: 'c.jpg', aiNote: null, takenAt: new Date('2026-10-21T05:00:00Z') });
     const res = await request(app).post('/progress-ai').send({});
     expect(res.status).toBe(429);
     expect(calls).toHaveLength(1);
@@ -159,12 +205,31 @@ describe('POST /progress-ai', () => {
   });
 
   it('says what is missing instead of calling the AI', async () => {
-    state.photos = [{ caption: '  ', zone: null, tag: null, takenAt: new Date() }];
+    state.photos = [];
     expect((await request(app).post('/progress-ai').send({})).status).toBe(400);
-    state.photos = [{ caption: 'Slab', zone: null, tag: null, takenAt: new Date() }];
+    state.photos = [{ id: 'a', imageUrl: 'a.jpg', aiNote: 'Slab', takenAt: new Date() }];
     state.key = undefined;
     expect((await request(app).post('/progress-ai').send({})).status).toBe(503);
     expect(calls).toHaveLength(0);
+  });
+
+  it('looks at each new photo once, keeps what it saw, and answers from that', async () => {
+    state.photos = Array.from({ length: 7 }, (_, i) => ({ id: `n${i}`, imageUrl: `n${i}.jpg`, aiNote: null, takenAt: new Date('2026-10-05T05:00:00Z') }));
+    const res = await request(app).post('/progress-ai').send({});
+    expect(res.body).toMatchObject({ photos: 7, unread: 0 });
+    expect(looks.map((l) => l.messages[1].content.length)).toEqual([5, 2]);
+    expect(looks[0].messages[1].content[0].image_url.url).toMatch(/^data:image\/jpeg;base64,/);
+    expect(state.photos.every((p) => p.aiNote)).toBe(true);
+    expect(calls[0].messages[1].content).toContain('Seen 1');
+
+    await request(app).post('/progress-ai').send({});
+    expect(looks).toHaveLength(2);
+  });
+
+  it("gives the AI the uploader's description along with what it saw", async () => {
+    state.photos = [{ id: 'a', imageUrl: 'a.jpg', caption: 'Block B footing', aiNote: 'Steel tied', takenAt: new Date('2026-10-05T05:00:00Z') }];
+    await request(app).post('/progress-ai').send({});
+    expect(calls[0].messages[1].content).toContain('Steel tied Staff wrote: Block B footing');
   });
 
   it('passes on a provider failure with a plain message', async () => {

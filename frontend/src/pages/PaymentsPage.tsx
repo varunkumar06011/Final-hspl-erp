@@ -34,6 +34,7 @@ import PurchaseTexts from '../components/PurchaseTexts';
 import StalledChip from '../components/StalledChip';
 import AcknowledgementCheckbox from '../components/AcknowledgementCheckbox';
 import RefreshButton from '../components/RefreshButton';
+import PayeeAccountSelect, { NO_PAYEE, PayeeChoice, payeePayload } from '../components/bank/PayeeAccountSelect';
 import {
   Add as AddIcon,
   Search as SearchIcon,
@@ -46,7 +47,9 @@ import {
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { PaymentStatus, PaymentMode, POPaymentType } from '@hospital-erp/shared';
+import VoucherPaymentDialog, { type VoucherPaymentDraft } from '../components/payments/VoucherPaymentDialog';
+import { useAuthStore } from '../stores/authStore';
+import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE } from '@hospital-erp/shared';
 import { enumLabel, formatCurrency, formatIndianNumber, STATUS_COLORS, todayLocalDate } from '../utils/enumOptions';
 import { dateLocale } from '../i18n';
 import api, { extractErrorMessage } from '../config/api';
@@ -98,6 +101,9 @@ interface PaymentRequestRow {
   payments: { id: string; amount: number; mode: string; reference: string | null; date: string; bankAccountId: string | null; cashAccountId: string | null; bankAccount: { id: string; accountName: string } | null; cashAccount: { id: string; name: string } | null; journalVoucherId: string | null; journalVoucher: { jvNumber: string } | null }[];
   budgetHeadId: string | null;
   budgetHead: { id: string; particulars: string } | null;
+  vendorBankAccountId?: string | null;
+  /** Payables this payment settles (type VOUCHERS). */
+  allocations?: { id: string; amount: number; journalVoucherId: string; journalVoucher: { jvNumber: string } }[];
 }
 
 interface PendingInvoice {
@@ -190,6 +196,9 @@ export default function PaymentsPage() {
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [invoicePayOpen, setInvoicePayOpen] = useState<PendingInvoice | null>(null);
   const [invoicePayForm, setInvoicePayForm] = useState<Record<string, unknown>>({});
+  // The vendor bank account a bank transfer goes to, confirmed by the payer.
+  const [invoicePayee, setInvoicePayee] = useState<PayeeChoice>(NO_PAYEE);
+  const [advancePayee, setAdvancePayee] = useState<PayeeChoice>(NO_PAYEE);
   const [advancePayOpen, setAdvancePayOpen] = useState<PendingPO | null>(null);
   const [advancePayForm, setAdvancePayForm] = useState<Record<string, unknown>>({});
   const [advanceFile, setAdvanceFile] = useState<File | null>(null);
@@ -204,6 +213,11 @@ export default function PaymentsPage() {
   const [multiLinkOpen, setMultiLinkOpen] = useState(false);
   const [multiVoucherId, setMultiVoucherId] = useState('');
   const [multiRequestIds, setMultiRequestIds] = useState<string[]>([]);
+  // "Link Vouchers": null = closed, 'new', or a saved voucher payment being edited / posted.
+  const [voucherPay, setVoucherPay] = useState<'new' | PaymentRequestRow | null>(null);
+  const [reverseRow, setReverseRow] = useState<PaymentRequestRow | null>(null);
+  const user = useAuthStore((s) => s.user);
+  const canReverse = !!user && hasPermission(user.role as UserRole, Permission.REVERSE_VOUCHER, user.extraPermissions);
   const queryClient = useQueryClient();
   // Status changes show on the list at once and are undone if the server refuses.
   const { apply, undo, restore } = useOptimistic();
@@ -281,6 +295,9 @@ export default function PaymentsPage() {
       formData.append('requestNumber', String(advancePayForm.requestNumber ?? ''));
       formData.append('amount', String(advancePayForm.amount ?? ''));
       if (advancePayForm.paymentMode) formData.append('paymentMode', String(advancePayForm.paymentMode));
+      if ((advancePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER) {
+        Object.entries(payeePayload(advancePayee)).forEach(([k, v]) => formData.append(k, String(v)));
+      }
       if (advancePayForm.chequeNumber) formData.append('chequeNumber', String(advancePayForm.chequeNumber));
       if (advancePayForm.notes) formData.append('notes', String(advancePayForm.notes));
       if (advancePayForm.budgetHeadId) formData.append('budgetHeadId', String(advancePayForm.budgetHeadId));
@@ -436,6 +453,23 @@ export default function PaymentsPage() {
     onError: (err: unknown) => setError(extractErrorMessage(err)),
   });
 
+  // Reversing = cancelling the voucher that recorded it; the server reopens the linked vouchers.
+  const reverseMutation = useMutation({
+    mutationFn: async (row: PaymentRequestRow) => {
+      await api.post(`/vouchers/${row.payments[0].journalVoucherId}/cancel`);
+      return row.paymentCode;
+    },
+    onSuccess: (code) => {
+      setReverseRow(null);
+      setSuccessMsg(tr('vpReversed', { code }));
+      setTimeout(() => setSuccessMsg(''), 3000);
+    },
+    onError: (err: unknown) => { setReverseRow(null); setError(extractErrorMessage(err)); },
+    onSettled: () => {
+      for (const key of ['/payments', '/vouchers', '/invoices', '/dashboard']) queryClient.invalidateQueries({ queryKey: [key] });
+    },
+  });
+
   function closeMultiLink() {
     setMultiLinkOpen(false);
     setMultiVoucherId('');
@@ -463,7 +497,7 @@ export default function PaymentsPage() {
     },
   });
   const multiRequests: PaymentRequestRow[] = ((multiRequestsData?.data ?? []) as PaymentRequestRow[])
-    .filter((r) => r.payments.length === 0)
+    .filter((r) => r.payments.length === 0 && r.type !== VOUCHER_PAYMENT_TYPE)
     .sort((a, b) => (a.vendor?.name ?? '').localeCompare(b.vendor?.name ?? ''));
 
   const multiVoucher = multiVouchers.find((v) => v.id === multiVoucherId);
@@ -500,6 +534,8 @@ export default function PaymentsPage() {
   const { highlightId, rowRef } = useDeepLinkRow<PaymentRequestRow>('/payments', rows, 'paymentCode', (v) => { setSearch(v); setPage(0); });
   const setActiveRecord = useActiveRecordSetter();
   useEffect(() => {
+    // A link to one payment (from a voucher or search) opens the tab that lists it.
+    if (highlightId) setTab(2);
     const hit = rows.find((r) => r.id === highlightId);
     if (hit) setActiveRecord({ type: 'PAYMENT', id: hit.id, label: hit.paymentCode });
   }, [highlightId]);
@@ -539,6 +575,7 @@ export default function PaymentsPage() {
           <RefreshButton onClick={() => refetch()} />
           <Button variant="outlined" startIcon={<ReceiptIcon />} onClick={() => setTab(0)}>{tr('pendingInvoices')}</Button>
           <Button variant="outlined" startIcon={<LinkIcon />} onClick={() => { setError(''); setMultiLinkOpen(true); }}>{tr('linkOneToMany')}</Button>
+          <Button variant="contained" startIcon={<PaymentsIcon />} onClick={() => { setError(''); setVoucherPay('new'); }}>{tr('vpPayVouchers')}</Button>
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setExpenseForm({}); setExpenseFile(null); setExpenseOpen(true); }}>{tr('addDailyExpense')}</Button>
         </Box>
       </Box>
@@ -613,6 +650,7 @@ export default function PaymentsPage() {
                               startIcon={<PaymentsIcon />}
                               onClick={() => {
                                 setInvoicePayOpen(inv);
+                                setInvoicePayee(NO_PAYEE);
                                 setInvoicePayForm({
                                 amount: inv.outstanding,
                                 requestNumber: `PAY-${inv.invoiceCode}`,
@@ -648,6 +686,7 @@ export default function PaymentsPage() {
               pos={pendingPOsData}
               onRecord={(po) => {
                 setAdvancePayOpen(po);
+                setAdvancePayee(NO_PAYEE);
                 setAdvancePayForm({
                   // Prefill with the agreed advance amount captured at PO creation (if any),
                   // otherwise fall back to the full outstanding balance. Still editable up to outstanding.
@@ -683,6 +722,7 @@ export default function PaymentsPage() {
               <MenuItem value="INVOICE">{tr('invoice')}</MenuItem>
               <MenuItem value="EXPENSE">{tr('expense')}</MenuItem>
               <MenuItem value="ADVANCE">{tr('advance')}</MenuItem>
+              <MenuItem value={VOUCHER_PAYMENT_TYPE}>{enumLabel(VOUCHER_PAYMENT_TYPE)}</MenuItem>
             </TextField>
             <TextField select size="small" label={tr('status')} value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }} sx={{ width: 150 }}>
               <MenuItem value="">{tr('all')}</MenuItem>
@@ -730,9 +770,23 @@ export default function PaymentsPage() {
                         </TableCell>
                       )}
                       <TableCell data-label={tr('code')}>{row.paymentCode}</TableCell>
-                      <TableCell data-label={tr('type')}><Chip label={enumLabel(row.type)} size="small" color={row.type === 'EXPENSE' ? 'secondary' : row.type === 'ADVANCE' ? 'warning' : 'primary'} variant="outlined" /></TableCell>
+                      <TableCell data-label={tr('type')}><Chip label={enumLabel(row.type)} size="small" color={row.type === 'EXPENSE' ? 'secondary' : row.type === 'ADVANCE' ? 'warning' : row.type === VOUCHER_PAYMENT_TYPE ? 'info' : 'primary'} variant="outlined" /></TableCell>
                       <TableCell data-label={tr('descriptionInvoicePo')}>
-                        {row.type === 'EXPENSE'
+                        {row.type === VOUCHER_PAYMENT_TYPE ? (
+                          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                            {(row.allocations ?? []).map((a) => (
+                              <Chip
+                                key={a.id}
+                                size="small"
+                                variant="outlined"
+                                color="primary"
+                                label={`${a.journalVoucher.jvNumber} · ${formatCurrency(a.amount)}`}
+                                title={tr('vpOpenVoucher')}
+                                onClick={(e) => { e.stopPropagation(); navigate(`/vouchers?id=${a.journalVoucherId}`); }}
+                              />
+                            ))}
+                          </Box>
+                        ) : row.type === 'EXPENSE'
                           ? `${row.description ?? '—'}${row.category ? ` (${row.category})` : ''}`
                           : row.type === 'ADVANCE'
                             ? tr('poN', { n: row.purchaseOrder?.poNumber ?? '—' })
@@ -771,7 +825,7 @@ export default function PaymentsPage() {
                             <PaymentConfirmShare
                               paymentId={row.id}
                               onError={setError}
-                              onShared={({ status }) => { if (status === PaymentStatus.APPROVED && row.payments.length === 0) setVoucherPromptRow(row); }}
+                              onShared={({ status }) => { if (status === PaymentStatus.APPROVED && row.payments.length === 0 && row.type !== VOUCHER_PAYMENT_TYPE) setVoucherPromptRow(row); }}
                             />
                           ) : (
                             <IconButton size="small" sx={{ color: '#25D366' }} onClick={() => shareOnWhatsApp(buildPaymentShareMessage({ paymentCode: row.paymentCode, requestNumber: row.requestNumber, vendorName: row.vendor?.name, amount: Number(row.amount), status: row.status, type: row.type, description: row.description ?? undefined }))} title={tr('shareOnWhatsapp')}><WhatsAppIcon fontSize="small" /></IconButton>
@@ -779,10 +833,17 @@ export default function PaymentsPage() {
                           <IconButton size="small" color="primary" onClick={() => openEdit(row)} title={tr('editPaymentDetails')}><EditIcon fontSize="small" /></IconButton>
                           {row.status === PaymentStatus.APPROVED && row.payments.length === 0 && (
                             <>
-                              <Button size="small" variant="outlined" startIcon={<PaymentsIcon />}
-                                onClick={() => navigate(`/vouchers?paymentRequest=${row.id}`)}>
-                                {tr('postToLedgers')}
-                              </Button>
+                              {row.type === VOUCHER_PAYMENT_TYPE ? (
+                                <Button size="small" variant="outlined" startIcon={<PaymentsIcon />}
+                                  onClick={() => { setError(''); setVoucherPay(row); }}>
+                                  {tr('vpReview')}
+                                </Button>
+                              ) : (
+                                <Button size="small" variant="outlined" startIcon={<PaymentsIcon />}
+                                  onClick={() => navigate(`/vouchers?paymentRequest=${row.id}`)}>
+                                  {tr('postToLedgers')}
+                                </Button>
+                              )}
                               <Button size="small" variant="outlined" startIcon={<LinkIcon />}
                                 onClick={() => { setLinkVoucherRow(row); setSelectedVoucherId(''); }}>
                                 {tr('linkVoucher')}
@@ -791,11 +852,12 @@ export default function PaymentsPage() {
                           )}
                           {row.payments.length > 0 && (
                             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center', flexWrap: 'wrap' }}>
-                              <Chip label={tr('paid')} size="small" color="success" />
-                              {row.payments.map((p) =>
+                              {row.status !== PaymentStatus.CANCELLED && <Chip label={tr('paid')} size="small" color="success" />}
+                              {row.payments.filter((p, i) => row.payments.findIndex((x) => x.journalVoucherId === p.journalVoucherId) === i).map((p) =>
                                 p.journalVoucher?.jvNumber ? (
                                   <Chip
                                     key={p.id}
+                                    onClick={(e) => { e.stopPropagation(); navigate(`/vouchers?id=${p.journalVoucherId}`); }}
                                     label={p.journalVoucher.jvNumber}
                                     size="small"
                                     variant="outlined"
@@ -806,6 +868,11 @@ export default function PaymentsPage() {
                                 ) : null,
                               )}
                             </Box>
+                          )}
+                          {row.type === VOUCHER_PAYMENT_TYPE && row.status === PaymentStatus.PAID && canReverse && row.payments[0]?.journalVoucherId && (
+                            <Button size="small" color="error" variant="outlined" onClick={() => { setError(''); setReverseRow(row); }}>
+                              {tr('vpReverse')}
+                            </Button>
                           )}
                           {row.status !== PaymentStatus.PAID && row.payments.length === 0 && (
                             <IconButton size="small" color="error" onClick={() => setDeleteRow(row)} title={tr('delete')}><DeleteIcon fontSize="small" /></IconButton>
@@ -931,6 +998,9 @@ export default function PaymentsPage() {
             >
               {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{enumLabel(m)}</MenuItem>)}
             </TextField>
+            {(invoicePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER && (
+              <PayeeAccountSelect vendorId={invoicePayOpen?.vendorId} value={invoicePayee} onChange={setInvoicePayee} />
+            )}
             {String(invoicePayForm.paymentMode ?? '') === PaymentMode.CHEQUE && (
               <TextField
                 label={tr('chequeNumber')}
@@ -980,9 +1050,10 @@ export default function PaymentsPage() {
                 chequeNumber: invoicePayForm.chequeNumber || undefined,
                 notes: invoicePayForm.notes || undefined,
                 budgetHeadId: invoicePayForm.budgetHeadId || undefined,
+                ...((invoicePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER ? payeePayload(invoicePayee) : {}),
               }));
             }}
-            disabled={createInvoicePaymentMutation.isPending || !invoicePayForm.amount || Number(invoicePayForm.amount) <= 0 || (invoicePayForm.paymentMode === PaymentMode.CHEQUE && !String(invoicePayForm.chequeNumber ?? '').trim())}
+            disabled={createInvoicePaymentMutation.isPending || (invoicePayForm.paymentMode === PaymentMode.BANK_TRANSFER && !invoicePayee.ready) || !invoicePayForm.amount || Number(invoicePayForm.amount) <= 0 || (invoicePayForm.paymentMode === PaymentMode.CHEQUE && !String(invoicePayForm.chequeNumber ?? '').trim())}
           >
             {createInvoicePaymentMutation.isPending ? <CircularProgress size={20} /> : tr('createRequest')}
           </Button>
@@ -1072,6 +1143,9 @@ export default function PaymentsPage() {
             >
               {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{enumLabel(m)}</MenuItem>)}
             </TextField>
+            {(advancePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER && (
+              <PayeeAccountSelect vendorId={advancePayOpen?.vendor.id} value={advancePayee} onChange={setAdvancePayee} />
+            )}
             {String(advancePayForm.paymentMode ?? '') === PaymentMode.CHEQUE && (
               <TextField
                 label={tr('chequeNumber')}
@@ -1132,7 +1206,7 @@ export default function PaymentsPage() {
               setError('');
               review(() => createAdvancePaymentMutation.mutate());
             }}
-            disabled={createAdvancePaymentMutation.isPending || !advancePayForm.amount || Number(advancePayForm.amount) <= 0 || !advanceAcknowledged || (advancePayForm.paymentMode === PaymentMode.CHEQUE && !String(advancePayForm.chequeNumber ?? '').trim())}
+            disabled={createAdvancePaymentMutation.isPending || ((advancePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER && !advancePayee.ready) || !advancePayForm.amount || Number(advancePayForm.amount) <= 0 || !advanceAcknowledged || (advancePayForm.paymentMode === PaymentMode.CHEQUE && !String(advancePayForm.chequeNumber ?? '').trim())}
           >
             {createAdvancePaymentMutation.isPending ? <CircularProgress size={20} /> : tr('recordPayment')}
           </Button>
@@ -1441,6 +1515,7 @@ export default function PaymentsPage() {
                 size="small"
                 sx={{ flex: 1, minWidth: 0 }}
                 required
+                disabled={editRow?.type === VOUCHER_PAYMENT_TYPE}
               />
               <TextField
                 select
@@ -1477,6 +1552,7 @@ export default function PaymentsPage() {
               <TextField
                 select
                 label={tr('budgetHead')}
+                disabled={editRow?.type === VOUCHER_PAYMENT_TYPE}
                 value={String(editForm.budgetHeadId ?? '')}
                 onChange={(e) => setEditForm({ ...editForm, budgetHeadId: e.target.value })}
                 size="small"
@@ -1512,6 +1588,32 @@ export default function PaymentsPage() {
             }}
           >
             {editMutation.isPending ? <CircularProgress size={20} /> : tr('saveChanges')}
+          </Button>
+        </DialogActions>
+      </ResponsiveDialog>
+
+      {voucherPay && (
+        <VoucherPaymentDialog
+          draft={voucherPay === 'new' ? null : (voucherPay as VoucherPaymentDraft)}
+          onClose={() => setVoucherPay(null)}
+          onDone={(message) => {
+            setVoucherPay(null);
+            setTab(2);
+            setSuccessMsg(message);
+            setTimeout(() => setSuccessMsg(''), 5000);
+          }}
+        />
+      )}
+
+      <ResponsiveDialog open={reverseRow !== null} onClose={() => setReverseRow(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{tr('vpReverseTitle', { code: reverseRow?.paymentCode })}</DialogTitle>
+        <DialogContent>
+          <Typography>{tr('vpReverseNote', { v: formatCurrency(Number(reverseRow?.amount ?? 0)) })}</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setReverseRow(null)}>{tr('cancel')}</Button>
+          <Button color="error" variant="contained" disabled={reverseMutation.isPending} onClick={() => reverseRow && reverseMutation.mutate(reverseRow)}>
+            {reverseMutation.isPending ? <CircularProgress size={20} /> : tr('vpReverse')}
           </Button>
         </DialogActions>
       </ResponsiveDialog>

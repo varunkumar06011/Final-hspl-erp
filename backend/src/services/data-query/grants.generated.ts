@@ -590,6 +590,17 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "updatedAt",
     "deletedAt"
   ],
+  "PaymentAllocation": [
+    "id",
+    "paymentRequestId",
+    "journalVoucherId",
+    "amount",
+    "invoiceId",
+    "poId",
+    "budgetHeadId",
+    "budgetPosted",
+    "createdAt"
+  ],
   "PaymentRequest": [
     "id",
     "invoiceId",
@@ -612,7 +623,8 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "createdAt",
     "updatedAt",
     "deletedAt",
-    "approvalWorkflowId"
+    "approvalWorkflowId",
+    "vendorBankAccountId"
   ],
   "PaymentSheetNarration": [
     "id",
@@ -890,7 +902,6 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "category",
     "bankName",
     "accountHolderName",
-    "bankAccountNumber",
     "ifscCode",
     "address",
     "phone",
