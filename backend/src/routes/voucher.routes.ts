@@ -373,7 +373,7 @@ router.get(
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const projectId = requireProjectId(req);
-      const { page = 1, pageSize = 20, search, voucherType, status, date, startDate, endDate, ids, minAmount, maxAmount, unlinked } = req.query as Record<string, unknown>;
+      const { page = 1, pageSize = 20, search, voucherType, status, date, startDate, endDate, ids, minAmount, maxAmount, unlinked, voucherTypes } = req.query as Record<string, unknown>;
 
       const where: Prisma.JournalVoucherWhereInput = {
         projectId,
@@ -384,6 +384,7 @@ router.get(
         // created from the voucher entry page but excludes legacy JVs.
         ledgerEntries: { some: {} },
         ...(voucherType ? { voucherType: String(voucherType) } : {}),
+        ...(!voucherType && voucherTypes ? { voucherType: { in: String(voucherTypes).split(',') } } : {}),
         ...(status ? { status: String(status) } : {}),
         // Link pickers: a voucher already linked (any type: payment, contra, receipt...) never shows again.
         ...(unlinked === 'true' ? UNLINKED_VOUCHER : {}),

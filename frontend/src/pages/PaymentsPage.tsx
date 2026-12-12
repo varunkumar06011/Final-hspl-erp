@@ -422,7 +422,7 @@ export default function PaymentsPage() {
     queryFn: async () => {
       const response = await api.get('/vouchers', {
         params: {
-          voucherType: 'PAYMENT',
+          voucherTypes: 'PAYMENT,JOURNAL',
           status: 'POSTED',
           minAmount: linkVoucherRow!.amount,
           maxAmount: linkVoucherRow!.amount,
@@ -481,7 +481,7 @@ export default function PaymentsPage() {
     queryKey: ['/vouchers', 'linkable-multi'],
     enabled: multiLinkOpen,
     queryFn: async () => {
-      const response = await api.get('/vouchers', { params: { voucherType: 'PAYMENT', status: 'POSTED', unlinked: 'true', pageSize: 100 } });
+      const response = await api.get('/vouchers', { params: { voucherTypes: 'PAYMENT,JOURNAL', status: 'POSTED', unlinked: 'true', pageSize: 100 } });
       return response.data;
     },
   });

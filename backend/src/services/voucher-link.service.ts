@@ -1,4 +1,8 @@
 import type { Prisma } from '@prisma/client';
+import { VoucherType } from '@hospital-erp/shared';
+
+/** Voucher types that can settle a payment request (they must credit a bank/cash ledger). */
+export const LINKABLE_VOUCHER_TYPES: VoucherType[] = [VoucherType.PAYMENT, VoucherType.JOURNAL];
 
 /**
  * A voucher counts as linked once a payment row points at it (a payment request settled

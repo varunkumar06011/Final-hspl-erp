@@ -49,7 +49,7 @@ import { streamPaymentConfirmationPdf } from '../services/payment-confirmation-p
 import { paymentConfirmationPng } from '../services/payment-confirmation-image.service';
 import { getStorageService, serveFile } from '../services/storage.service';
 import { postVoucher, generateVoucherNumber } from './voucher.routes';
-import { LINK_CHECK_INCLUDE, isVoucherLinked } from '../services/voucher-link.service';
+import { LINK_CHECK_INCLUDE, LINKABLE_VOUCHER_TYPES, isVoucherLinked } from '../services/voucher-link.service';
 import { ensureVendorLedger, ensureBankLedger, ensureCashLedger, findLedgerByName } from './ledger.routes';
 import { getInvoicePaymentSummary, recalcInvoicePaymentStatus } from '../services/invoice-payment.service';
 import multer from 'multer';
@@ -1795,8 +1795,8 @@ router.post(
         res.status(400).json({ error: `Voucher must be POSTED. Current status: ${voucher.status}` });
         return;
       }
-      if (voucher.voucherType !== VoucherType.PAYMENT) {
-        res.status(400).json({ error: 'Only PAYMENT vouchers can be linked to a payment request' });
+      if (!LINKABLE_VOUCHER_TYPES.includes(voucher.voucherType as VoucherType)) {
+        res.status(400).json({ error: 'Only PAYMENT or JOURNAL vouchers can be linked to a payment request' });
         return;
       }
       if (isVoucherLinked(voucher)) {
@@ -1951,8 +1951,8 @@ router.post(
         res.status(400).json({ error: `Voucher must be POSTED. Current status: ${voucher.status}` });
         return;
       }
-      if (voucher.voucherType !== VoucherType.PAYMENT) {
-        res.status(400).json({ error: 'Only PAYMENT vouchers can be linked to payment requests' });
+      if (!LINKABLE_VOUCHER_TYPES.includes(voucher.voucherType as VoucherType)) {
+        res.status(400).json({ error: 'Only PAYMENT or JOURNAL vouchers can be linked to payment requests' });
         return;
       }
       if (isVoucherLinked(voucher)) {

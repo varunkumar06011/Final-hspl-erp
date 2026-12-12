@@ -1849,6 +1849,8 @@ export const listVouchersSchema = z.object({
   query: pagination.extend({
     search: z.string().optional(),
     voucherType: z.nativeEnum(VoucherType).optional(),
+    // comma-separated list, e.g. PAYMENT,JOURNAL
+    voucherTypes: z.string().regex(/^[A-Z_]+(,[A-Z_]+)*$/).optional(),
     status: z.string().optional(),
     date: dateStr.optional(),
     startDate: dateStr.optional(),
