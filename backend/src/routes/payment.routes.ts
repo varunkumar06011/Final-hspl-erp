@@ -1796,7 +1796,7 @@ router.post(
         return;
       }
       if (!LINKABLE_VOUCHER_TYPES.includes(voucher.voucherType as VoucherType)) {
-        res.status(400).json({ error: 'Only PAYMENT or JOURNAL vouchers can be linked to a payment request' });
+        res.status(400).json({ error: 'Only PAYMENT, JOURNAL or CONTRA vouchers can be linked to a payment request' });
         return;
       }
       if (isVoucherLinked(voucher)) {
@@ -1952,7 +1952,7 @@ router.post(
         return;
       }
       if (!LINKABLE_VOUCHER_TYPES.includes(voucher.voucherType as VoucherType)) {
-        res.status(400).json({ error: 'Only PAYMENT or JOURNAL vouchers can be linked to payment requests' });
+        res.status(400).json({ error: 'Only PAYMENT, JOURNAL or CONTRA vouchers can be linked to payment requests' });
         return;
       }
       if (isVoucherLinked(voucher)) {

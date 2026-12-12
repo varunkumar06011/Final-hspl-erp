@@ -166,8 +166,11 @@ describe('POST /payments/link-voucher-multi', () => {
     expect(db.created).toHaveLength(0);
   });
 
-  it('links a JOURNAL voucher too, but not a RECEIPT', async () => {
+  it('links JOURNAL and CONTRA vouchers too, but not a RECEIPT', async () => {
     db.voucher = makeVoucher(38000, { voucherType: 'JOURNAL' });
+    expect((await post([1, 2, 3, 4].map(reqId))).status).toBe(201);
+    db.created = [];
+    db.voucher = makeVoucher(38000, { voucherType: 'CONTRA' });
     expect((await post([1, 2, 3, 4].map(reqId))).status).toBe(201);
     db.created = [];
     db.voucher = makeVoucher(38000, { voucherType: 'RECEIPT' });
