@@ -264,6 +264,7 @@ model VendorMaterial {
 
   vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
+  @@index([vendorId])
   @@map("vendor_materials")
 }
 
@@ -308,6 +309,8 @@ model Quotation {
   @@index([projectId, deletedAt])
   @@index([projectId, status, date])
   @@index([mprId])
+  @@index([vendorId])
+  @@index([projectId, createdAt])
   @@map("quotations")
 }
 
@@ -329,6 +332,7 @@ model QuotationItem {
   item      CatalogItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
   @@index([itemId])
+  @@index([quotationId])
   @@map("quotation_items")
 }
 
@@ -423,6 +427,9 @@ model PurchaseOrder {
   @@index([projectId, status, date])
   @@index([mprId])
   @@index([contractPoId])
+  @@index([vendorId])
+  @@index([budgetHeadId])
+  @@index([projectId, createdAt])
   @@map("purchase_orders")
 }
 
@@ -445,6 +452,7 @@ model POItem {
   ledgerPosts       POItemLedgerPost[]
 
   @@index([itemId])
+  @@index([poId])
   @@map("po_items")
 }
 
@@ -518,6 +526,8 @@ model VendorInvoice {
   @@index([projectId, deletedAt])
   @@index([projectId, paymentStatus])
   @@index([projectId, date])
+  @@index([poId])
+  @@index([projectId, createdAt])
   @@map("vendor_invoices")
 }
 
@@ -565,6 +575,10 @@ model PaymentRequest {
   @@unique([projectId, requestNumber])
   @@index([projectId, deletedAt])
   @@index([projectId, status])
+  @@index([poId])
+  @@index([invoiceId])
+  @@index([vendorId])
+  @@index([projectId, createdAt])
   @@index([vendorBankAccountId])
   @@map("payment_requests")
 }
@@ -593,6 +607,8 @@ model Payment {
   budgetHead     BudgetHead?     @relation(fields: [budgetHeadId], references: [id])
   journalVoucher JournalVoucher? @relation(fields: [journalVoucherId], references: [id])
 
+  @@index([paymentRequestId])
+  @@index([journalVoucherId])
   @@map("payments")
 }
 
@@ -701,6 +717,7 @@ model ApprovalWorkflow {
   materialPurchaseRequest MaterialPurchaseRequest?
 
   @@unique([entityType, entityId])
+  @@index([projectId, status])
   @@map("approval_workflows")
 }
 
@@ -722,6 +739,8 @@ model ApprovalStep {
   approverUser User?            @relation(fields: [approverUserId], references: [id])
   signature    ApprovalSignature?
 
+  @@index([workflowId])
+  @@index([approverUserId, status])
   @@map("approval_steps")
 }
 
@@ -798,6 +817,9 @@ model GatePass {
   @@unique([projectId, passNumber])
   @@index([projectId, deletedAt])
   @@index([projectId, status, date])
+  @@index([poId])
+  @@index([invoiceId])
+  @@index([projectId, createdAt])
   @@map("gate_passes")
 }
 
@@ -814,6 +836,7 @@ model GatePassItem {
   gatePass GatePass     @relation(fields: [gatePassId], references: [id], onDelete: Cascade)
   item     CatalogItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
+  @@index([gatePassId])
   @@map("gate_pass_items")
 }
 
@@ -849,6 +872,8 @@ model GoodsReceipt {
   @@unique([projectId, receiptNumber])
   @@index([projectId, deletedAt])
   @@index([projectId, status])
+  @@index([poId])
+  @@index([projectId, createdAt])
   @@map("goods_receipts")
 }
 
@@ -872,6 +897,8 @@ model GoodsReceiptItem {
   poItem       POItem?      @relation(fields: [poItemId], references: [id])
   item         CatalogItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
+  @@index([goodsReceiptId])
+  @@index([poItemId])
   @@map("goods_receipt_items")
 }
 
@@ -946,6 +973,7 @@ model InventoryTransaction {
 
   @@index([itemId, timestamp])
   @@index([stockEntryId])
+  @@index([goodsReceiptId])
   @@map("inventory_transactions")
 }
 
@@ -998,6 +1026,7 @@ model StockEntryItem {
   stockEntry StockEntry   @relation(fields: [stockEntryId], references: [id], onDelete: Cascade)
   item       CatalogItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
+  @@index([stockEntryId])
   @@map("stock_entry_items")
 }
 
@@ -1443,6 +1472,7 @@ model ContractMilestone {
 
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
 
+  @@index([contractId])
   @@map("contract_milestones")
 }
 
@@ -1500,8 +1530,8 @@ model AuditLog {
   user    User     @relation(fields: [userId], references: [id])
 
   @@index([entityType, entityId])
-  @@index([projectId])
   @@index([userId])
+  @@index([projectId, timestamp])
   @@map("audit_logs")
 }
 
@@ -1589,8 +1619,8 @@ model AppNotification {
   isRead     Boolean  @default(false)
   createdAt  DateTime @default(now())
 
-  @@index([userId, isRead])
   @@index([entityId, type])
+  @@index([userId, isRead, createdAt])
   @@map("app_notifications")
 }
 
@@ -1626,7 +1656,6 @@ model BudgetHead {
   siteBills        MaterialPurchaseRequest[] @relation("SiteBillBudgetHead")
 
   @@unique([projectId, slNo])
-  @@index([projectId])
   @@index([projectId, deletedAt])
   @@index([projectId, status])
   @@map("budget_heads")
@@ -1842,7 +1871,6 @@ model JournalVoucher {
   paymentSheets     PaymentSheet[]
   poItemLedgerPosts POItemLedgerPost[]
 
-  @@index([projectId])
   @@index([voucherType])
   @@index([projectId, deletedAt])
   @@index([projectId, status])
@@ -1866,6 +1894,7 @@ model JournalEntry {
   ownerAccount   OwnerAccount?  @relation(fields: [ownerAccountId], references: [id])
 
   @@index([journalVoucherId])
+  @@index([accountId])
   @@map("journal_entries")
 }
 
@@ -2061,6 +2090,7 @@ model MaterialPurchaseRequest {
   @@index([legacyNumber])
   @@index([voucherNumber])
   @@index([paymentBankAccountId])
+  @@index([projectId, createdAt])
   @@map("material_purchase_requests")
 }
 

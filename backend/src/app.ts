@@ -7,6 +7,7 @@ import rateLimit from 'express-rate-limit';
 import routes from './routes';
 import { errorMiddleware } from './middleware/error';
 import { requestLogger } from './middleware/requestLogger';
+import { perfMiddleware } from './services/perf/perfMonitor';
 import { prisma } from './config/prisma';
 import { logger } from './utils/logger';
 import { INTERNAL_HEADER, INTERNAL_SECRET } from './services/assistant/internalApi';
@@ -23,6 +24,9 @@ app.use(cors({ origin: '*' }));
 app.use(compression());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+// Per-request query count / db time (Server-Timing header, /api/perf).
+app.use(perfMiddleware);
 
 // Structured request logging — one JSON line per request.
 app.use(requestLogger);

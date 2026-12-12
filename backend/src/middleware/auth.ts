@@ -13,6 +13,7 @@ import type { User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import { isProjectUsable } from '../services/project.service';
 import { enterSyncContext } from '../services/data-sync/context';
+import { recordCache } from '../services/perf/perfMonitor';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
@@ -96,7 +97,11 @@ const userCache = new Map<string, { user: User | null; expiresAt: number }>();
 async function cachedUser(key: string, load: () => Promise<User | null>): Promise<User | null> {
   if (USER_CACHE_MS === 0) return load();
   const hit = userCache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.user;
+  if (hit && hit.expiresAt > Date.now()) {
+    recordCache('authUser', true);
+    return hit.user;
+  }
+  recordCache('authUser', false);
   const user = await load();
   if (userCache.size > 5_000) userCache.clear();
   userCache.set(key, { user, expiresAt: Date.now() + USER_CACHE_MS });
