@@ -1,3 +1,4 @@
+import { rejectIfStale } from '../utils/staleEdit';
 import { Router, Response, NextFunction } from 'express';
 import { Permission, PaymentStatus, POStatus, POPaymentType, AuditAction, UserRole, GoodsReceiptStatus, isAdminRole, isFirstLevelApproverRole, FIRST_LEVEL_APPROVER_ROLES, VoucherType, GST_LEDGER_NAMES, VendorType, MPRStatus, CatalogItemKind, catalogNameKey, lineKey, billableQuantity } from '@hospital-erp/shared';
 import { createPOSchema, listPOsSchema, approvalActionSchema, editPOSchema, editUnapprovedPOSchema, regeneratePOSchema, changePOPaymentTypeSchema, createContractPOSchema, convertToContractSchema, isUmbrellaContract, createSubPOSchema, createPartPOSchema, updateContractTermsSchema } from '@hospital-erp/shared';
@@ -1398,6 +1399,8 @@ router.patch(
       }
 
       const updated = await prisma.purchaseOrder.update({ where: { id: contract.id }, data, include: poInclude });
+      // The contract's description is its purchase's one description (no-op when it has no request behind it).
+      if (b.notes !== undefined) await syncChainDescription({ poId: contract.id }, b.notes || null);
 
       await logAudit({
         userId: req.user!.id,
@@ -1570,6 +1573,8 @@ router.patch(
         res.status(404).json({ error: 'Purchase order not found' });
         return;
       }
+
+      if (rejectIfStale(req, res, 'purchase order', existing.updatedAt)) return;
 
       // DELETED POs are frozen — no edits allowed
       if (existing.status === POStatus.DELETED) {
@@ -2155,6 +2160,7 @@ router.post(
         res.status(404).json({ error: 'Purchase order not found' });
         return;
       }
+      if (rejectIfStale(req, res, 'purchase order', po.updatedAt)) return;
       if (isUmbrellaContract(po)) {
         res.status(400).json({ error: CONTRACT_PO_ITEM_EDIT_ERROR });
         return;
@@ -2468,6 +2474,7 @@ router.post(
         res.status(404).json({ error: 'Purchase order not found' });
         return;
       }
+      if (rejectIfStale(req, res, 'purchase order', po.updatedAt)) return;
       if (po.status !== POStatus.PARTIALLY_DELIVERED) {
         res.status(400).json({ error: 'Only partially delivered POs can be edited' });
         return;

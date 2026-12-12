@@ -234,6 +234,8 @@ export default function VouchersPage() {
   const [printVoucherId, setPrintVoucherId] = useState<string | null>(null);
   // Editing state — when set, the create dialog acts as an edit dialog
   const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
+  // updatedAt of the voucher when its edit dialog was opened (stale-edit guard).
+  const [editingVoucherOpenedAt, setEditingVoucherOpenedAt] = useState<string | undefined>(undefined);
   // Set when the voucher form was opened from a payment request ("Post to Ledgers")
   const [linkedPaymentRequest, setLinkedPaymentRequest] = useState<{
     id: string; paymentCode: string; type: string; amount: number;
@@ -395,8 +397,8 @@ export default function VouchersPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: async (payload: { id: string; data: Record<string, unknown> }) => {
-      const response = await api.patch(`/vouchers/${payload.id}`, payload.data);
+    mutationFn: async (payload: { id: string; data: Record<string, unknown>; openedAt?: string }) => {
+      const response = await api.patch(`/vouchers/${payload.id}`, payload.data, payload.openedAt ? { headers: { 'x-expected-updated-at': payload.openedAt } } : undefined);
       return response.data;
     },
     onSuccess: (data) => {
@@ -595,6 +597,7 @@ export default function VouchersPage() {
   // Edit a posted voucher — opens create dialog pre-filled with the voucher's data, keeping ledger IDs
   const editVoucher = (voucher: Voucher) => {
     setEditingVoucherId(voucher.id);
+    setEditingVoucherOpenedAt((voucher as { updatedAt?: string }).updatedAt);
     setSelectedVoucherType(voucher.voucherType as VoucherType);
     setVoucherNumberSuffix(voucher.jvNumber.match(/(\d+)$/)?.[1] ?? '');
     setVoucherDate(voucher.date ? new Date(voucher.date).toISOString().split('T')[0] : '');
@@ -745,7 +748,7 @@ export default function VouchersPage() {
 
   const submitVoucher = (payload: Record<string, unknown>) => {
     if (editingVoucherId) {
-      updateMutation.mutate({ id: editingVoucherId, data: { ...payload, jvNumber: voucherNumberSuffix } });
+      updateMutation.mutate({ id: editingVoucherId, data: { ...payload, jvNumber: voucherNumberSuffix }, openedAt: editingVoucherOpenedAt });
     } else {
       review(() => createMutation.mutate(payload));
     }

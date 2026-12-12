@@ -71,6 +71,19 @@ export const SocketEvents = {
   MODULE_ACCESS_CHANGED: 'user:module-access:changed',
   // Something may be waiting for this user's approval — refetch the approval pop-up list.
   APPROVAL_POPUP_REFRESH: 'user:approval-popup:refresh',
+
+  // Unified data sync: something was created/edited/deleted in this project.
+  // Every open screen that shows related data refetches (see DataChangePayload).
+  DATA_CHANGED: 'data:changed',
 } as const;
 
 export type SocketEventName = (typeof SocketEvents)[keyof typeof SocketEvents];
+
+/** One batch of writes, sent to every user of the project (`SocketEvents.DATA_CHANGED`). */
+export interface DataChangePayload {
+  /** Prisma model names that were written, with the affected record ids (capped). */
+  changes: { model: string; ids: string[]; actions: string[] }[];
+  /** The user whose request made the change (null for background jobs). */
+  by: string | null;
+  at: number;
+}

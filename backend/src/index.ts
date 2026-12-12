@@ -4,6 +4,7 @@ import app from './app';
 import { initSocketServer } from './socket';
 import { startQuotationAgingScheduler, stopQuotationAgingScheduler } from './services/scheduler.service';
 import { startCatalogBackfill } from './services/catalog-backfill.service';
+import { startDataSync } from './services/data-sync/changeFeed';
 import { startSearchIndex, stopSearchIndex, warmAllProjects } from './services/search/manager';
 import { startTaskHubNudges, stopTaskHubNudges } from './services/taskhub.service';
 import { startApprovalPopupNudges, stopApprovalPopupNudges } from './services/approval-popup.service';
@@ -31,6 +32,8 @@ server.listen(env.PORT, () => {
   // database and kept fresh automatically. Warm it in the background so the
   // first search after a deploy is instant.
   startSearchIndex();
+  // Unified data sync: every write keeps mirrored fields in step and tells open screens to refresh.
+  startDataSync();
   if (process.env.SEARCH_WARMUP !== 'false') {
     setTimeout(() => void warmAllProjects(), 3000).unref();
   }

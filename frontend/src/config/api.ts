@@ -36,6 +36,11 @@ api.interceptors.request.use(
 
 api.interceptors.response.use(
   (response) => {
+    // Unified data sync: a successful save refreshes every screen showing related data.
+    const method = (response.config?.method ?? 'get').toLowerCase();
+    if (method !== 'get' && method !== 'head' && response.config?.url) {
+      window.dispatchEvent(new CustomEvent('app:api-write', { detail: response.config.url }));
+    }
     // The server saved the upload but found a possible duplicate: tell the user (never blocks).
     const warnings = (response.data as { duplicateWarning?: { message: string }[] } | undefined)?.duplicateWarning;
     if (Array.isArray(warnings) && warnings.length > 0) {
