@@ -68,7 +68,8 @@ export default function VoucherPaymentDialog({
 }: {
   draft: VoucherPaymentDraft | null;
   onClose: () => void;
-  onDone: (message: string) => void;
+  /** `paidId` is set when the payment was recorded too, not only saved. */
+  onDone: (message: string, paidId?: string) => void;
 }) {
   const { t } = useTranslation('payments');
   const queryClient = useQueryClient();
@@ -198,7 +199,7 @@ export default function VoucherPaymentDialog({
           ...(bankTransfer ? payeePayload(payee) : {}),
         });
       }
-      onDone(t(post ? 'vpPosted' : 'vpSaved', { code: record.code }));
+      onDone(t(post ? 'vpPosted' : 'vpSaved', { code: record.code }), post ? record.id : undefined);
     } catch (err) {
       const message = extractErrorMessage(err);
       setError(post && record ? t('vpPostFailed', { code: record.code, reason: message }) : message);
