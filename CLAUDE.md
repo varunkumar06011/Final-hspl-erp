@@ -188,6 +188,13 @@ General documents (Documents → General) can be PIN-locked. The uploader sets a
 - **Price check** (`POST /catalog/price-check`, `PriceFlag` / `usePriceCheck` / `LinePriceFlag`): last PO price for the same item + spec (else finalized quote, else earlier estimate), difference and %, every vendor's latest/lowest, cheapest marked. Warns only, never blocks.
 - **Service requests are numbered `<code>-SR001`** (materials keep `-MPR001`); switching type renumbers; the previous number is kept in `material_purchase_requests.legacyNumber` (searched by the MPR list).
 
+## "Payment done" WhatsApp messages
+
+Text only (no picture). `services/payment-message.service.ts` builds the wording and picks who can get it (vendor ticked by default; a one-off shop tells whoever paid for it; office payments list the Project Head only, site payments add Head of Construction and Avinash); `payment-confirmation.service.ts` loads the facts and does `autoSendPaymentDone`; `GET /payments/:id/confirmation` feeds `PaymentConfirmDialog`.
+
+- **Off until three env values exist** (`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_PAYMENT_TEMPLATE`, see `.env.example`): then the dialog shows tick-boxes + Send and `POST /payments/:id/confirmation/send` sends through the WhatsApp Cloud API with the approved template (`whatsapp-send.service.ts` documents its body). Without them each name has a button that opens the wa.me chat. No code change is needed to switch on.
+- `PAYMENT_DONE_AUTO_RECIPIENTS` (default Kaushal) are told about every PAID payment automatically; they also sit first in the dialog.
+
 ## Final checklist before inventory
 
 `services/inventory-checklist.service.ts` (`evaluateReceiptChecklist`, pure; `GET /goods-receipts/:id/checklist`): request approved (site bills: every bill; contract bills: the contract), quotation finalized (vendor POs only), vendor / non-vendor path correct, PO approved, gate pass approved, gate pass photo, inspected, every line on the PO and in the catalog. `POST /goods-receipts/:id/post` refuses with `CHECKLIST_INCOMPLETE` until all pass (no override). Lines of SERVICE catalog items are signed off but never become stock. UI: `ReceiptChecklist` in the GRN detail and the post dialog. Direct stock entries keep their own approval and are not checklisted.
