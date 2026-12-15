@@ -1,0 +1,43 @@
+{
+  "title": "Unpaid POs",
+  "refresh": "Refresh",
+  "export": "Export to Excel (CSV)",
+  "unpaidCount": "Unpaid POs",
+  "totalBalance": "Balance to pay",
+  "overdueCount": "Stuck over {{days}} days",
+  "search": "Search PO or vendor",
+  "allStages": "All stages",
+  "overdueOnly": "Only stuck over {{days}} days",
+  "errLoad": "Could not load the unpaid POs.",
+  "none": "Every PO is paid. Nothing pending.",
+  "yes": "Yes",
+  "no": "No",
+  "col": {
+    "po": "PO",
+    "vendor": "Vendor",
+    "poDate": "PO date",
+    "age": "Age (days)",
+    "poStatus": "PO status",
+    "paymentType": "Payment type",
+    "amount": "PO amount",
+    "paid": "Paid",
+    "balance": "Balance",
+    "stage": "Stage",
+    "stageSince": "In stage since",
+    "daysInStage": "Days in stage",
+    "overdue": "Overdue",
+    "waitingOn": "Waiting on",
+    "paymentRequest": "Payment request",
+    "invoice": "Invoice",
+    "parts": "Part POs",
+    "raisedBy": "Raised by"
+  },
+  "stage": {
+    "PO_APPROVAL": "PO approval pending",
+    "NOT_REQUESTED": "Approved, payment not requested",
+    "INVOICE_NO_REQUEST": "Invoice in, payment not requested",
+    "PAYMENT_APPROVAL": "Payment approval pending",
+    "AWAITING_PAYMENT": "Payment approved, not paid",
+    "PARTIALLY_PAID": "Part paid, balance pending"
+  }
+}

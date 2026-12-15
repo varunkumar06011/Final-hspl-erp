@@ -105,6 +105,7 @@ const NAV_ITEMS = [
   { label: 'Accounting Reports', icon: <AccountingReportsIcon />, path: '/accounting-reports', section: 'Reports' },
   { label: 'Finance Reports', icon: <ReportsIcon />, path: '/finance-reports', section: 'Reports' },
   { label: 'Payment Report', icon: <PaymentReportIcon />, path: '/payment-reports', section: 'Reports' },
+  { label: 'Unpaid POs', icon: <PaymentReportIcon />, path: '/unpaid-pos', section: 'Reports' },
   // ── Site Operations ──
   { label: 'Inventory', icon: <InventoryIcon />, path: '/inventory', section: 'Site Operations' },
   { label: 'Assets', icon: <AssetsIcon />, path: '/assets', section: 'Site Operations' },
@@ -163,6 +164,7 @@ const ADMIN_NAV_ITEMS = [
   { label: 'Accounting Reports', icon: <AccountingReportsIcon />, path: '/accounting-reports', section: 'Reports' },
   { label: 'Finance Reports', icon: <ReportsIcon />, path: '/finance-reports', section: 'Reports' },
   { label: 'Payment Report', icon: <PaymentReportIcon />, path: '/payment-reports', section: 'Reports' },
+  { label: 'Unpaid POs', icon: <PaymentReportIcon />, path: '/unpaid-pos', section: 'Reports' },
   // ── Admin ──
   { label: 'Comments', icon: <CommentsNavIcon />, path: '/comments', section: 'Admin' },
   { label: 'Activity & Audit Log', icon: <ActivityNavIcon />, path: '/activity-log', section: 'Admin' },

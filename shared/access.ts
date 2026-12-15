@@ -83,6 +83,8 @@ export const APP_MODULES: readonly AppModule[] = [
   { key: 'accountingReports', label: 'Accounting Reports', section: 'Reports', path: '/accounting-reports', permission: Permission.VIEW_FINANCIALS, grants: FIN, apiPrefixes: [] },
   { key: 'financeReports', label: 'Finance Reports', section: 'Reports', path: '/finance-reports', permission: Permission.VIEW_FINANCIALS, grants: FIN, apiPrefixes: [] },
   { key: 'paymentReports', label: 'Payment Report', section: 'Reports', path: '/payment-reports', permission: Permission.VIEW_FINANCIALS, defaultFor: (role) => adminOrAccountant(role) || role === UserRole.PROJECT_HEAD, grants: FIN, apiPrefixes: [] },
+  // POs not paid in full, oldest first, with the stage each is stuck in (read-only; reminders run on the server).
+  { key: 'unpaidPos', label: 'Unpaid POs', section: 'Reports', path: '/unpaid-pos', permission: Permission.VIEW_FINANCIALS, defaultFor: (role) => adminOrAccountant(role) || role === UserRole.PROJECT_HEAD, grants: FIN, apiPrefixes: [] },
   { key: 'transactionRegister', label: 'Transaction Register', section: 'Reports', path: '/transaction-register', permission: Permission.VIEW_FINANCIALS, defaultFor: adminOrAccountant, grants: FIN, apiPrefixes: [] },
   // ── Site Operations ──
   { key: 'inventory', label: 'Inventory', section: 'Site Operations', path: '/inventory', permission: Permission.MANAGE_INVENTORY, defaultFor: (role) => !adminOrAccountant(role), grants: [Permission.MANAGE_INVENTORY], apiPrefixes: ['/inventory', '/stock-entries'] },

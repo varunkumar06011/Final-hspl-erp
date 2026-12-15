@@ -7,6 +7,7 @@ import { startCatalogBackfill } from './services/catalog-backfill.service';
 import { startSearchIndex, stopSearchIndex, warmAllProjects } from './services/search/manager';
 import { startTaskHubNudges, stopTaskHubNudges } from './services/taskhub.service';
 import { startApprovalPopupNudges, stopApprovalPopupNudges } from './services/approval-popup.service';
+import { startUnpaidPoReminders, stopUnpaidPoReminders } from './services/unpaid-po-reminders.service';
 
 const server = http.createServer(app);
 
@@ -38,6 +39,8 @@ server.listen(env.PORT, () => {
   // Tell Task Hub when approvals change (only when TASKHUB_WEBHOOK_URL + TASKHUB_SYNC_SECRET are set).
   startTaskHubNudges();
   startApprovalPopupNudges();
+  // Remind the people an unpaid PO waits on once it has sat in a stage for 2 days (and every 2 days after).
+  startUnpaidPoReminders();
 });
 
 // Graceful shutdown
@@ -47,6 +50,7 @@ process.on('SIGTERM', () => {
   stopSearchIndex();
   stopTaskHubNudges();
   stopApprovalPopupNudges();
+  stopUnpaidPoReminders();
   server.close(() => {
     console.log('Server closed');
     process.exit(0);
@@ -59,6 +63,7 @@ process.on('SIGINT', () => {
   stopSearchIndex();
   stopTaskHubNudges();
   stopApprovalPopupNudges();
+  stopUnpaidPoReminders();
   server.close(() => {
     console.log('Server closed');
     process.exit(0);

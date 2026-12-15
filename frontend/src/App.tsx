@@ -62,6 +62,7 @@ const LedgersPage = lazyWithRetry(() => import('./pages/LedgersPage'));
 const VouchersPage = lazyWithRetry(() => import('./pages/VouchersPage'));
 const AccountingReportsPage = lazyWithRetry(() => import('./pages/AccountingReportsPage'));
 const PaymentReportPage = lazyWithRetry(() => import('./pages/PaymentReportPage'));
+const UnpaidPosPage = lazyWithRetry(() => import('./pages/UnpaidPosPage'));
 const InventoryPage = lazyWithRetry(() => import('./pages/InventoryPage'));
 const AssetsPage = lazyWithRetry(() => import('./pages/AssetsPage'));
 const AssetDetailPage = lazyWithRetry(() => import('./pages/AssetDetailPage'));
@@ -130,6 +131,7 @@ const ROUTES = [
   { path: '/vouchers', element: <VouchersPage /> },
   { path: '/accounting-reports', element: <AccountingReportsPage /> },
   { path: '/payment-reports', element: <PaymentReportPage /> },
+  { path: '/unpaid-pos', element: <UnpaidPosPage /> },
   { path: '/inventory', element: <InventoryPage /> },
   { path: '/assets', element: <AssetsPage /> },
   { path: '/assets/:itemId', element: <AssetDetailPage /> },
