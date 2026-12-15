@@ -3,11 +3,18 @@
  * (Cloud) API, so nobody has to open WhatsApp. Off until these exist in the server environment:
  *   WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_PAYMENT_TEMPLATE
  *   (optional WHATSAPP_TEMPLATE_LANG, default "en"; WHATSAPP_GRAPH_VERSION, default "v21.0").
- * The approved template has a body of three variables, one per paragraph:
+ * Template to submit in Meta WhatsApp Manager (category Utility, language as WHATSAPP_TEMPLATE_LANG).
+ * Meta rejects a body that starts or ends with a variable, so keep the words around them:
+ *
+ *   Payment update:
  *   {{1}}
  *   {{2}}
  *   {{3}}
+ *   - V Grand Health Care
+ *
  * {{1}} = who paid whom, {{2}} = the details on one line, {{3}} = closing line.
+ * Sample values for the approval form: {{1}} "V Grand has paid Rs 2,969 to Srinu Sir",
+ * {{2}} "For: Electricity Bill | PO: VGH-PO228 | Payment done on: 13 Dec 2026", {{3}} "Thank you."
  */
 import { paymentMessageText, STAFF_NOTE, type PaymentMessageFacts } from './payment-message.service';
 

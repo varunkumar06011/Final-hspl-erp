@@ -58,3 +58,38 @@ describe('always-told people', () => {
     delete process.env.PAYMENT_DONE_AUTO_RECIPIENTS;
   });
 });
+
+import { vi, afterEach } from 'vitest';
+import { sendPaymentDone, whatsappConfigured } from '../src/services/whatsapp-send.service';
+
+describe('automatic WhatsApp sending (env only)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const k of ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_PAYMENT_TEMPLATE']) delete process.env[k];
+  });
+
+  it('is off until the three values are set, then posts the template', async () => {
+    expect(whatsappConfigured()).toBe(false);
+    process.env.WHATSAPP_ACCESS_TOKEN = 'tok';
+    process.env.WHATSAPP_PHONE_NUMBER_ID = '123';
+    process.env.WHATSAPP_PAYMENT_TEMPLATE = 'payment_done';
+    expect(whatsappConfigured()).toBe(true);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await sendPaymentDone('90301 43333', facts, true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toContain('/123/messages');
+    const body = JSON.parse(init.body);
+    expect(body.to).toBe('919030143333');
+    expect(body.template.name).toBe('payment_done');
+    expect(body.template.components[0].parameters).toHaveLength(3);
+  });
+
+  it('reports Meta\'s own error text', async () => {
+    process.env.WHATSAPP_ACCESS_TOKEN = 'tok';
+    process.env.WHATSAPP_PHONE_NUMBER_ID = '123';
+    process.env.WHATSAPP_PAYMENT_TEMPLATE = 'payment_done';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: { message: 'Template not found' } }) }));
+    await expect(sendPaymentDone('9030143333', facts, false)).rejects.toThrow('Template not found');
+  });
+});
