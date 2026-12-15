@@ -23,6 +23,7 @@ import {
 } from '@hospital-erp/shared';
 import { recalcInvoicePaymentStatus } from '../services/invoice-payment.service';
 import { notifyPaymentsMade } from '../services/payment-notify.service';
+import { autoSendPaymentDone } from '../services/payment-confirmation.service';
 import {
   createVoucherSchema,
   listVouchersSchema,
@@ -854,7 +855,10 @@ router.post(
         newValue: { jvNumber, voucherType, totalDebit, totalCredit, sourceInvoiceId },
       });
 
-      if (linkedPaymentRequest) void notifyPaymentsMade(projectId, [linkedPaymentRequest.id], req.user!.id);
+      if (linkedPaymentRequest) {
+        void notifyPaymentsMade(projectId, [linkedPaymentRequest.id], req.user!.id);
+        void autoSendPaymentDone(projectId, [linkedPaymentRequest.id]);
+      }
 
       res.status(201).json({
         message: 'Voucher posted successfully',
