@@ -26,7 +26,15 @@ app.use(helmet());
 app.use(cors({ origin: '*' }));
 // gzip the JSON replies (lists, search results): several times smaller on mobile data.
 app.use(compression());
-app.use(express.json({ limit: '10mb' }));
+// The WhatsApp webhook is signed over the exact bytes Meta sent, so keep them for that path.
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req, _res, buf) => {
+      if (req.url?.startsWith('/api/integrations/whatsapp')) (req as unknown as { rawBody?: Buffer }).rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 
 // Per-request query count / db time (Server-Timing header, /api/perf).
@@ -47,6 +55,9 @@ const apiLimiter = rateLimit({
   skip: (req) =>
     req.headers[INTERNAL_HEADER] === INTERNAL_SECRET ||
     req.path === '/assistant/transcribe' ||
+    // Photo intake calls are signed / token-checked in the route and arrive in bursts.
+    req.path.startsWith('/integrations/whatsapp') ||
+    req.path.startsWith('/integrations/progress-intake') ||
     isValidTaskHubSecret(req.headers[TASKHUB_HEADER]),
 });
 app.use('/api', apiLimiter);

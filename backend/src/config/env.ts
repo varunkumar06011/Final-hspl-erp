@@ -61,6 +61,13 @@ const envSchema = z.object({
   TASKHUB_WEBHOOK_URL: z.string().optional(),
   ERP_PUBLIC_URL: z.string().optional(),
 
+  // WhatsApp Cloud API intake of Construction Progress photos (services/whatsapp-cloud.service.ts):
+  // the webhook verify token you choose, the Meta app secret (signs webhooks) and a system-user access token.
+  WHATSAPP_VERIFY_TOKEN: z.string().optional(),
+  WHATSAPP_APP_SECRET: z.string().optional(),
+  WHATSAPP_ACCESS_TOKEN: z.string().optional(),
+  WHATSAPP_GRAPH_VERSION: z.string().default('v21.0'),
+
   // Camera (RTSP for gate pass video clips)
   CAMERA_RTSP_URL: z.string().optional(),
   CAMERA_CLIP_DURATION: z.coerce.number().default(15),

@@ -13,3 +13,4 @@ export * from './assets.js';
 export * from './progress-stages.js';
 export * from './progress-match.js';
 export * from './progress-template.js';
+export * from './progress-intake-rules.js';

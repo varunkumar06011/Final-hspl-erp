@@ -64,6 +64,8 @@ import combinedRecordRoutes from './combined-records.routes';
 import myWorkRoutes from './my-work.routes';
 import approvalPopupRoutes from './approval-popup.routes';
 import taskHubRoutes from './taskhub.routes';
+import progressIntakeRoutes, { bridgeRouter as progressIntakeBridgeRoutes } from './progress-intake.routes';
+import whatsappRoutes from './whatsapp.routes';
 import catalogRoutes from './catalog.routes';
 
 const router = Router();
@@ -133,6 +135,9 @@ router.use('/data-query', dataQueryRoutes);
 router.use('/chat', chatRoutes);
 router.use('/module-access', moduleAccessRoutes);
 router.use('/integrations/taskhub', taskHubRoutes);
+router.use('/integrations/whatsapp', whatsappRoutes);
+router.use('/integrations/progress-intake', progressIntakeBridgeRoutes);
+router.use('/progress-intake', progressIntakeRoutes);
 router.use('/perf', perfRoutes);
 
 export default router;
