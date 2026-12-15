@@ -68,11 +68,6 @@
   "paymentDate": "Payment Date",
   "shareOnWhatsapp": "Share on WhatsApp",
   "confirmDialogTitle": "Send \"payment done\" on WhatsApp",
-  "confirmDialogHint": "Tap WhatsApp next to a name. Their chat opens with the message ready and the picture copied: paste it with Ctrl+V, then press Enter.",
-  "confirmDialogHintPhone": "Tap Send to all, then pick these chats in WhatsApp. The picture and message go together.",
-  "confirmSendAll": "Send to all",
-  "confirmPasteHint": "Picture copied. In WhatsApp press Ctrl+V, then Enter.",
-  "confirmDownloadHint": "Picture downloaded. Attach it in the WhatsApp chat.",
   "confirmPaymentN": "Payment {{n}}",
   "confirmPersonName": "Name",
   "confirmPersonPhone": "Phone number",
@@ -89,7 +84,6 @@
   "confirmClose": "Done",
   "confirmToVendor": "Payment done: WhatsApp the vendor (with PDF)",
   "confirmToHead": "Payment done: WhatsApp {{name}} (with PDF)",
-  "confirmSmsVendor": "Payment done: SMS the vendor",
   "confirmNoVendorPhone": "No vendor phone number saved",
   "voucherPromptTitle": "Record the payment now?",
   "voucherPromptBody": "The confirmation for {{code}} was sent. Post the payment voucher now so the ledgers, account balance and PO are updated.",
@@ -216,5 +210,12 @@
   "vpReverse": "Reverse",
   "vpReverseTitle": "Reverse payment {{code}}?",
   "vpReverseNote": "The payment voucher is cancelled, {{v}} goes back to the account and the linked vouchers become outstanding again.",
-  "vpReversed": "{{code}} reversed."
+  "vpReversed": "{{code}} reversed.",
+  "confirmHintAuto": "The vendor is ticked. Tick anyone else who should know, then press Send. Nothing opens: the message goes out by itself.",
+  "confirmHintManual": "Automatic sending is not switched on yet, so tap WhatsApp next to a name to open that chat with this message ready.",
+  "confirmSendSelected": "Send ({{count}})",
+  "confirmFailed": "Could not send",
+  "confirmRolePAYER": "Paid on behalf of the shop",
+  "confirmRoleLEAD": "Lead (gets every payment)",
+  "confirmAutoSent": "Sent when paid"
 }

@@ -1,21 +1,30 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, DialogActions, DialogContent, DialogTitle, IconButton, List, ListItem,
-  ListItemText, Stack, TextField, Typography,
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, DialogActions, DialogContent, DialogTitle, IconButton, List,
+  ListItem, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Typography,
 } from '@mui/material';
 import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
+import SendIcon from '@mui/icons-material/Send';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
-import SmsIcon from '@mui/icons-material/Sms';
 import { useTranslation } from 'react-i18next';
 import api, { extractErrorMessage } from '../config/api';
 import { shareOnWhatsApp } from '../utils/whatsappShare';
-import { confirmationText, dialNumber, smsText, type PaymentFacts } from '../utils/paymentMessage';
 import ResponsiveDialog from './ResponsiveDialog';
 
-interface Recipient { key: string; role: string; name: string; phone: string | null }
+interface Recipient { key: string; role: string; name: string; phone: string | null; checked?: boolean; message?: string }
 
-type Confirmation = PaymentFacts & { status: string; vendorPhone: string | null; recipients: Recipient[] };
+interface Confirmation {
+  paymentCode: string;
+  vendorName: string;
+  status: string;
+  autoSend: boolean;
+  message: string;
+  staffMessage: string;
+  recipients: Recipient[];
+}
+
+interface SendResult { key: string; name: string; ok: boolean; error?: string }
 
 const EXTRA_KEY = 'paymentShareExtra';
 
@@ -37,75 +46,50 @@ function saveExtra(list: Recipient[]) {
   }
 }
 
-/** Phones hand the picture to WhatsApp through the share screen; computers paste it into the chat. */
-function canShareFromPhone(file: File): boolean {
-  const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
-  return !!window.matchMedia?.('(pointer: coarse)').matches && !!nav.canShare?.({ files: [file] });
-}
-
-async function copyPicture(file: File): Promise<boolean> {
-  if (file.type !== 'image/png') return false;
-  try {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function download(file: File) {
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = file.name;
-  a.click();
-  URL.revokeObjectURL(url);
+/** Digits only, with the India code added to a bare 10-digit number. */
+function dialNumber(raw: string | null | undefined): string | undefined {
+  const digits = (raw ?? '').replace(/\D/g, '');
+  if (!digits) return undefined;
+  return digits.length === 10 ? `91${digits}` : digits;
 }
 
 /**
- * Tells the vendor and the heads that a payment is done. Several ids (one voucher settling
- * several requests) are sent one after another from the same window.
+ * Tells the vendor and the right heads that a payment is done. The vendor is ticked already; tick
+ * anyone else and press Send. Several ids (one voucher settling several requests) are sent one
+ * after another from the same window.
  */
 export default function PaymentConfirmDialog({
   paymentIds,
   onClose,
 }: {
   paymentIds: string[];
-  /** `sent` is set when at least one message was started. */
+  /** `sent` is set when at least one message was sent. */
   onClose: (sent?: { status: string }) => void;
 }) {
   const { t } = useTranslation('payments');
   const [current, setCurrent] = useState(paymentIds[0]);
-  const [loaded, setLoaded] = useState<Record<string, { info: Confirmation; file: File | null }>>({});
+  const [loaded, setLoaded] = useState<Record<string, Confirmation>>({});
+  const [picked, setPicked] = useState<Record<string, Set<string>>>({});
   const [error, setError] = useState('');
-  const [sent, setSent] = useState<Set<string>>(new Set());
-  const [pasteHint, setPasteHint] = useState<'copied' | 'downloaded' | null>(null);
+  const [done, setDone] = useState<Set<string>>(new Set());
+  const [failed, setFailed] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
   const [extra, setExtra] = useState<Recipient[]>(loadExtra);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
 
-  const entry = loaded[current];
-  const info = entry?.info;
-  const file = entry?.file ?? null;
-  const onPhone = !!file && canShareFromPhone(file);
+  const info = loaded[current];
 
   useEffect(() => {
     let gone = false;
     setError('');
-    setPasteHint(null);
+    if (loaded[current]) return;
     (async () => {
       try {
         const { data } = await api.get<Confirmation>(`/payments/${current}/confirmation`);
-        // The picture is fetched up front: share and clipboard only work right after a tap.
-        let picture: File | null = null;
-        try {
-          const res = await api.get(`/payments/${current}/confirmation.png`, { responseType: 'blob' });
-          picture = new File([res.data as Blob], `${data.paymentCode}-payment-done.png`, { type: 'image/png' });
-        } catch {
-          const res = await api.get(`/payments/${current}/confirmation.pdf`, { responseType: 'blob' });
-          picture = new File([res.data as Blob], `${data.paymentCode}-payment-confirmation.pdf`, { type: 'application/pdf' });
-        }
-        if (!gone) setLoaded((prev) => ({ ...prev, [current]: { info: data, file: picture } }));
+        if (gone) return;
+        setLoaded((prev) => ({ ...prev, [current]: data }));
+        setPicked((prev) => ({ ...prev, [current]: new Set(data.recipients.filter((r) => r.checked && r.phone && r.role !== 'LEAD').map((r) => r.key)) }));
       } catch (err) {
         if (!gone) setError(extractErrorMessage(err));
       }
@@ -113,43 +97,50 @@ export default function PaymentConfirmDialog({
     return () => { gone = true; };
   }, [current]);
 
-  const markSent = (key: string) => setSent((prev) => new Set(prev).add(`${current}|${key}`));
-  const isSent = (key: string) => sent.has(`${current}|${key}`);
+  const chosen = picked[current] ?? new Set<string>();
+  const wasSent = (key: string) => done.has(`${current}|${key}`);
+  const toggle = (key: string) => setPicked((prev) => {
+    const next = new Set(prev[current] ?? []);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return { ...prev, [current]: next };
+  });
 
-  async function sendToAll() {
-    if (!info || !file) return;
+  async function send() {
+    if (!info) return;
+    const keys = [...chosen].filter((k) => !k.startsWith('extra:') && !wasSent(k));
+    const extras = extra.filter((p) => chosen.has(p.key) && !wasSent(p.key));
+    setSending(true);
+    setError('');
     try {
-      await navigator.share({ files: [file], text: confirmationText(info, false), title: info.paymentCode });
-      markSent('all');
+      const { data } = await api.post<{ results: SendResult[] }>(`/payments/${current}/confirmation/send`, {
+        keys,
+        extra: extras.map((p) => ({ name: p.name, phone: p.phone })),
+      });
+      const okKeys = data.results.filter((r) => r.ok).map((r) => r.key);
+      setDone((prev) => new Set([...prev, ...okKeys.map((k) => `${current}|${k}`)]));
+      setFailed(Object.fromEntries(data.results.filter((r) => !r.ok).map((r) => [`${current}|${r.key}`, r.error ?? t('confirmFailed')])));
     } catch (err) {
-      if ((err as { name?: string })?.name !== 'AbortError') setError(extractErrorMessage(err));
+      setError(extractErrorMessage(err));
+    } finally {
+      setSending(false);
     }
   }
 
-  async function sendOne(r: Recipient) {
-    if (!info || !file) return;
-    // Copy first: once WhatsApp opens, this window loses focus and may not write the clipboard.
-    const copied = await copyPicture(file);
-    if (!copied) download(file);
-    setPasteHint(copied ? 'copied' : 'downloaded');
-    shareOnWhatsApp(confirmationText(info, r.role !== 'VENDOR'), dialNumber(r.phone));
-    markSent(r.key);
-  }
-
-  function sendSms() {
+  // Fallback while automatic sending is not switched on: open that person's chat with the text ready.
+  function openChat(r: Recipient) {
     if (!info) return;
-    const number = dialNumber(info.vendorPhone);
-    if (!number) return;
-    window.location.href = `sms:+${number}?body=${encodeURIComponent(smsText(info))}`;
-    markSent('sms');
+    shareOnWhatsApp(r.message ?? info.staffMessage, dialNumber(r.phone));
+    setDone((prev) => new Set(prev).add(`${current}|${r.key}`));
   }
 
   function addPerson() {
     const digits = dialNumber(phone);
     if (!name.trim() || !digits || digits.length < 11) return;
-    const next = [...extra.filter((p) => p.key !== `extra:${digits}`), { key: `extra:${digits}`, role: 'OTHER', name: name.trim(), phone: phone.trim() }];
+    const key = `extra:${digits}`;
+    const next = [...extra.filter((p) => p.key !== key), { key, role: 'OTHER', name: name.trim(), phone: phone.trim() }];
     setExtra(next);
     saveExtra(next);
+    setPicked((prev) => ({ ...prev, [current]: new Set([...(prev[current] ?? []), key]) }));
     setName('');
     setPhone('');
   }
@@ -160,8 +151,9 @@ export default function PaymentConfirmDialog({
     saveExtra(next);
   }
 
-  const close = () => onClose(sent.size && info ? { status: info.status } : undefined);
-  const recipients = info ? [...info.recipients, ...(onPhone ? [] : extra)] : [];
+  const close = () => onClose(done.size && info ? { status: info.status } : undefined);
+  const recipients: Recipient[] = info ? [...info.recipients, ...extra.map((p) => ({ ...p, message: info.staffMessage }))] : [];
+  const waiting = [...chosen].filter((k) => !wasSent(k)).length;
 
   return (
     <ResponsiveDialog open onClose={close} maxWidth="xs" fullWidth>
@@ -172,7 +164,7 @@ export default function PaymentConfirmDialog({
             {paymentIds.map((id, i) => (
               <Chip
                 key={id}
-                label={loaded[id] ? `${loaded[id].info.paymentCode} · ${loaded[id].info.vendorName}` : t('confirmPaymentN', { n: i + 1 })}
+                label={loaded[id] ? `${loaded[id].paymentCode} · ${loaded[id].vendorName}` : t('confirmPaymentN', { n: i + 1 })}
                 color={id === current ? 'primary' : 'default'}
                 onClick={() => setCurrent(id)}
               />
@@ -180,63 +172,73 @@ export default function PaymentConfirmDialog({
           </Stack>
         )}
         {error && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setError('')}>{error}</Alert>}
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{t(onPhone ? 'confirmDialogHintPhone' : 'confirmDialogHint')}</Typography>
         {!info ? (
           !error && <CircularProgress size={22} />
         ) : (
           <>
-            {pasteHint && <Alert severity="info" sx={{ mb: 1 }}>{t(pasteHint === 'copied' ? 'confirmPasteHint' : 'confirmDownloadHint')}</Alert>}
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{t(info.autoSend ? 'confirmHintAuto' : 'confirmHintManual')}</Typography>
+            <Box sx={{ whiteSpace: 'pre-line', fontSize: 13, p: 1.25, mb: 1, borderRadius: 1, bgcolor: 'action.hover' }}>{info.message}</Box>
             <List dense disablePadding>
-              {recipients.map((r) => (
-                <ListItem key={r.key} disableGutters sx={{ gap: 1 }}>
-                  <ListItemText
-                    primary={r.name}
-                    secondary={`${t(`confirmRole${r.role}`, r.role)} · ${r.phone ?? t('confirmNoPhone')}`}
-                  />
-                  {!onPhone && (
-                    <Button
-                      size="small"
-                      variant={isSent(r.key) ? 'outlined' : 'contained'}
-                      color="success"
-                      startIcon={isSent(r.key) ? <CheckIcon /> : <WhatsAppIcon />}
-                      disabled={!r.phone || !file}
-                      onClick={() => { void sendOne(r); }}
-                    >
-                      {isSent(r.key) ? t('confirmSent') : t('confirmSend')}
-                    </Button>
-                  )}
-                  {!onPhone && r.role === 'OTHER' && (
-                    <IconButton size="small" onClick={() => removePerson(r.key)} title={t('confirmRemove')}><CloseIcon fontSize="small" /></IconButton>
-                  )}
-                </ListItem>
-              ))}
+              {recipients.map((r) => {
+                const sentNow = wasSent(r.key);
+                const problem = failed[`${current}|${r.key}`];
+                return (
+                  <ListItem
+                    key={r.key}
+                    disableGutters
+                    disablePadding
+                    secondaryAction={
+                      !info.autoSend ? (
+                        <Button size="small" color="success" variant={sentNow ? 'outlined' : 'contained'} disabled={!r.phone}
+                          startIcon={sentNow ? <CheckIcon /> : <WhatsAppIcon />} onClick={() => openChat(r)}>
+                          {sentNow ? t('confirmSent') : t('confirmSend')}
+                        </Button>
+                      ) : r.role === 'OTHER' ? (
+                        <IconButton size="small" onClick={() => removePerson(r.key)} title={t('confirmRemove')}><CloseIcon fontSize="small" /></IconButton>
+                      ) : r.role === 'LEAD' ? (
+                        <Chip size="small" color="success" variant="outlined" label={t('confirmAutoSent')} />
+                      ) : sentNow ? (
+                        <Chip size="small" color="success" icon={<CheckIcon />} label={t('confirmSent')} />
+                      ) : undefined
+                    }
+                  >
+                    <ListItemButton dense disabled={!r.phone || sentNow || !info.autoSend || r.role === 'LEAD'} onClick={() => toggle(r.key)}>
+                      {info.autoSend && (
+                        <ListItemIcon sx={{ minWidth: 36 }}>
+                          <Checkbox edge="start" size="small" checked={chosen.has(r.key) || sentNow || r.role === 'LEAD'} disabled={!r.phone || sentNow || r.role === 'LEAD'} tabIndex={-1} disableRipple />
+                        </ListItemIcon>
+                      )}
+                      <ListItemText
+                        primary={r.name}
+                        secondary={problem ?? `${t(`confirmRole${r.role}`, r.role)} · ${r.phone ?? t('confirmNoPhone')}`}
+                        secondaryTypographyProps={{ color: problem ? 'error' : undefined }}
+                      />
+                    </ListItemButton>
+                  </ListItem>
+                );
+              })}
             </List>
-            {onPhone ? (
-              <Button
-                fullWidth
-                variant="contained"
-                color="success"
-                sx={{ mt: 1 }}
-                startIcon={isSent('all') ? <CheckIcon /> : <WhatsAppIcon />}
-                onClick={() => { void sendToAll(); }}
-              >
-                {t('confirmSendAll')}
-              </Button>
-            ) : (
-              <Box component="form" sx={{ display: 'flex', gap: 1, mt: 1.5, flexWrap: 'wrap' }} onSubmit={(e) => { e.preventDefault(); addPerson(); }}>
-                <TextField size="small" label={t('confirmPersonName')} value={name} onChange={(e) => setName(e.target.value)} sx={{ flex: 1, minWidth: 110 }} />
-                <TextField size="small" label={t('confirmPersonPhone')} value={phone} onChange={(e) => setPhone(e.target.value)} inputProps={{ inputMode: 'tel' }} sx={{ flex: 1, minWidth: 110 }} />
-                <Button type="submit" size="small" disabled={!name.trim() || (dialNumber(phone)?.length ?? 0) < 11}>{t('confirmAddPerson')}</Button>
-              </Box>
-            )}
-            {info.vendorPhone && (
-              <Button size="small" startIcon={<SmsIcon />} sx={{ mt: 1 }} onClick={sendSms}>{t('confirmSmsVendor')}</Button>
-            )}
+            <Box component="form" sx={{ display: 'flex', gap: 1, mt: 1.5, flexWrap: 'wrap' }} onSubmit={(e) => { e.preventDefault(); addPerson(); }}>
+              <TextField size="small" label={t('confirmPersonName')} value={name} onChange={(e) => setName(e.target.value)} sx={{ flex: 1, minWidth: 110 }} />
+              <TextField size="small" label={t('confirmPersonPhone')} value={phone} onChange={(e) => setPhone(e.target.value)} inputProps={{ inputMode: 'tel' }} sx={{ flex: 1, minWidth: 110 }} />
+              <Button type="submit" size="small" disabled={!name.trim() || (dialNumber(phone)?.length ?? 0) < 11}>{t('confirmAddPerson')}</Button>
+            </Box>
           </>
         )}
       </DialogContent>
       <DialogActions>
         <Button onClick={close}>{t('confirmClose')}</Button>
+        {info?.autoSend && (
+          <Button
+            variant="contained"
+            color="success"
+            startIcon={sending ? <CircularProgress size={16} color="inherit" /> : <SendIcon />}
+            disabled={sending || waiting === 0}
+            onClick={() => { void send(); }}
+          >
+            {t('confirmSendSelected', { count: waiting })}
+          </Button>
+        )}
       </DialogActions>
     </ResponsiveDialog>
   );
