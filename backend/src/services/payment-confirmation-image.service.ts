@@ -33,7 +33,10 @@ export async function paymentConfirmationPng(d: PaymentConfirmationData): Promis
   const rows: Array<[string, string[]]> = [
     ['Paid to', [d.vendorCode ? `${d.vendorName} (${d.vendorCode})` : d.vendorName]],
   ];
+  if (d.vendorPhone) rows.push(['Vendor phone', [d.vendorPhone]]);
+  if (d.vendorAccountHolder) rows.push(['Account holder', wrap(d.vendorAccountHolder, 40, 2)]);
   if (account) rows.push(['Bank account', [account]]);
+  if (d.vendorIfsc) rows.push(['IFSC', [d.vendorIfsc]]);
   if (materialLines.length) rows.push(['For', materialLines]);
   if (d.poNumber) rows.push(['PO', [d.poNumber]]);
   if (d.invoiceCode) rows.push(['Invoice', [d.invoiceCode]]);
@@ -64,7 +67,7 @@ export async function paymentConfirmationPng(d: PaymentConfirmationData): Promis
   <text x="70" y="262" font-size="56" font-weight="bold" fill="#263238">${esc(amount)}</text>
   ${body}
   <rect x="40" y="${H - 54}" width="${W - 80}" height="2" fill="#B0BEC5"/>
-  <text x="50" y="${H - 20}" font-size="18" fill="#78909C">Please do not raise another PO for this payment.</text>
+  <text x="50" y="${H - 20}" font-size="18" fill="#78909C">This is a system-generated payment confirmation.</text>
 </svg>`;
   return sharp(Buffer.from(svg)).png().toBuffer();
 }

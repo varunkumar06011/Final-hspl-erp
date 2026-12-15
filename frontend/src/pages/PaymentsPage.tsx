@@ -46,7 +46,7 @@ import {
   Link as LinkIcon,
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import VoucherPaymentDialog, { type VoucherPaymentDraft } from '../components/payments/VoucherPaymentDialog';
 import { useAuthStore } from '../stores/authStore';
 import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE } from '@hospital-erp/shared';
@@ -62,6 +62,7 @@ import { useActiveRecordSetter } from '../hooks/useActiveRecord';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import { shareOnWhatsApp, buildPaymentShareMessage } from '../utils/whatsappShare';
 import PaymentConfirmShare from '../components/PaymentConfirmShare';
+import PaymentConfirmDialog from '../components/PaymentConfirmDialog';
 import CommentsButton from '../components/CommentsButton';
 import { LinkedFilesButton } from '../components/LinkedFiles';
 
@@ -222,6 +223,13 @@ export default function PaymentsPage() {
   // Status changes show on the list at once and are undone if the server refuses.
   const { apply, undo, restore } = useOptimistic();
   const navigate = useNavigate();
+  // Payments just marked paid: the "send confirmation" window opens for them by itself.
+  const location = useLocation();
+  const [justPaid, setJustPaid] = useState<string[]>(() => (location.state as { justPaid?: string[] } | null)?.justPaid ?? []);
+  useEffect(() => {
+    // Handed over by the Vouchers page; dropped from history so a reload does not reopen the window.
+    if (location.state) navigate(location.pathname + location.search, { replace: true, state: null });
+  }, []);
 
   // Expense form state
   const [expenseForm, setExpenseForm] = useState<Record<string, unknown>>({});
@@ -445,6 +453,7 @@ export default function PaymentsPage() {
       queryClient.invalidateQueries({ queryKey: ['/payments'] });
       queryClient.invalidateQueries({ queryKey: ['/invoices'] });
       queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
+      if (linkVoucherRow) setJustPaid([linkVoucherRow.id]);
       setLinkVoucherRow(null);
       setSelectedVoucherId('');
       setSuccessMsg('Marked as paid — linked to the existing voucher.');
@@ -518,6 +527,7 @@ export default function PaymentsPage() {
       queryClient.invalidateQueries({ queryKey: ['/payments'] });
       queryClient.invalidateQueries({ queryKey: ['/invoices'] });
       queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
+      setJustPaid(multiRequestIds);
       closeMultiLink();
       setSuccessMsg(tr('multiLinkDone'));
       setTimeout(() => setSuccessMsg(''), 3000);
@@ -824,8 +834,7 @@ export default function PaymentsPage() {
                           {row.status === PaymentStatus.APPROVED || row.status === PaymentStatus.PAID ? (
                             <PaymentConfirmShare
                               paymentId={row.id}
-                              onError={setError}
-                              onShared={({ status }) => { if (status === PaymentStatus.APPROVED && row.payments.length === 0 && row.type !== VOUCHER_PAYMENT_TYPE) setVoucherPromptRow(row); }}
+                                              onShared={({ status }) => { if (status === PaymentStatus.APPROVED && row.payments.length === 0 && row.type !== VOUCHER_PAYMENT_TYPE) setVoucherPromptRow(row); }}
                             />
                           ) : (
                             <IconButton size="small" sx={{ color: '#25D366' }} onClick={() => shareOnWhatsApp(buildPaymentShareMessage({ paymentCode: row.paymentCode, requestNumber: row.requestNumber, vendorName: row.vendor?.name, amount: Number(row.amount), status: row.status, type: row.type, description: row.description ?? undefined }))} title={tr('shareOnWhatsapp')}><WhatsAppIcon fontSize="small" /></IconButton>
@@ -1596,14 +1605,17 @@ export default function PaymentsPage() {
         <VoucherPaymentDialog
           draft={voucherPay === 'new' ? null : (voucherPay as VoucherPaymentDraft)}
           onClose={() => setVoucherPay(null)}
-          onDone={(message) => {
+          onDone={(message, paidId) => {
             setVoucherPay(null);
+            if (paidId) setJustPaid([paidId]);
             setTab(2);
             setSuccessMsg(message);
             setTimeout(() => setSuccessMsg(''), 5000);
           }}
         />
       )}
+
+      {justPaid.length > 0 && <PaymentConfirmDialog paymentIds={justPaid} onClose={() => setJustPaid([])} />}
 
       <ResponsiveDialog open={reverseRow !== null} onClose={() => setReverseRow(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{tr('vpReverseTitle', { code: reverseRow?.paymentCode })}</DialogTitle>

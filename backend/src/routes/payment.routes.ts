@@ -1333,6 +1333,7 @@ async function loadConfirmation(projectId: string, id: string) {
       vendor: {
         select: {
           name: true, vendorCode: true, phone: true, contactPersonPhone: true, bankName: true, bankAccountNumber: true,
+          accountHolderName: true, ifscCode: true,
           bankAccounts: { where: { isPrimary: true, deletedAt: null }, select: { updatedAt: true } },
         },
       },
@@ -1356,16 +1357,19 @@ async function loadConfirmation(projectId: string, id: string) {
   const materials = [...new Set((po?.items ?? []).map((i) => (i.specification ? `${i.materialName} - ${i.specification}` : i.materialName)))];
   // The account the money went to: the one chosen on the request, else the vendor's primary account.
   const payeeMpr = po?.mprId
-    ? await prisma.materialPurchaseRequest.findUnique({ where: { id: po.mprId }, select: { paymentBankAccount: { select: { bankName: true, accountNumber: true, updatedAt: true } } } })
+    ? await prisma.materialPurchaseRequest.findUnique({ where: { id: po.mprId }, select: { paymentBankAccount: { select: { bankName: true, accountNumber: true, accountHolderName: true, ifscCode: true, updatedAt: true } } } })
     : null;
   // The frozen details win. Without them (older payments) the account on file is shown only if it
   // has not changed since the money was sent.
-  const frozen = (p?.payeeSnapshot ?? pr.payeeSnapshot) as { bankName: string | null; accountNumber: string } | null | undefined;
+  const frozen = (p?.payeeSnapshot ?? pr.payeeSnapshot) as
+    | { bankName: string | null; accountNumber: string; accountHolderName?: string | null; ifscCode?: string | null }
+    | null
+    | undefined;
   const live = payeeMpr?.paymentBankAccount ?? (pr.vendor
-    ? { bankName: pr.vendor.bankName, accountNumber: pr.vendor.bankAccountNumber, updatedAt: pr.vendor.bankAccounts?.[0]?.updatedAt }
+    ? { bankName: pr.vendor.bankName, accountNumber: pr.vendor.bankAccountNumber, accountHolderName: pr.vendor.accountHolderName, ifscCode: pr.vendor.ifscCode, updatedAt: pr.vendor.bankAccounts?.[0]?.updatedAt }
     : null);
   const changedSince = !!p && !!live?.updatedAt && live.updatedAt > p.createdAt;
-  const payee = frozen ?? (live && !changedSince ? live : { bankName: null, accountNumber: null });
+  const payee = frozen ?? (live && !changedSince ? live : { bankName: null, accountNumber: null, accountHolderName: null, ifscCode: null });
   const account = payee.accountNumber ? String(payee.accountNumber).replace(/\s/g, '') : null;
   return {
     pr,
@@ -1383,6 +1387,9 @@ async function loadConfirmation(projectId: string, id: string) {
       suppliedOn: pr.invoice?.date ?? po?.date ?? null,
       vendorBank: payee.bankName ?? null,
       vendorAccountLast4: account && account.length >= 4 ? account.slice(-4) : null,
+      vendorAccountHolder: payee.accountHolderName ?? null,
+      vendorIfsc: payee.ifscCode ?? null,
+      vendorPhone: pr.vendor?.phone ?? pr.vendor?.contactPersonPhone ?? null,
       mode: p?.mode ?? pr.paymentMode ?? null,
       reference: p?.reference ?? pr.chequeNumber ?? null,
       account: p?.bankAccount?.accountName ?? p?.cashAccount?.name ?? null,
@@ -1416,13 +1423,12 @@ router.get(
       // Who hears "payment done": the vendor, the Project Head, the Head of Construction and
       // Avinash (supervisor), so nobody raises another PO for what is already paid.
       const recipients = [
-        { key: 'vendor', role: 'VENDOR', name: loaded.data.vendorName, phone: loaded.pr.vendor?.phone ?? loaded.pr.vendor?.contactPersonPhone ?? null },
+        { key: 'vendor', role: 'VENDOR', name: loaded.data.vendorName, phone: loaded.data.vendorPhone },
         ...staff.map((u) => ({ key: `${u.role}:${u.name}`, role: u.role as string, name: u.name, phone: u.phone as string | null })),
       ];
       res.json({
         ...loaded.data,
         status: loaded.pr.status,
-        vendorPhone: loaded.pr.vendor?.phone ?? loaded.pr.vendor?.contactPersonPhone ?? null,
         headName: head?.name ?? null,
         headPhone: head?.phone ?? null,
         recipients,

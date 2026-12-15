@@ -356,7 +356,8 @@ export default function VouchersPage() {
         if (!linkedPaymentRequest) return;
         queryClient.invalidateQueries({ queryKey: ['/payments'] });
         setLinkedPaymentRequest(null);
-        navigate('/payments');
+        // The request is now PAID: the Payments page opens the "send confirmation" window for it.
+        navigate('/payments', { state: { justPaid: [linkedPaymentRequest.id] } });
       };
       // Upload proof attachment if one was selected (non-blocking — voucher is already saved)
       if (pendingProofFile && data.voucherId) {
