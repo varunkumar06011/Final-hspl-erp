@@ -138,6 +138,7 @@ model Project {
   phases                   Phase[]
   photos                   SitePhoto[]
   progressPhotos           ProgressPhoto[]
+  progressStages           ProgressStage[]
   progressAiPhotos         ProgressAiPhoto[]
   issues                   Issue[]
   workTasks                WorkTask[]
@@ -1278,12 +1279,59 @@ model ProgressPhoto {
   tag        String   @default("DURING") // PhotoTag enum
   uploadedBy String   @db.Uuid
   createdAt  DateTime @default(now())
+  // Filed by hand under a building stage and one of its work items; both null = not sorted yet.
+  stageId    String?  @db.Uuid
+  itemId     String?  @db.Uuid
+  // How the photo got its place: DESCRIPTION (matched from the words the uploader wrote) or MANUAL (a person; never moved automatically).
+  fileSource String?
 
-  project        Project @relation(fields: [projectId], references: [id])
-  uploadedByUser User    @relation("ProgressPhotoUploadedBy", fields: [uploadedBy], references: [id])
+  project        Project        @relation(fields: [projectId], references: [id])
+  uploadedByUser User           @relation("ProgressPhotoUploadedBy", fields: [uploadedBy], references: [id])
+  stage          ProgressStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  item           ProgressItem?  @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
   @@index([projectId, takenAt])
+  @@index([projectId, stageId])
+  @@index([itemId])
   @@map("progress_photos")
+}
+
+// A part of the building (Cellar, Ground floor, 1st floor...). Seeded from DEFAULT_PROGRESS_STAGES on first use.
+model ProgressStage {
+  id        String   @id @default(uuid()) @db.Uuid
+  projectId String   @db.Uuid
+  name      String
+  sortOrder Int      @default(0)
+  weight    Int      @default(1) // share of the whole building in the overall percentage
+  createdAt DateTime @default(now())
+
+  project Project         @relation(fields: [projectId], references: [id])
+  items   ProgressItem[]
+  photos  ProgressPhoto[]
+
+  @@unique([projectId, name])
+  @@index([projectId, sortOrder])
+  @@map("progress_stages")
+}
+
+// A kind of work inside a stage (Columns / pillars, Slab...). Its status drives the stage percentage.
+model ProgressItem {
+  id        String    @id @default(uuid()) @db.Uuid
+  stageId   String    @db.Uuid
+  name      String
+  sortOrder Int       @default(0)
+  weight    Int       @default(1)
+  status    String    @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | DONE
+  statusBy  String?   @db.Uuid
+  statusAt  DateTime?
+  createdAt DateTime  @default(now())
+
+  stage  ProgressStage   @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  photos ProgressPhoto[]
+
+  @@unique([stageId, name])
+  @@index([stageId, sortOrder])
+  @@map("progress_items")
 }
 
 // Photos given to the Construction Progress AI, which looks at them itself.

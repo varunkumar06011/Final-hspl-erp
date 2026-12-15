@@ -1157,8 +1157,13 @@ export const updatePhotoSchema = z.object({
     takenAt: dateStr.optional(),
   }),
 });
+// Construction Progress photos: the words are optional (they are filed under a stage instead).
+export const updateProgressPhotoSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: z.object({ caption: z.string().trim().max(500).optional(), takenAt: dateStr.optional() }),
+});
 export const listPhotosSchema = z.object({
-  query: pagination.extend({ phaseId: uuid.optional(), tag: z.nativeEnum(PhotoTag).optional() }),
+  query: pagination.extend({ phaseId: uuid.optional(), tag: z.nativeEnum(PhotoTag).optional(), stageId: uuid.optional(), itemId: uuid.optional(), unsorted: z.enum(['true']).optional() }),
 });
 
 // ═══ Issues ═══

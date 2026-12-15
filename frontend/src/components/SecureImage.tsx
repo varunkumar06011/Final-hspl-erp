@@ -6,17 +6,19 @@ interface SecureImageProps {
   route: string;
   id: string;
   alt: string;
+  /** Endpoint after the id: 'file' (default) or e.g. 'thumb'. */
+  variant?: string;
   sx?: SxProps<Theme>;
 }
 
 /** Renders an <img> that fetches from an authenticated GET /:id/file endpoint. */
-export function SecureImage({ route, id, alt, sx }: SecureImageProps) {
+export function SecureImage({ route, id, alt, variant, sx }: SecureImageProps) {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
-    fetchFileUrl(route, id)
+    fetchFileUrl(route, id, variant)
       .then((u) => {
         if (!active) {
           window.URL.revokeObjectURL(u);
@@ -30,7 +32,7 @@ export function SecureImage({ route, id, alt, sx }: SecureImageProps) {
       active = false;
       if (objectUrl) window.URL.revokeObjectURL(objectUrl);
     };
-  }, [route, id]);
+  }, [route, id, variant]);
 
   if (!url) {
     return <Box sx={{ width: 60, height: 60, bgcolor: 'grey.200', borderRadius: 1, ...sx }} />;

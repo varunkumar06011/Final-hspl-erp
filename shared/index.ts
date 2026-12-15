@@ -10,3 +10,6 @@ export * from './catalog.js';
 export * from './hours.js';
 export * from './payment-match.js';
 export * from './assets.js';
+export * from './progress-stages.js';
+export * from './progress-match.js';
+export * from './progress-template.js';

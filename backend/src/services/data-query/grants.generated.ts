@@ -356,7 +356,9 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "poItemId",
     "materialName",
     "itemId",
-    "specification", "recordedName", "recordedSpecification",
+    "specification",
+    "recordedName",
+    "recordedSpecification",
     "unit",
     "deliveredQty",
     "acceptedQty",
@@ -623,8 +625,8 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "createdAt",
     "updatedAt",
     "deletedAt",
-    "approvalWorkflowId",
-    "vendorBankAccountId"
+    "vendorBankAccountId",
+    "approvalWorkflowId"
   ],
   "PaymentSheetNarration": [
     "id",
@@ -696,12 +698,32 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "poId",
     "materialName",
     "itemId",
-    "specification", "recordedName", "recordedSpecification",
+    "specification",
+    "recordedName",
+    "recordedSpecification",
     "quantity",
     "unit",
     "unitPrice",
     "amount",
     "gstRate",
+    "createdAt"
+  ],
+  "ProgressItem": [
+    "id",
+    "stageId",
+    "name",
+    "sortOrder",
+    "weight",
+    "status",
+    "statusBy",
+    "statusAt",
+    "createdAt"
+  ],
+  "ProgressStage": [
+    "id",
+    "name",
+    "sortOrder",
+    "weight",
     "createdAt"
   ],
   "PurchaseOrder": [
@@ -756,7 +778,9 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "quotationId",
     "materialName",
     "itemId",
-    "specification", "recordedName", "recordedSpecification",
+    "specification",
+    "recordedName",
+    "recordedSpecification",
     "quantity",
     "unit",
     "unitPrice",

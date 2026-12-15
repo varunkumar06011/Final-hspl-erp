@@ -54,7 +54,8 @@ import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import CameraCapture from './CameraCapture';
 import MikoActivityDialog from './MikoActivityDialog';
-import ProgressUpload from './ProgressUpload';
+import ProgressUploadDialog from './ProgressUploadDialog';
+import type { StagesData } from '../utils/progressStages';
 import { useAuthStore } from '../stores/authStore';
 import { moduleSwitchedOff } from '../utils/moduleAccess';
 import { Permission, hasPermission } from '@hospital-erp/shared';
@@ -331,6 +332,11 @@ export default function AssistantDrawer({ open, onClose }: Props) {
   const canUploadProgress =
     !!user && hasPermission(user.role, Permission.UPLOAD_PHOTOS, user.extraPermissions) && !moduleSwitchedOff(user, 'constructionProgress');
   const [progressUpload, setProgressUpload] = useState(false);
+  const { data: progressStages } = useQuery({
+    queryKey: ['/progress-stages'],
+    queryFn: async () => (await api.get('/progress-stages')).data as StagesData,
+    enabled: open && progressUpload,
+  });
 
   const { data: flowData } = useQuery<{ simple: boolean; flows: FlowOption[] }>({
     queryKey: ['assistant-flows'],
@@ -1021,10 +1027,11 @@ export default function AssistantDrawer({ open, onClose }: Props) {
   return (
     <>
     {canUploadProgress && (
-      <ProgressUpload
+      <ProgressUploadDialog
         open={open && progressUpload}
         onClose={() => setProgressUpload(false)}
-        onUploaded={(count) => {
+        stages={progressStages?.stages ?? []}
+        onQueued={(count) => {
           addMsg({ role: 'assistant', text: t('progressSaved', { count }), tables: [], pending: [], ask: null, document: null });
           addMsg({ role: 'menu' });
         }}
