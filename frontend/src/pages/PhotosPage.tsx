@@ -36,7 +36,7 @@ import { PhotoTag } from '@hospital-erp/shared';
 import { enumLabel } from '../utils/enumOptions';
 import { enumToOptions, formatDate, STATUS_COLORS } from '../utils/enumOptions';
 import api, { extractErrorMessage } from '../config/api';
-import { indiaDay } from '../utils/constructionProgress';
+import { indiaDay } from '../utils/indiaDay';
 
 /** One batch shares a description and a date; more than this is better split by day. */
 const MAX_PHOTOS = 20;

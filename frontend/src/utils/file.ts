@@ -34,8 +34,8 @@ export async function saveBlobAs(blob: Blob, fileName: string): Promise<void> {
  * Fetch a file as a blob URL (for use in <img> / <iframe> etc).
  * Caller must revoke the URL when done.
  */
-export async function fetchFileUrl(route: string, id: string): Promise<string> {
-  const res = await api.get(`/${route}/${id}/file`, { responseType: 'blob' });
+export async function fetchFileUrl(route: string, id: string, variant = 'file'): Promise<string> {
+  const res = await api.get(`/${route}/${id}/${variant}`, { responseType: 'blob' });
   return window.URL.createObjectURL(res.data);
 }
 
