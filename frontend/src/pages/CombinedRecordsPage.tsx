@@ -215,7 +215,16 @@ export default function CombinedRecordsPage() {
                   <Box sx={{ flex: 1 }} />
                   {r.paymentStatus ? (
                     <Tooltip title={t(`paymentStatus.${r.paymentStatus}`)}>
-                      <Typography fontWeight={700} sx={{ color: (th) => PAYMENT_COLORS[r.paymentStatus!][th.palette.mode] }}>{formatCurrency(r.amount)}</Typography>
+                      {r.paymentStatus === 'PAID' ? (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1, py: 0.25, border: 1, borderRadius: 2, color: (th) => PAYMENT_COLORS.PAID[th.palette.mode] }}>
+                          <Typography fontWeight={700}>{formatCurrency(r.amount)}</Typography>
+                          <Box aria-hidden sx={{ display: 'flex', borderRadius: 0.5, bgcolor: 'currentcolor' }}>
+                            <CheckIcon sx={{ fontSize: 16, color: 'background.paper' }} />
+                          </Box>
+                        </Box>
+                      ) : (
+                        <Typography fontWeight={700} sx={{ color: (th) => PAYMENT_COLORS[r.paymentStatus!][th.palette.mode] }}>{formatCurrency(r.amount)}</Typography>
+                      )}
                     </Tooltip>
                   ) : (
                     <Typography fontWeight={700}>{formatCurrency(r.amount)}</Typography>
