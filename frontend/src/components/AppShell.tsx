@@ -50,6 +50,7 @@ import {
   AccountTree as CombinedRecordsIcon,
   ReceiptLong as SiteBillsIcon,
   AssignmentTurnedIn as MyWorkIcon,
+  PendingActions as PendingIcon,
   ExpandMore as ExpandMoreIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '../stores/authStore';
@@ -219,6 +220,11 @@ function navItemsFor(user: UserResponse | null): NavItem[] {
     items.splice(at, 0, item);
   }
 
+  // Supervisors also get their goods work on its own page, right under My Work.
+  if (user.role === UserRole.SUPERVISOR && canUseModule(user, 'myWork')) {
+    items.splice(items.findIndex((i) => i.path === '/my-work') + 1, 0, { label: 'Pending', icon: <PendingIcon />, path: '/pending', section: '' });
+  }
+
   if (canManageModuleAccess(user)) {
     const usersAt = items.findIndex((i) => i.path === '/users');
     items.splice(usersAt >= 0 ? usersAt + 1 : items.length, 0, MODULE_ACCESS_ITEM);
@@ -353,12 +359,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   });
 
   // Things waiting on this user, shown next to "My Work" in the sidebar.
-  const { data: myWorkCount = 0 } = useQuery<number>({
+  const { data: workCounts } = useQuery<{ all: number; pending: number }>({
     queryKey: ['/my-work', 'count'],
-    queryFn: async () => (await api.get('/my-work')).data?.needsAction?.length ?? 0,
+    queryFn: async () => {
+      const items: { action: string }[] = (await api.get('/my-work')).data?.needsAction ?? [];
+      return { all: items.length, pending: items.filter((i) => ['RECEIVE', 'INSPECT', 'POST_STOCK'].includes(i.action)).length };
+    },
     enabled: !!user && canUseModule(user, 'myWork'),
     refetchInterval: 60000,
   });
+  const myWorkCount = workCounts?.all ?? 0;
+  const pendingCount = workCounts?.pending ?? 0;
 
   // Unread comments / mentions / replies, shown next to "Comments" in the sidebar.
   const { data: unreadComments = 0 } = useQuery<number>({
@@ -564,6 +575,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   <ListItemText primary={t(`nav.${item.label}`, item.label)} primaryTypographyProps={{ fontSize: 14 }} />
                   {item.path === '/my-work' && myWorkCount > 0 && (
                     <Chip label={myWorkCount > 99 ? '99+' : myWorkCount} size="small" color="warning" sx={{ height: 20, fontWeight: 700 }} />
+                  )}
+                  {item.path === '/pending' && pendingCount > 0 && (
+                    <Chip label={pendingCount > 99 ? '99+' : pendingCount} size="small" color="warning" sx={{ height: 20, fontWeight: 700 }} />
                   )}
                   {item.path === '/chat' && unreadChat > 0 && (
                     <Chip label={unreadChat > 99 ? '99+' : unreadChat} size="small" color="error" sx={{ height: 20, fontWeight: 700 }} />
