@@ -540,8 +540,9 @@ export async function getMyWork(projectId: string, viewer: Viewer): Promise<MyWo
   if (viewer.role === UserRole.ACCOUNTS_HEAD) needsAction.push(...(await accountsHeadWork(projectId)));
 
   return {
-    needsAction: needsAction.sort(byOldest),
-    inProgress: inProgress.sort(byOldest),
+    // The Accountant reads today's work first; everyone else sees what has waited longest.
+    needsAction: needsAction.sort(viewer.role === UserRole.ACCOUNTANT ? byNewest : byOldest),
+    inProgress: inProgress.sort(byNewest),
     drafts: drafts.sort(byNewest),
     sentBack: sentBack.sort(byNewest),
     waiting: waiting.sort(byOldest),
@@ -549,6 +550,23 @@ export async function getMyWork(projectId: string, viewer: Viewer): Promise<MyWo
 }
 
 const plainItem = { paymentTerms: null, requirements: null, waitingOn: [] as string[] };
+
+/**
+ * The Accountant's My Work starts here: a purchase ordered (or a stand-alone bill or payment
+ * request entered) before this day is left out of it. Those records stay on their own pages.
+ */
+const ACCOUNTANT_WORK_FROM = new Date('2026-12-15T00:00:00+05:30');
+const since = { gte: ACCOUNTANT_WORK_FROM };
+const billSince = {
+  OR: [{ poId: null, createdAt: since }, { purchaseOrder: { createdAt: since } }],
+};
+const requestSince = {
+  OR: [
+    { poId: { not: null }, purchaseOrder: { createdAt: since } },
+    { poId: null, invoiceId: { not: null }, invoice: billSince },
+    { poId: null, invoiceId: null, createdAt: since },
+  ],
+};
 
 const STEP_KEYS = ['ADD_BILL', 'REQUEST_PAYMENT', 'PAY'] as const;
 
@@ -573,6 +591,7 @@ async function accountantWork(projectId: string): Promise<{ todo: WorkItem[]; wa
       where: {
         projectId,
         deletedAt: null,
+        createdAt: since,
         isSiteBillBatch: false, // billed at site already
         NOT: { isContract: true, grandTotal: 0 },
         AND: [EXCLUDE_PART_POS],
@@ -595,6 +614,7 @@ async function accountantWork(projectId: string): Promise<{ todo: WorkItem[]; wa
         deletedAt: null,
         verificationStatus: { in: [InvoiceVerificationStatus.PENDING, InvoiceVerificationStatus.VERIFIED] },
         paymentStatus: { not: PaymentStatus.PAID },
+        ...billSince,
       },
       orderBy: { updatedAt: 'asc' },
       take: PER_TYPE_LIMIT,
@@ -606,7 +626,7 @@ async function accountantWork(projectId: string): Promise<{ todo: WorkItem[]; wa
       },
     }),
     prisma.paymentRequest.findMany({
-      where: { projectId, deletedAt: null, status: PaymentStatus.APPROVED, payments: { none: {} } },
+      where: { projectId, deletedAt: null, status: PaymentStatus.APPROVED, payments: { none: {} }, ...requestSince },
       orderBy: { createdAt: 'asc' },
       take: PER_TYPE_LIMIT,
       include: {

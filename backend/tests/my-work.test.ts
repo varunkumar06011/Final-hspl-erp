@@ -157,6 +157,37 @@ describe('getMyWork', () => {
       expect(r.needsAction[0].steps).toEqual([{ key: 'PAY', state: 'current' }]);
     });
 
+    it('leaves out purchases and requests from before 15 Dec 2026', async () => {
+      give({});
+      await accountant();
+      const since = { gte: new Date('2026-12-15T00:00:00+05:30') };
+      const billSince = { OR: [{ poId: null, createdAt: since }, { purchaseOrder: { createdAt: since } }] };
+      expect(db.purchaseOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ createdAt: since, invoices: expect.anything() }),
+      }));
+      expect(db.vendorInvoice.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ paymentStatus: { not: 'PAID' }, ...billSince }),
+      }));
+      expect(db.paymentRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { poId: { not: null }, purchaseOrder: { createdAt: since } },
+            { poId: null, invoiceId: { not: null }, invoice: billSince },
+            { poId: null, invoiceId: null, createdAt: since },
+          ],
+        }),
+      }));
+    });
+
+    it('puts the newest work first', async () => {
+      give({ request: [
+        { ...request, id: 'old', paymentCode: 'VGH-PAY001', createdAt: daysAgo(2) },
+        { ...request, id: 'new', paymentCode: 'VGH-PAY002', createdAt: daysAgo(0) },
+      ] });
+      const r = await accountant();
+      expect(r.needsAction.map((i) => i.number)).toEqual(['VGH-PAY002', 'VGH-PAY001']);
+    });
+
     it('gives the Accounts Head the bills held for duplicate review, and no payments', async () => {
       give({ po: [po], bill: [bill()], request: [request] });
       db.billIdentity.findMany.mockResolvedValue([
