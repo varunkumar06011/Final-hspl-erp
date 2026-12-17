@@ -246,6 +246,11 @@
     "ifsc": "IFSC",
     "none": "No account details"
   },
+  "recordStatus": {
+    "INITIATED": "Initiated",
+    "PROCESSING": "Processing",
+    "PAID": "Paid"
+  },
   "paymentStatus": {
     "PAID": "Fully paid",
     "PENDING": "Payment pending verification",
