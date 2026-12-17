@@ -4,6 +4,7 @@ import {
   AccordionDetails,
   AccordionSummary,
   Alert,
+  Badge,
   Box,
   Button,
   Card,
@@ -16,11 +17,12 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material';
-import { AddAPhoto as AddPhotoIcon, ExpandMore as ExpandIcon, Photo as PhotoIcon, Tune as EditIcon } from '@mui/icons-material';
+import { AddAPhoto as AddPhotoIcon, MarkChatUnread as IntakeIcon, ExpandMore as ExpandIcon, Photo as PhotoIcon, Tune as EditIcon } from '@mui/icons-material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Permission, canManageProgress, hasPermission, overallPercent, stagePercent } from '@hospital-erp/shared';
 import { useTranslation } from 'react-i18next';
 import ProgressPhotoGrid from '../components/ProgressPhotoGrid';
+import ProgressIntakeDialog from '../components/ProgressIntakeDialog';
 import ProgressStageEditor from '../components/ProgressStageEditor';
 import ProgressUploadDialog from '../components/ProgressUploadDialog';
 import ProgressUploadStatus from '../components/ProgressUploadStatus';
@@ -50,8 +52,16 @@ export default function ConstructionProgressPage() {
   const canManage = !!user && canManageProgress(user.role, user.extraPermissions) && !moduleSwitchedOff(user, 'constructionProgress');
   const [uploadFor, setUploadFor] = useState<{ stageId: string; itemId: string } | 'any' | null>(null);
   const [editing, setEditing] = useState(false);
+  const [intakeOpen, setIntakeOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | false>(false);
   const [openItem, setOpenItem] = useState<string | null>(null);
+
+  const { data: intake } = useQuery({
+    queryKey: ['/progress-intake/summary'],
+    queryFn: async () => (await api.get('/progress-intake/summary')).data as { review: number },
+    enabled: canManage,
+    refetchInterval: 60_000,
+  });
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['/progress-stages'],
@@ -147,6 +157,11 @@ export default function ConstructionProgressPage() {
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, gap: 1, flexWrap: 'wrap' }}>
         <Typography variant="h5" fontWeight={600} sx={{ fontSize: { xs: '1.25rem', sm: '1.5rem' } }}>{t('title')}</Typography>
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          {canManage && (
+            <Badge color="warning" badgeContent={intake?.review ?? 0}>
+              <Button startIcon={<IntakeIcon />} onClick={() => setIntakeOpen(true)}>{t('intake.button')}</Button>
+            </Badge>
+          )}
           {canManage && <Button startIcon={<EditIcon />} onClick={() => setEditing(true)}>{t('editStages')}</Button>}
           {canUpload && data && <Button variant="contained" startIcon={<AddPhotoIcon />} onClick={() => setUploadFor('any')}>{t('addPhotos')}</Button>}
           <RefreshButton
@@ -253,6 +268,7 @@ export default function ConstructionProgressPage() {
           initial={uploadFor && uploadFor !== 'any' ? uploadFor : undefined}
         />
       )}
+      {canManage && <ProgressIntakeDialog open={intakeOpen} onClose={() => setIntakeOpen(false)} />}
       {canManage && <ProgressStageEditor open={editing} onClose={() => setEditing(false)} stages={stages} />}
     </Box>
   );

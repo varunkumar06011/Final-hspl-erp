@@ -139,6 +139,8 @@ model Project {
   photos                   SitePhoto[]
   progressPhotos           ProgressPhoto[]
   progressStages           ProgressStage[]
+  progressIntake           ProgressIntake[]
+  progressIntakeSettings   ProgressIntakeSettings?
   progressAiPhotos         ProgressAiPhoto[]
   issues                   Issue[]
   workTasks                WorkTask[]
@@ -1294,6 +1296,56 @@ model ProgressPhoto {
   @@index([projectId, stageId])
   @@index([itemId])
   @@map("progress_photos")
+}
+
+// Per-project switch and wiring for photos that arrive on their own (WhatsApp Cloud API, bridge, chat export).
+model ProgressIntakeSettings {
+  id                 String   @id @default(uuid()) @db.Uuid
+  projectId          String   @unique @db.Uuid
+  enabled            Boolean  @default(true)
+  // Kept photos are registered as uploaded by this person.
+  uploaderUserId     String   @db.Uuid
+  // SHA-256 of the bridge token (shown once when made); the bridge sends the token itself.
+  bridgeTokenHash    String?  @unique
+  // WhatsApp Cloud API: the business number's id, and optionally the one group to accept.
+  cloudPhoneNumberId String?  @unique
+  cloudGroupId       String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id])
+
+  @@map("progress_intake_settings")
+}
+
+// Every automatically received photo and what was decided about it. Ignored photos keep no file, only the fingerprint.
+model ProgressIntake {
+  id              String    @id @default(uuid()) @db.Uuid
+  projectId       String    @db.Uuid
+  source          String // WHATSAPP_API | BRIDGE | EXPORT
+  externalId      String?
+  sender          String?
+  caption         String?
+  takenAt         DateTime  @default(now())
+  sha256          String
+  width           Int?
+  height          Int?
+  bytes           Int?
+  verdict         String // KEPT | REVIEW | IGNORED
+  reason          String
+  detail          String?
+  imageUrl        String?
+  progressPhotoId String?   @db.Uuid
+  decidedBy       String?   @db.Uuid
+  decidedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  project Project @relation(fields: [projectId], references: [id])
+
+  @@unique([projectId, sha256])
+  @@unique([projectId, source, externalId])
+  @@index([projectId, verdict, createdAt])
+  @@map("progress_intake")
 }
 
 // A part of the building (Cellar, Ground floor, 1st floor...). Seeded from DEFAULT_PROGRESS_STAGES on first use.

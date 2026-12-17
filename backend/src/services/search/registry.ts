@@ -92,6 +92,8 @@ export const EXCLUDED_MODELS: Record<string, string> = {
   IdempotencyKey: 'request replay cache with raw response bodies',
   User: 'shared across projects; managed from the Users page',
   Document: 'general documents can be PIN-locked; their names must not leak through search',
+  ProgressIntake: 'received WhatsApp photos and decisions; managers use the Construction Progress review list',
+  ProgressIntakeSettings: 'holds intake wiring and a token hash; never searchable',
   ProgressAiPhoto: 'legacy table of the removed AI card; nothing reads it any more',
   Project: 'the tenant itself, not project data',
   PushSubscription: 'device tokens',

@@ -1,0 +1,14 @@
+{
+  "name": "erp-whatsapp-bridge",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Option B: reads photos from one WhatsApp group (as a linked device of a SPARE number) and posts them to the ERP photo intake. Unofficial: breaks WhatsApp's terms, the number can be banned.",
+  "scripts": { "start": "node index.mjs" },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.0",
+    "pino": "^9.0.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}

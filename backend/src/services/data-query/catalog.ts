@@ -26,6 +26,8 @@ export const DATA_EXCLUDED: Record<string, string> = {
   Project: 'the tenant itself; the current project is pinned by the server',
   Document: 'general documents can be PIN-locked',
   ProgressPhoto: 'Construction Progress has its own page',
+  ProgressIntake: 'raw WhatsApp intake log',
+  ProgressIntakeSettings: 'holds a token hash',
   ProgressAiPhoto: 'AI answers are for supervisors and admins only',
   PushSubscription: 'device tokens',
   AppNotification: 'per-user inbox',
