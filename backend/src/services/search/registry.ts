@@ -78,6 +78,7 @@ export const REGISTRY: Record<string, EntityRegistration> = {
   Staff: { label: 'Labour', path: byId('/labour') },
   SitePhoto: { label: 'Site Photo', path: byId('/photos'), title: ['caption'] },
   ProgressPhoto: { label: 'Progress Photo', path: byId('/construction-progress'), title: ['caption'] },
+  ProgressStage: { label: 'Progress Stage', path: byId('/construction-progress'), title: ['name'] },
 };
 
 /**
@@ -91,7 +92,7 @@ export const EXCLUDED_MODELS: Record<string, string> = {
   IdempotencyKey: 'request replay cache with raw response bodies',
   User: 'shared across projects; managed from the Users page',
   Document: 'general documents can be PIN-locked; their names must not leak through search',
-  ProgressAiPhoto: 'AI answers are for supervisors and admins only',
+  ProgressAiPhoto: 'legacy table of the removed AI card; nothing reads it any more',
   Project: 'the tenant itself, not project data',
   PushSubscription: 'device tokens',
   VendorBankAccount: 'bank account numbers are not searchable; the vendor page shows them',

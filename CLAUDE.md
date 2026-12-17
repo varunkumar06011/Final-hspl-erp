@@ -102,9 +102,14 @@ Saves should feel instant: the screen changes on click, the request runs behind 
 
 ## Construction Progress and Site Photos
 
-They share no data. Construction Progress is the site's daily update (what the supervisor used to post in a WhatsApp group): words and photos per day, grouped by month with days nobody uploaded marked (`buildMonths`, `ProgressMonths.tsx`), in its own table `progress_photos` (`/api/progress-photos`); past work is added with an earlier date of work. The upload form is `components/ProgressUpload.tsx` (opened from inside the Today card; no photo list tab); Miko's "Daily progress photos" button opens the same form (no model call, no new assistant tool).
+They share no data. Construction Progress is organised by **building stage**, not by day, and uses no AI:
 
-The AI card has its own upload (`progress_ai_photos`, `/api/progress-ai/photos`, optional description sent to the model with what it saw). On Update the model looks at each new photo once (`describePhotos`, line kept in `aiNote`) and answers from those lines; it never reads daily progress or site photos. Card and API are for Supervisors, admin roles and super admins only (`canSeeProgressAi`); `ProgressAiPhoto` is excluded from search and Miko.
+- **Stages and items** (`progress_stages`, `progress_items`, `/api/progress-stages`, `routes/progress-stage.routes.ts`): the stages of the hospital (Cellar, Ground floor, 1st floor...) with work items inside each. A project starts with **none**: a manager loads the V Grand hospital list (`VGRAND_STAGES` in `shared/progress-template.ts`, from the floor plans: Cellar + Ground + 4 floors, 14,400 sq ft each, stage weights add to 100; `POST /progress-stages/template`, only for a project with no stages) or builds their own ("Edit stages"). Supervisors, Project/Construction heads, admins and super admins (`canManageProgress`) edit stages/items/weights and set each item's status.
+- **Percentage rule** (pure, `shared/progress-stages.ts`, shown on the page): item = 0% not started / 50% in progress / 100% done; stage = weighted average of its items; whole building = weighted average of the stages (stage weight). Nothing is guessed.
+- **Photos** (`progress_photos`, `/api/progress-photos`, own table, never Site Photos): one "Add photos" upload for any number of photos at any time (no daily model). Each photo carries `stageId` / `itemId` (both null = "not sorted yet") and `fileSource`: `MANUAL` (a person chose the place at upload or with `POST /progress-photos/file`; never moved automatically) or `DESCRIPTION`. `GET /:id/thumb` is the small preview.
+- **Filing by description** (`shared/progress-match.ts`, `services/progress-match.service.ts`): a photo uploaded without a place is filed from the words the uploader wrote ("ground floor pillars cast"). The words are matched forgivingly with the project's own stage / item names: a stage needs 2/3 of its name's words (an "a / b" name is alternatives), an item inside the matched stage needs half; 1st/first/1, pillars/columns, basement/cellar, a few Telugu words, typos (`grnd flor pilars`) and shortened words count as the same word. The stage with the most matched words wins and the item is the best one inside it, else the stage only; a tie (two stages named, or a word every floor shares) or nothing close matches nothing. An item name only one stage has can pick its stage alone. Nothing matched = "not sorted". `POST /progress-photos/file-by-description` ("Sort by description") retries the unsorted photos, and creating/renaming a stage or item does it automatically. It never sets item status or percentages.
+- **Upload queue** (`utils/progressUploads.ts`, zustand, outside any page): shrinks each photo in the browser (~1600 px JPEG), 3 uploads at once, retry failed, up to 500 per batch / 30 MB each; `ProgressUploadStatus` shows progress. Miko's "Daily progress photos" button opens the same `ProgressUploadDialog`.
+- The old AI card (`/api/progress-ai`) was removed; the `progress_ai_photos` table is kept (excluded from search, Drive file refs) but nothing reads it.
 
 ## Internationalization (English / Telugu)
 
@@ -187,6 +192,13 @@ General documents (Documents → General) can be PIN-locked. The uploader sets a
 - **Old data**: `services/catalog-backfill.service.ts` runs at start-up (idempotent, only rows with no link; `CATALOG_BACKFILL=false` skips) and links old lines, carrying specs request → quotation → PO → gate pass by name order.
 - **Price check** (`POST /catalog/price-check`, `PriceFlag` / `usePriceCheck` / `LinePriceFlag`): last PO price for the same item + spec (else finalized quote, else earlier estimate), difference and %, every vendor's latest/lowest, cheapest marked. Warns only, never blocks.
 - **Service requests are numbered `<code>-SR001`** (materials keep `-MPR001`); switching type renumbers; the previous number is kept in `material_purchase_requests.legacyNumber` (searched by the MPR list).
+
+## "Payment done" WhatsApp messages
+
+Text only (no picture). `services/payment-message.service.ts` builds the wording and picks who can get it (vendor ticked by default; a one-off shop tells whoever paid for it; office payments list the Project Head only, site payments add Head of Construction and Avinash); `payment-confirmation.service.ts` loads the facts and does `autoSendPaymentDone`; `GET /payments/:id/confirmation` feeds `PaymentConfirmDialog`.
+
+- **Off until three env values exist** (`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_PAYMENT_TEMPLATE`, see `.env.example`): then the dialog shows tick-boxes + Send and `POST /payments/:id/confirmation/send` sends through the WhatsApp Cloud API with the approved template (`whatsapp-send.service.ts` documents its body). Without them each name has a button that opens the wa.me chat. No code change is needed to switch on.
+- `PAYMENT_DONE_AUTO_RECIPIENTS` (default Kaushal) are told about every PAID payment automatically; they also sit first in the dialog.
 
 ## Final checklist before inventory
 

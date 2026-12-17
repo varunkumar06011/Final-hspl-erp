@@ -14,6 +14,9 @@ export interface PaymentConfirmationData {
   suppliedOn?: Date | null;
   vendorBank?: string | null;
   vendorAccountLast4?: string | null;
+  vendorAccountHolder?: string | null;
+  vendorIfsc?: string | null;
+  vendorPhone?: string | null;
   mode?: string | null;
   reference?: string | null;
   account?: string | null;
@@ -54,6 +57,10 @@ export function streamPaymentConfirmationPdf(res: NodeJS.WritableStream, d: Paym
     ['Date', dateText],
     ['Payment type', label(d.type)],
   ];
+  if (d.vendorPhone) rows.push(['Vendor phone', d.vendorPhone]);
+  if (d.vendorAccountHolder) rows.push(['Account holder', d.vendorAccountHolder]);
+  if (d.vendorAccountLast4) rows.push(['Bank account', `${d.vendorBank ? `${d.vendorBank} ` : ''}a/c ending ${d.vendorAccountLast4}`]);
+  if (d.vendorIfsc) rows.push(['IFSC', d.vendorIfsc]);
   if (d.poNumber) rows.push(['Purchase order', d.poNumber]);
   if (d.invoiceCode) rows.push(['Invoice', d.invoiceCode]);
   if (d.mode) rows.push(['Mode', label(d.mode)]);

@@ -10,7 +10,7 @@ import {
   type BillInput,
 } from '../services/bill-registry.service';
 import { Router, Response, NextFunction } from 'express';
-import { Permission, AuditAction, PaymentStatus, UserRole, InvoiceVerificationStatus, VoucherType, PAYMENT_MATCH_TOLERANCE, splitPaidAmount } from '@hospital-erp/shared';
+import { Permission, AuditAction, PaymentStatus, InvoiceVerificationStatus, VoucherType, PAYMENT_MATCH_TOLERANCE, splitPaidAmount } from '@hospital-erp/shared';
 import {
   createPaymentRequestSchema,
   listPaymentRequestsSchema,
@@ -47,7 +47,9 @@ import { logAudit } from '../services/audit.service';
 import { generateProjectSequenceNumber } from '../services/sequence.service';
 import { notifyPaymentsMade } from '../services/payment-notify.service';
 import { streamPaymentConfirmationPdf } from '../services/payment-confirmation-pdf.service';
-import { paymentConfirmationPng } from '../services/payment-confirmation-image.service';
+import { paymentMessageText, isStaffRole } from '../services/payment-message.service';
+import { sendPaymentDone, waNumber, whatsappConfigured } from '../services/whatsapp-send.service';
+import { loadConfirmation, messageFacts, confirmationRecipients, autoSendPaymentDone } from '../services/payment-confirmation.service';
 import { getStorageService, serveFile } from '../services/storage.service';
 import { postVoucher, generateVoucherNumber } from './voucher.routes';
 import { LINK_CHECK_INCLUDE, LINKABLE_VOUCHER_TYPES, isVoucherLinked } from '../services/voucher-link.service';
@@ -1323,78 +1325,7 @@ router.get(
   }
 );
 
-// Everything the "payment done" message needs: the vendor's number for the
-// WhatsApp/SMS buttons and the Head of Construction's number (confirmations go
-// to him as well). Works for an APPROVED request (money sent, voucher still to
-// be recorded) and for a PAID one.
-async function loadConfirmation(projectId: string, id: string) {
-  const pr = await prisma.paymentRequest.findFirst({
-    where: { id, projectId, deletedAt: null },
-    include: {
-      project: { select: { name: true } },
-      vendor: {
-        select: {
-          name: true, vendorCode: true, phone: true, contactPersonPhone: true, bankName: true, bankAccountNumber: true,
-          bankAccounts: { where: { isPrimary: true, deletedAt: null }, select: { updatedAt: true } },
-        },
-      },
-      invoice: { select: { invoiceCode: true, date: true, purchaseOrder: { select: { poNumber: true, date: true, mprId: true, items: { select: { recordedName: true, recordedSpecification: true, materialName: true, specification: true } } } } } },
-      purchaseOrder: { select: { poNumber: true, date: true, mprId: true, items: { select: { recordedName: true, recordedSpecification: true, materialName: true, specification: true } } } },
-      payments: {
-        orderBy: { createdAt: 'desc' },
-        take: 1,
-        include: {
-          bankAccount: { select: { accountName: true } },
-          cashAccount: { select: { name: true } },
-          journalVoucher: { select: { jvNumber: true } },
-        },
-      },
-    },
-  });
-  if (!pr) return null;
-  if (pr.status !== PaymentStatus.APPROVED && pr.status !== PaymentStatus.PAID) return { pr, error: 'A payment confirmation is available once the request is approved' };
-  const p = pr.payments[0];
-  const po = pr.purchaseOrder ?? pr.invoice?.purchaseOrder ?? null;
-  const materials = [...new Set((po?.items ?? []).map((i) => (i.specification ? `${i.materialName} - ${i.specification}` : i.materialName)))];
-  // The account the money went to: the one chosen on the request, else the vendor's primary account.
-  const payeeMpr = po?.mprId
-    ? await prisma.materialPurchaseRequest.findUnique({ where: { id: po.mprId }, select: { paymentBankAccount: { select: { bankName: true, accountNumber: true, updatedAt: true } } } })
-    : null;
-  // The frozen details win. Without them (older payments) the account on file is shown only if it
-  // has not changed since the money was sent.
-  const frozen = (p?.payeeSnapshot ?? pr.payeeSnapshot) as { bankName: string | null; accountNumber: string } | null | undefined;
-  const live = payeeMpr?.paymentBankAccount ?? (pr.vendor
-    ? { bankName: pr.vendor.bankName, accountNumber: pr.vendor.bankAccountNumber, updatedAt: pr.vendor.bankAccounts?.[0]?.updatedAt }
-    : null);
-  const changedSince = !!p && !!live?.updatedAt && live.updatedAt > p.createdAt;
-  const payee = frozen ?? (live && !changedSince ? live : { bankName: null, accountNumber: null });
-  const account = payee.accountNumber ? String(payee.accountNumber).replace(/\s/g, '') : null;
-  return {
-    pr,
-    data: {
-      projectName: pr.project.name,
-      paymentCode: pr.paymentCode,
-      vendorName: pr.vendor?.name ?? pr.description ?? 'Payee',
-      vendorCode: pr.vendor?.vendorCode ?? null,
-      amount: Number(pr.amount),
-      type: pr.type,
-      poNumber: pr.purchaseOrder?.poNumber ?? null,
-      invoiceCode: pr.invoice?.invoiceCode ?? null,
-      description: pr.description ?? null,
-      materials,
-      suppliedOn: pr.invoice?.date ?? po?.date ?? null,
-      vendorBank: payee.bankName ?? null,
-      vendorAccountLast4: account && account.length >= 4 ? account.slice(-4) : null,
-      mode: p?.mode ?? pr.paymentMode ?? null,
-      reference: p?.reference ?? pr.chequeNumber ?? null,
-      account: p?.bankAccount?.accountName ?? p?.cashAccount?.name ?? null,
-      voucherNumber: p?.journalVoucher?.jvNumber ?? null,
-      paidOn: p?.date ?? new Date(),
-    },
-  };
-}
-
-// GET /:id/confirmation — contact numbers + facts for the payment-done message
+// GET /:id/confirmation — the message and the people it can go to (vendor ticked; heads by relevance)
 router.get(
   '/:id/confirmation',
   rbacMiddleware(Permission.VIEW_FINANCIALS),
@@ -1403,32 +1334,69 @@ router.get(
       const loaded = await loadConfirmation(requireProjectId(req), req.params.id);
       if (!loaded) { res.status(404).json({ error: 'Payment request not found' }); return; }
       if ('error' in loaded) { res.status(400).json({ error: loaded.error }); return; }
-      const staff = await prisma.user.findMany({
-        where: {
-          isActive: true,
-          OR: [
-            { role: { in: [UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION] } },
-            { role: UserRole.SUPERVISOR, name: { contains: 'avinash', mode: 'insensitive' } },
-          ],
-        },
-        select: { name: true, phone: true, role: true },
-        orderBy: { createdAt: 'asc' },
-      });
-      const head = staff.find((u) => u.role === UserRole.HEAD_OF_CONSTRUCTION);
-      // Who hears "payment done": the vendor, the Project Head, the Head of Construction and
-      // Avinash (supervisor), so nobody raises another PO for what is already paid.
-      const recipients = [
-        { key: 'vendor', role: 'VENDOR', name: loaded.data.vendorName, phone: loaded.pr.vendor?.phone ?? loaded.pr.vendor?.contactPersonPhone ?? null },
-        ...staff.map((u) => ({ key: `${u.role}:${u.name}`, role: u.role as string, name: u.name, phone: u.phone as string | null })),
-      ];
+      const facts = messageFacts(loaded.data);
+      const recipients = (await confirmationRecipients(loaded.data)).map((r) => ({
+        ...r,
+        message: paymentMessageText(facts, isStaffRole(r.role)),
+      }));
       res.json({
-        ...loaded.data,
+        paymentCode: loaded.data.paymentCode,
+        vendorName: loaded.data.vendorName,
         status: loaded.pr.status,
-        vendorPhone: loaded.pr.vendor?.phone ?? loaded.pr.vendor?.contactPersonPhone ?? null,
-        headName: head?.name ?? null,
-        headPhone: head?.phone ?? null,
+        scope: loaded.data.scope,
+        autoSend: whatsappConfigured(),
+        message: paymentMessageText(facts, false),
+        staffMessage: paymentMessageText(facts, true),
         recipients,
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /:id/confirmation/send — sends the message from the server (no WhatsApp window)
+router.post(
+  '/:id/confirmation/send',
+  rbacMiddleware(Permission.VIEW_FINANCIALS),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      if (!whatsappConfigured()) { res.status(503).json({ error: 'Automatic WhatsApp sending is not switched on yet', code: 'WHATSAPP_NOT_CONFIGURED' }); return; }
+      const projectId = requireProjectId(req);
+      const loaded = await loadConfirmation(projectId, req.params.id);
+      if (!loaded) { res.status(404).json({ error: 'Payment request not found' }); return; }
+      if ('error' in loaded) { res.status(400).json({ error: loaded.error }); return; }
+      const keys: string[] = Array.isArray(req.body?.keys) ? req.body.keys.filter((k: unknown): k is string => typeof k === 'string') : [];
+      const extra: Array<{ name: string; phone: string }> = Array.isArray(req.body?.extra)
+        ? req.body.extra.filter((e: { name?: unknown; phone?: unknown }) => typeof e?.name === 'string' && typeof e?.phone === 'string')
+        : [];
+      // Only people the server itself listed for this payment, plus numbers typed in by hand.
+      const allowed = await confirmationRecipients(loaded.data);
+      const targets = [
+        ...allowed.filter((r) => keys.includes(r.key) && r.role !== 'LEAD').map((r) => ({ key: r.key, name: r.name, phone: r.phone, staff: isStaffRole(r.role) })),
+        ...extra.slice(0, 10).map((e) => ({ key: `extra:${waNumber(e.phone) ?? e.phone}`, name: e.name, phone: e.phone, staff: true })),
+      ];
+      if (!targets.length) { res.status(400).json({ error: 'Pick at least one person' }); return; }
+      const facts = messageFacts(loaded.data);
+      const results: Array<{ key: string; name: string; ok: boolean; error?: string }> = [];
+      for (const t of targets) {
+        try {
+          if (!waNumber(t.phone)) throw new Error('No phone number saved');
+          await sendPaymentDone(t.phone as string, facts, t.staff);
+          results.push({ key: t.key, name: t.name, ok: true });
+        } catch (err) {
+          results.push({ key: t.key, name: t.name, ok: false, error: err instanceof Error ? err.message : 'Failed' });
+        }
+      }
+      await logAudit({
+        userId: req.user!.id,
+        action: AuditAction.UPDATE,
+        entityType: 'PAYMENT_REQUEST',
+        entityId: loaded.pr.id,
+        projectId,
+        newValue: { whatsappPaymentDone: results.map((r) => ({ to: r.name, ok: r.ok })) },
+      }).catch(() => undefined);
+      res.json({ results });
     } catch (error) {
       next(error);
     }
@@ -1447,25 +1415,6 @@ router.get(
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${loaded.pr.paymentCode}-payment-confirmation.pdf"`);
       streamPaymentConfirmationPdf(res as unknown as NodeJS.WritableStream, loaded.data);
-    } catch (error) {
-      next(error);
-    }
-  }
-);
-
-// GET /:id/confirmation.png — the same slip as a photo (WhatsApp shows it inline)
-router.get(
-  '/:id/confirmation.png',
-  rbacMiddleware(Permission.VIEW_FINANCIALS),
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const loaded = await loadConfirmation(requireProjectId(req), req.params.id);
-      if (!loaded) { res.status(404).json({ error: 'Payment request not found' }); return; }
-      if ('error' in loaded) { res.status(400).json({ error: loaded.error }); return; }
-      const png = await paymentConfirmationPng(loaded.data);
-      res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Content-Disposition', `inline; filename="${loaded.pr.paymentCode}-payment-confirmation.png"`);
-      res.send(png);
     } catch (error) {
       next(error);
     }
@@ -1741,6 +1690,7 @@ router.post(
         newValue: { status: PaymentStatus.PAID, paymentAmount: String(req.body.amount) },
       });
       void notifyPaymentsMade(projectId, [pr.id], req.user!.id);
+      void autoSendPaymentDone(projectId, [pr.id]);
 
       res.status(201).json(payment);
     } catch (error) {
@@ -1914,6 +1864,7 @@ router.post(
         newValue: { status: PaymentStatus.PAID, linkedVoucher: voucher.jvNumber },
       });
       void notifyPaymentsMade(projectId, [pr.id], req.user!.id);
+      void autoSendPaymentDone(projectId, [pr.id]);
 
       res.status(201).json(payment);
     } catch (error) {
@@ -2251,6 +2202,7 @@ router.post(
       }
 
       void notifyPaymentsMade(projectId, requests.map((r) => r.id), req.user!.id);
+      void autoSendPaymentDone(projectId, requests.map((r) => r.id));
       res.status(201).json({ voucher: voucher.jvNumber, payments });
     } catch (error) {
       next(error);

@@ -709,6 +709,24 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "gstRate",
     "createdAt"
   ],
+  "ProgressItem": [
+    "id",
+    "stageId",
+    "name",
+    "sortOrder",
+    "weight",
+    "status",
+    "statusBy",
+    "statusAt",
+    "createdAt"
+  ],
+  "ProgressStage": [
+    "id",
+    "name",
+    "sortOrder",
+    "weight",
+    "createdAt"
+  ],
   "PurchaseOrder": [
     "id",
     "vendorId",

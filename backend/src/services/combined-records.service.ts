@@ -247,6 +247,22 @@ const listWorkflow = {
   },
 };
 
+export type RecordStatus = 'INITIATED' | 'PROCESSING' | 'PAID';
+
+/**
+ * The one-word status of a record: Initiated until a PO is approved, Processing from then,
+ * Paid once fully paid. Null for a rejected or cancelled record.
+ */
+export function computeRecordStatus(
+  current: string,
+  pos: { status: string }[],
+  paymentStatus: RecordPaymentStatus | null,
+): RecordStatus | null {
+  if (current === 'CLOSED') return null;
+  if (paymentStatus === 'PAID') return 'PAID';
+  return pos.some((p) => APPROVED_PO.includes(p.status)) ? 'PROCESSING' : 'INITIATED';
+}
+
 /** The step this viewer may approve or reject now, or null (same rules as the approve endpoints). */
 function decidableStep(
   wf: { status: string; approvalPolicy?: string | null; steps: { stepNumber: number; approverRole: string; status: string; approverUserId: string | null }[] } | null,
@@ -469,6 +485,8 @@ export async function listCombinedRecords(projectId: string, viewer: Viewer, que
       materialCount: materials.length,
       amount: Math.round(amount * 100) / 100,
       paymentStatus,
+      // Without financial access the POs and payments are not loaded, so the status is unknown.
+      recordStatus: fin ? computeRecordStatus(stages.current, chainPos, paymentStatus) : null,
       numbers: {
         mpr: r.mpr ? { id: r.mpr.id, number: r.mpr.mprNumber, status: r.mpr.status } : null,
         quotations: r.quotations.map((q) => ({ id: q.id, number: q.quotationNumber, status: q.status })),

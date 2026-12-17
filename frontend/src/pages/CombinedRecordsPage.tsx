@@ -55,6 +55,8 @@ interface Row {
   amount: number;
   /** From the server (computePaymentStatus); null when nothing is payable yet. */
   paymentStatus?: PaymentStatus | null;
+  /** Null for rejected/cancelled records and for viewers without financial access. */
+  recordStatus?: 'INITIATED' | 'PROCESSING' | 'PAID' | null;
   numbers: {
     mpr: { id: string; number: string; status: string } | null;
     quotations: { id: string; number: string; status: string }[];
@@ -76,6 +78,8 @@ interface ListResponse {
 }
 
 type PaymentStatus = 'PAID' | 'PENDING' | 'PARTIAL' | 'UNPAID';
+
+const RECORD_STATUS_COLORS = { INITIATED: 'info', PROCESSING: 'warning', PAID: 'success' } as const;
 
 /** Total amount colour by payment status (darker shades on light backgrounds for contrast). */
 const PAYMENT_COLORS: Record<PaymentStatus, { light: string; dark: string }> = {
@@ -208,6 +212,7 @@ export default function CombinedRecordsPage() {
               <CardActionArea onClick={() => openRecord(r.type, r.id)} sx={{ p: 1.5 }}>
                 <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Typography fontWeight={700}>{r.title}</Typography>
+                  {r.recordStatus && <Chip size="small" color={RECORD_STATUS_COLORS[r.recordStatus]} label={t(`recordStatus.${r.recordStatus}`)} sx={{ fontWeight: 600 }} />}
                   {r.isSiteBills && <Chip size="small" color="secondary" label={t('siteBillsChip', { count: r.numbers.bills })} />}
                   {r.isContract && <Chip size="small" color="secondary" variant="outlined" label={t('contractChip')} />}
                   {r.requestType === 'SERVICE' && <Chip size="small" variant="outlined" label={t('typeService')} />}
@@ -215,7 +220,16 @@ export default function CombinedRecordsPage() {
                   <Box sx={{ flex: 1 }} />
                   {r.paymentStatus ? (
                     <Tooltip title={t(`paymentStatus.${r.paymentStatus}`)}>
-                      <Typography fontWeight={700} sx={{ color: (th) => PAYMENT_COLORS[r.paymentStatus!][th.palette.mode] }}>{formatCurrency(r.amount)}</Typography>
+                      {r.paymentStatus === 'PAID' ? (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1, py: 0.25, border: 1, borderRadius: 2, color: (th) => PAYMENT_COLORS.PAID[th.palette.mode] }}>
+                          <Typography fontWeight={700}>{formatCurrency(r.amount)}</Typography>
+                          <Box aria-hidden sx={{ display: 'flex', borderRadius: 0.5, bgcolor: 'currentcolor' }}>
+                            <CheckIcon sx={{ fontSize: 16, color: 'background.paper' }} />
+                          </Box>
+                        </Box>
+                      ) : (
+                        <Typography fontWeight={700} sx={{ color: (th) => PAYMENT_COLORS[r.paymentStatus!][th.palette.mode] }}>{formatCurrency(r.amount)}</Typography>
+                      )}
                     </Tooltip>
                   ) : (
                     <Typography fontWeight={700}>{formatCurrency(r.amount)}</Typography>
