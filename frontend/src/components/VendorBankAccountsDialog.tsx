@@ -18,10 +18,8 @@ import {
 import { Delete as DeleteIcon, Edit as EditIcon, Star as PrimaryIcon, StarBorder as MakePrimaryIcon } from '@mui/icons-material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BankVerificationStatus, canVerifyBankAccount, UserRole } from '@hospital-erp/shared';
 import ResponsiveDialog from './ResponsiveDialog';
 import api, { extractErrorMessage } from '../config/api';
-import { useAuthStore } from '../stores/authStore';
 import type { SavedBankAccount } from './PaymentMethodFields';
 import BankAccountFields, { accountTypeKey } from './bank/BankAccountFields';
 import BankStatusChip from './bank/BankStatusChip';
@@ -46,8 +44,6 @@ export default function VendorBankAccountsDialog({
 }) {
   const { t } = useTranslation('vendors');
   const queryClient = useQueryClient();
-  const user = useAuthStore((s) => s.user);
-  const canVerify = !!user && canVerifyBankAccount(user.role as UserRole, user.extraPermissions);
   const [draft, setDraft] = useState<BankDraft | null>(null);
   const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState('');
@@ -90,15 +86,9 @@ export default function VendorBankAccountsDialog({
     onSuccess: done,
     onError: fail,
   });
-  const verifyMutation = useMutation({
-    mutationFn: async ({ account, approve }: { account: SavedBankAccount; approve: boolean }) =>
-      (await api.post(`${base}/${account.id}/verify`, { approve, updatedAt: account.updatedAt })).data,
-    onSuccess: done,
-    onError: fail,
-  });
 
   const errors = draft ? draftErrors(draft, [...accounts.filter((a) => a.id !== draft.id).map(draftOf), draft]) : {};
-  const busy = saveMutation.isPending || primaryMutation.isPending || deleteMutation.isPending || verifyMutation.isPending;
+  const busy = saveMutation.isPending || primaryMutation.isPending || deleteMutation.isPending;
   const save = () => {
     if (!draft) return;
     if (Object.keys(errors).length) { setShowErrors(true); return; }
@@ -167,16 +157,6 @@ export default function VendorBankAccountsDialog({
                   </Stack>
                 )}
               </Stack>
-              {canVerify && a.verificationStatus === BankVerificationStatus.PENDING && (
-                <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-                  <Button size="small" variant="contained" color="success" disabled={busy} onClick={() => verifyMutation.mutate({ account: a, approve: true })}>
-                    {t('bankApprove')}
-                  </Button>
-                  <Button size="small" variant="outlined" color="error" disabled={busy} onClick={() => verifyMutation.mutate({ account: a, approve: false })}>
-                    {t('bankReject')}
-                  </Button>
-                </Stack>
-              )}
             </Box>
           ))}
 

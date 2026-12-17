@@ -1,5 +1,4 @@
 import { Prisma, VendorBankAccount } from '@prisma/client';
-import { BankVerificationStatus } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { BankAccountError } from './vendor-bank.service';
 
@@ -39,10 +38,11 @@ function toPayee(a: VendorBankAccount): Payee {
 }
 
 /**
- * The account to freeze on a bank payment to `vendorId`, or null when there is nothing to choose
- * (no vendor, or a vendor with no saved account, who is paid as before).
- *  - `accountId` chosen now: must be this vendor's, verified, and confirmed by the payer.
- *  - otherwise `confirmed` on the request earlier: still valid only while the account is unchanged.
+ * The account to freeze on a bank payment to `vendorId`, or null when none applies (no vendor, no
+ * saved account, or none chosen): such a payment goes through as it always did. Nothing blocks a
+ * payment: no approval of the account and no confirmation by the payer is needed.
+ *  - `accountId` chosen now: must belong to this vendor.
+ *  - otherwise the account already on the request, if it still exists.
  */
 export async function resolvePayee(args: {
   projectId: string;
@@ -55,29 +55,12 @@ export async function resolvePayee(args: {
   const accounts = await prisma.vendorBankAccount.findMany({
     where: { vendorId: args.vendorId, deletedAt: null, vendor: { projectId: args.projectId } },
   });
-  if (accounts.length === 0) {
-    if (args.accountId) throw new BankAccountError('The selected bank account does not belong to this vendor');
-    return null;
-  }
-
-  const id = args.accountId ?? args.earlier?.vendorBankAccountId;
-  if (!id) throw new BankAccountError("Select and confirm the vendor's bank account before paying");
-  const account = accounts.find((a) => a.id === id);
-  if (!account) {
-    throw new BankAccountError(
-      args.accountId ? 'The selected bank account does not belong to this vendor' : 'The confirmed bank account was removed. Select and confirm another',
-    );
-  }
-  if (account.verificationStatus !== BankVerificationStatus.VERIFIED) {
-    throw new BankAccountError('This bank account is waiting for verification and cannot be paid yet');
-  }
   if (args.accountId) {
-    if (!args.confirmed) throw new BankAccountError("Confirm the vendor's bank account before paying");
-  } else {
-    const seen = args.earlier?.payeeSnapshot as Partial<PayeeSnapshot> | null | undefined;
-    if (!seen || seen.accountNumber !== account.accountNumber || seen.ifscCode !== account.ifscCode) {
-      throw new BankAccountError('The bank details changed after they were confirmed. Select and confirm the account again');
-    }
+    const chosen = accounts.find((a) => a.id === args.accountId);
+    if (!chosen) throw new BankAccountError('The selected bank account does not belong to this vendor');
+    return toPayee(chosen);
   }
-  return toPayee(account);
+  const earlierId = args.earlier?.vendorBankAccountId;
+  const earlier = earlierId ? accounts.find((a) => a.id === earlierId) : undefined;
+  return earlier ? toPayee(earlier) : null;
 }

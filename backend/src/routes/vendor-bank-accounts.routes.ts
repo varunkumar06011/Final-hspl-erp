@@ -1,12 +1,10 @@
 import { Router, Response, NextFunction } from 'express';
 import {
   Permission,
-  canVerifyBankAccount,
   canViewBankNumbers,
   createVendorBankAccountSchema,
   maskAccountNumber,
   updateVendorBankAccountSchema,
-  verifyVendorBankAccountSchema,
 } from '@hospital-erp/shared';
 import { Prisma, VendorBankAccount } from '@prisma/client';
 import { prisma } from '../config/prisma';
@@ -19,7 +17,6 @@ import {
   recordBankChanges,
   removeAccount,
   updateAccount,
-  verifyAccount,
 } from '../services/vendor-bank.service';
 
 /**
@@ -28,7 +25,6 @@ import {
  *   POST   /vendors/:id/bank-accounts
  *   PATCH  /vendors/:id/bank-accounts/:accountId
  *   DELETE /vendors/:id/bank-accounts/:accountId
- *   POST   /vendors/:id/bank-accounts/:accountId/verify   (heads / admins)
  */
 const router = Router();
 
@@ -121,22 +117,6 @@ router.delete(
       account: undefined,
       change: await removeAccount(tx, vendorId, req.params.accountId, req.user!),
     })),
-);
-
-router.post(
-  '/:id/bank-accounts/:accountId/verify',
-  authMiddleware,
-  rbacMiddleware(Permission.VIEW_VENDORS),
-  validateMiddleware(verifyVendorBankAccountSchema),
-  (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    if (!canVerifyBankAccount(req.user!.role, req.user!.extraPermissions)) {
-      res.status(403).json({ error: 'Only a Project Head, Head of Construction or Admin can approve bank details' });
-      return;
-    }
-    return write(req, res, next, 200, (tx, vendorId) =>
-      verifyAccount(tx, vendorId, req.params.accountId, req.body.approve, req.body.updatedAt, req.user!),
-    );
-  },
 );
 
 export default router;

@@ -1,7 +1,6 @@
 import { Prisma, VendorBankAccount } from '@prisma/client';
-import { AuditAction, BankVerificationStatus, canVerifyBankAccount, maskAccountNumber } from '@hospital-erp/shared';
+import { AuditAction, BankVerificationStatus, maskAccountNumber } from '@hospital-erp/shared';
 import { logAudit } from './audit.service';
-import { notifyAllHeads } from './push.service';
 
 /**
  * A vendor can hold several bank accounts (VendorBankAccount). Exactly one is primary and, once
@@ -99,11 +98,9 @@ async function assertNotDuplicate(tx: Tx, vendorId: string, accountNumber: strin
   if (duplicate) throw new BankAccountError('This bank account is already saved for the vendor', 409);
 }
 
-/** A change by an approver counts as approved; anyone else's waits for one. */
+/** Bank details need no approval: every saved account counts as verified. */
 function verificationFor(actor: BankActor) {
-  return canVerifyBankAccount(actor.role, actor.extraPermissions)
-    ? { verificationStatus: BankVerificationStatus.VERIFIED, verifiedById: actor.id, verifiedAt: new Date() }
-    : { verificationStatus: BankVerificationStatus.PENDING, verifiedById: null, verifiedAt: null };
+  return { verificationStatus: BankVerificationStatus.VERIFIED, verifiedById: actor.id, verifiedAt: new Date() };
 }
 
 /** Adds an account. It becomes primary when asked to, or when the vendor has none. */
@@ -194,25 +191,6 @@ export async function removeAccount(tx: Tx, vendorId: string, accountId: string,
   return { action: AuditAction.DELETE, before: current };
 }
 
-/** Approves or rejects a new / changed account. */
-export async function verifyAccount(tx: Tx, vendorId: string, accountId: string, approve: boolean, seenUpdatedAt: string, actor: BankActor): Promise<{ account: VendorBankAccount; change: BankChange }> {
-  const current = await findAccount(tx, vendorId, accountId);
-  if (current.updatedAt.getTime() !== new Date(seenUpdatedAt).getTime()) {
-    throw new BankAccountError('This account was changed after you opened it. Review it again', 409);
-  }
-  await tx.vendorBankAccount.update({
-    where: { id: accountId },
-    data: {
-      verificationStatus: approve ? BankVerificationStatus.VERIFIED : BankVerificationStatus.REJECTED,
-      verifiedById: actor.id,
-      verifiedAt: new Date(),
-    },
-  });
-  if (current.isPrimary) await syncPrimaryMirror(tx, vendorId);
-  const account = await tx.vendorBankAccount.findUniqueOrThrow({ where: { id: accountId } });
-  return { account, change: { action: AuditAction.UPDATE, before: current, after: account, note: approve ? 'verified' : 'rejected' } };
-}
-
 // What the audit trail keeps: enough to tell accounts apart, never the full number.
 function auditView(a: VendorBankAccount) {
   return {
@@ -228,7 +206,7 @@ function auditView(a: VendorBankAccount) {
   };
 }
 
-/** Writes the audit trail and tells the approvers about anything waiting. Call after commit. */
+/** Writes the audit trail. Call after commit. */
 export async function recordBankChanges(projectId: string, vendorId: string, userId: string, changes: BankChange[]): Promise<void> {
   for (const c of changes) {
     await logAudit({
@@ -240,20 +218,6 @@ export async function recordBankChanges(projectId: string, vendorId: string, use
       ...(c.before ? { oldValue: { bankAccount: auditView(c.before) } } : {}),
       ...(c.after ? { newValue: { bankAccount: auditView(c.after), ...(c.note ? { bankAccountReview: c.note } : {}) } } : {}),
     });
-  }
-  const waiting = changes.some(
-    (c) => c.after?.verificationStatus === BankVerificationStatus.PENDING && c.before?.verificationStatus !== BankVerificationStatus.PENDING,
-  );
-  if (waiting) {
-    void Promise.resolve(
-      notifyAllHeads(projectId, {
-        entityType: 'VENDOR',
-        entityId: vendorId,
-        title: 'Vendor bank account needs approval',
-        body: 'A vendor bank account was added or changed and is waiting for verification',
-        url: '/vendors',
-      }, userId),
-    ).catch((err) => console.error(`[VendorBank] notify failed for ${vendorId}:`, err));
   }
 }
 
