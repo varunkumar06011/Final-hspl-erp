@@ -59,7 +59,8 @@ export default function PayeeAccountSelect({
   if (!vendorId) return null;
   if (isLoading) return <CircularProgress size={20} />;
   if (error) return <Alert severity="error">{extractErrorMessage(error)}</Alert>;
-  if (accounts.length === 0) return <Alert severity="warning">{t('payeeNone')}</Alert>;
+  // No saved account is fine: the payment is recorded without a payee, nothing to warn about.
+  if (accounts.length === 0) return null;
 
   const label = (a: SavedBankAccount) =>
     `${a.bankName || '—'} · ${a.accountNumber.slice(-4).padStart(8, '•')} · ${a.ifscCode}${a.isPrimary ? ` (${tm('primaryAccountTag')})` : ''}`;
