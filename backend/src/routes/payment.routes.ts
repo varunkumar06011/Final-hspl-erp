@@ -10,13 +10,14 @@ import {
   type BillInput,
 } from '../services/bill-registry.service';
 import { Router, Response, NextFunction } from 'express';
-import { Permission, AuditAction, PaymentStatus, UserRole, InvoiceVerificationStatus, VoucherType } from '@hospital-erp/shared';
+import { Permission, AuditAction, PaymentStatus, UserRole, InvoiceVerificationStatus, VoucherType, PAYMENT_MATCH_TOLERANCE, splitPaidAmount } from '@hospital-erp/shared';
 import {
   createPaymentRequestSchema,
   listPaymentRequestsSchema,
   recordPaymentSchema,
   linkPaymentVoucherSchema,
   linkPaymentVoucherMultiSchema,
+  linkPaymentVouchersSchema,
   createExpenseSchema,
   createAdvancePaymentSchema,
   updatePaymentRequestSchema,
@@ -1803,8 +1804,15 @@ router.post(
         res.status(409).json({ error: 'This voucher is already linked to a payment' });
         return;
       }
-      if (Math.abs(Number(voucher.totalDebit) - Number(pr.amount)) > 0.01) {
-        res.status(400).json({ error: `Voucher amount must equal the approved amount of ${Number(pr.amount)}` });
+      // Paise / a few rupees of round-off are fine (the accountant pays whole rupees);
+      // a request against vouchers settles specific bills, so it stays exact.
+      const linkTolerance = pr.type === VOUCHER_PAYMENT_TYPE ? 0.01 : PAYMENT_MATCH_TOLERANCE;
+      if (Math.abs(Number(voucher.totalDebit) - Number(pr.amount)) > linkTolerance) {
+        res.status(400).json({
+          error: linkTolerance > 1
+            ? `Voucher amount must be within ₹${PAYMENT_MATCH_TOLERANCE} of the approved amount of ${Number(pr.amount)}`
+            : `Voucher amount must equal the approved amount of ${Number(pr.amount)}`,
+        });
         return;
       }
 
@@ -1914,6 +1922,176 @@ router.post(
   }
 );
 
+// POST /:id/link-vouchers — settle ONE approved request with SEVERAL already-posted
+// vouchers (the same PO paid in instalments). Books are untouched: nothing is posted,
+// each voucher just gets a Payment row against the request. The vouchers must add up
+// to the approved amount within the round-off limit; the recorded rows are adjusted by
+// that difference so they sum exactly to the approved amount.
+router.post(
+  '/:id/link-vouchers',
+  idempotent,
+  rbacMiddleware(Permission.VIEW_FINANCIALS),
+  validateMiddleware(linkPaymentVouchersSchema),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      const voucherIds = [...new Set((req.body.journalVoucherIds as string[]).map(String))];
+      if (voucherIds.length < 2) {
+        res.status(400).json({ error: 'Select at least two different vouchers' });
+        return;
+      }
+
+      const pr = await prisma.paymentRequest.findFirst({
+        where: { id: req.params.id, projectId, deletedAt: null },
+        include: { payments: { select: { id: true } } },
+      });
+      if (!pr) {
+        res.status(404).json({ error: 'Payment request not found' });
+        return;
+      }
+      if (pr.type === VOUCHER_PAYMENT_TYPE) {
+        res.status(400).json({ error: `${pr.requestNumber} is a payment against vouchers; link a single voucher to it` });
+        return;
+      }
+      if (pr.status !== PaymentStatus.APPROVED) {
+        res.status(400).json({ error: `Payment request must be APPROVED. Current status: ${pr.status}` });
+        return;
+      }
+      if (pr.payments.length > 0) {
+        res.status(409).json({ error: 'Payment has already been recorded' });
+        return;
+      }
+
+      const vouchers = await prisma.journalVoucher.findMany({
+        where: { id: { in: voucherIds }, projectId, deletedAt: null },
+        include: {
+          ...LINK_CHECK_INCLUDE,
+          ledgerEntries: {
+            where: { credit: { gt: 0 } },
+            include: { ledger: { select: { linkedEntityType: true, linkedEntityId: true } } },
+          },
+        },
+      });
+      if (vouchers.length !== voucherIds.length) {
+        res.status(404).json({ error: 'One or more vouchers were not found' });
+        return;
+      }
+      const ordered = voucherIds.map((id) => vouchers.find((v) => v.id === id)!);
+
+      const accounts = new Map<string, { bankAccountId: string | null; cashAccountId: string | null }>();
+      for (const v of ordered) {
+        if (v.status !== 'POSTED') {
+          res.status(400).json({ error: `${v.jvNumber} must be POSTED. Current status: ${v.status}` });
+          return;
+        }
+        if (!LINKABLE_VOUCHER_TYPES.includes(v.voucherType as VoucherType)) {
+          res.status(400).json({ error: `${v.jvNumber}: only PAYMENT, JOURNAL or CONTRA vouchers can be linked to a payment request` });
+          return;
+        }
+        if (isVoucherLinked(v)) {
+          res.status(409).json({ error: `${v.jvNumber} is already linked to a payment` });
+          return;
+        }
+        let bankAccountId: string | null = null;
+        let cashAccountId: string | null = null;
+        for (const entry of v.ledgerEntries) {
+          if (entry.ledger.linkedEntityType === 'BANK_ACCOUNT' && entry.ledger.linkedEntityId) bankAccountId = entry.ledger.linkedEntityId;
+          if (entry.ledger.linkedEntityType === 'CASH_ACCOUNT' && entry.ledger.linkedEntityId) cashAccountId = entry.ledger.linkedEntityId;
+        }
+        if (!bankAccountId && !cashAccountId) {
+          res.status(400).json({ error: `${v.jvNumber} does not credit a bank or cash account ledger` });
+          return;
+        }
+        accounts.set(v.id, { bankAccountId, cashAccountId });
+      }
+
+      const vouchersTotal = ordered.reduce((sum, v) => sum + Number(v.totalDebit), 0);
+      const shares = splitPaidAmount(ordered.map((v) => Number(v.totalDebit)), Number(pr.amount));
+      if (!shares) {
+        res.status(400).json({
+          error: `The selected vouchers add up to ${vouchersTotal.toFixed(2)} but the approved amount is ${Number(pr.amount).toFixed(2)}. They must be within ₹${PAYMENT_MATCH_TOLERANCE} of each other.`,
+        });
+        return;
+      }
+
+      await assertRequestBillsProcessable(prisma, pr);
+
+      const payments = await prisma.$transaction(async (tx) => {
+        for (const v of ordered) {
+          await tx.$queryRaw`SELECT id FROM "journal_vouchers" WHERE id = ${v.id}::uuid FOR UPDATE`;
+        }
+        const existingLink = await tx.payment.findFirst({
+          where: { journalVoucherId: { in: voucherIds } },
+          select: { id: true },
+        });
+        if (existingLink) {
+          const err = new Error('One of these vouchers is already linked to a payment');
+          (err as Error & { status: number }).status = 409;
+          throw err;
+        }
+
+        if (pr.type === 'ADVANCE' && pr.poId) await assertAdvanceFits(tx, pr.poId, Number(pr.amount));
+        if (pr.invoiceId) {
+          await tx.$queryRaw`SELECT id FROM "vendor_invoices" WHERE id = ${pr.invoiceId}::uuid FOR UPDATE`;
+          const { outstanding } = await getInvoicePaymentSummary(pr.invoiceId, tx);
+          if (Number(pr.amount) > outstanding + 0.01) {
+            const err = new Error(`Approved amount ${Number(pr.amount)} exceeds current invoice outstanding ${outstanding.toFixed(2)}`);
+            (err as Error & { status: number }).status = 400;
+            throw err;
+          }
+        }
+
+        const claimed = await tx.paymentRequest.updateMany({
+          where: { id: pr.id, status: PaymentStatus.APPROVED },
+          data: { status: PaymentStatus.PAID },
+        });
+        if (claimed.count !== 1) {
+          throw new Error('Payment has already been recorded by another request');
+        }
+
+        const created = [];
+        for (const [i, v] of ordered.entries()) {
+          const acct = accounts.get(v.id)!;
+          created.push(
+            await tx.payment.create({
+              data: {
+                paymentRequestId: pr.id,
+                amount: shares[i],
+                mode: acct.bankAccountId ? 'BANK_TRANSFER' : 'CASH',
+                reference: v.chequeNumber ?? null,
+                bankAccountId: acct.bankAccountId,
+                cashAccountId: acct.cashAccountId,
+                budgetHeadId: pr.budgetHeadId ?? null,
+                journalVoucherId: v.id,
+                postedAt: v.postedAt ?? new Date(),
+                ...payeeCopy(acct.bankAccountId, v.payeeSnapshot ?? pr.payeeSnapshot),
+              },
+            }),
+          );
+        }
+
+        if (pr.invoiceId) await recalcInvoicePaymentStatus(pr.invoiceId, tx);
+        return created;
+      });
+
+      await logAudit({
+        userId: req.user!.id,
+        action: AuditAction.UPDATE,
+        entityType: 'PAYMENT_REQUEST',
+        entityId: pr.id,
+        projectId,
+        oldValue: { status: PaymentStatus.APPROVED },
+        newValue: { status: PaymentStatus.PAID, linkedVouchers: ordered.map((v) => v.jvNumber) },
+      });
+      void notifyPaymentsMade(projectId, [pr.id], req.user!.id);
+
+      res.status(201).json({ vouchers: ordered.map((v) => v.jvNumber), payments });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
 // POST /link-voucher-multi — settle several approved requests (e.g. 4 POs to the
 // same vendor) with ONE already-posted PAYMENT voucher. Books are untouched: no
 // voucher is posted; each request just gets a Payment row pointing at the voucher.
@@ -1984,9 +2162,9 @@ router.post(
       }
 
       const requestsTotal = requests.reduce((s, pr) => s + Number(pr.amount), 0);
-      if (Math.abs(Number(voucher.totalDebit) - requestsTotal) > 0.01) {
+      if (Math.abs(Number(voucher.totalDebit) - requestsTotal) > PAYMENT_MATCH_TOLERANCE) {
         res.status(400).json({
-          error: `The selected requests add up to ${requestsTotal.toFixed(2)} but the voucher is ${Number(voucher.totalDebit).toFixed(2)}. They must match exactly.`,
+          error: `The selected requests add up to ${requestsTotal.toFixed(2)} but the voucher is ${Number(voucher.totalDebit).toFixed(2)}. They must be within ₹${PAYMENT_MATCH_TOLERANCE} of each other.`,
         });
         return;
       }

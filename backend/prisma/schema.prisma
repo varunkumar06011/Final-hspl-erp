@@ -1659,6 +1659,7 @@ model BudgetHead {
   purchaseOrders   PurchaseOrder[]
   revisions        BudgetRevision[]
   ledgerEntries    LedgerEntry[]
+  ledgers          Ledger[]                  @relation("LedgerBudgetHead")
   bankTransactions BankTransaction[]         @relation("BankTxnBudgetHead")
   cashTransactions CashTransaction[]         @relation("CashTxnBudgetHead")
   inventoryTxns    InventoryTransaction[]
@@ -1932,17 +1933,22 @@ model Ledger {
   // credit-nature accounts have negative balances. Trial Balance shows absolute values.
   isActive         Boolean   @default(true)
   isSystem         Boolean   @default(false) // true for auto-seeded GST ledgers (Input CGST etc.) — not deletable
+  // Default budget head: a payment voucher line posted to this ledger is charged to it
+  // when the line names no head of its own.
+  budgetHeadId     String?   @db.Uuid
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   deletedAt        DateTime?
 
   project           Project            @relation(fields: [projectId], references: [id])
+  budgetHead        BudgetHead?        @relation("LedgerBudgetHead", fields: [budgetHeadId], references: [id])
   ledgerEntries     LedgerEntry[]
   poItemLedgerPosts POItemLedgerPost[]
 
   @@unique([projectId, name])
   @@index([projectId, group])
   @@index([linkedEntityType, linkedEntityId])
+  @@index([budgetHeadId])
   @@map("ledgers")
 }
 

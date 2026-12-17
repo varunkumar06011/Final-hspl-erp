@@ -680,6 +680,14 @@ export const linkPaymentVoucherSchema = z.object({
     journalVoucherId: uuid,
   }),
 });
+// Several posted vouchers that together settle ONE approved payment request
+// (the same PO paid in instalments).
+export const linkPaymentVouchersSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: z.object({
+    journalVoucherIds: z.array(uuid).min(2).max(50),
+  }),
+});
 // One posted PAYMENT voucher that settles several approved payment requests
 // (e.g. a single transfer covering four POs to the same vendor).
 export const linkPaymentVoucherMultiSchema = z.object({
@@ -1738,6 +1746,7 @@ export const createLedgerSchema = z.object({
     group: z.string().min(1, 'Group is required').max(100),
     openingBalance: money.default(0),
     isActive: z.boolean().default(true),
+    budgetHeadId: uuid.nullable().optional(),
   }),
 });
 export const updateLedgerSchema = z.object({
@@ -1746,6 +1755,7 @@ export const updateLedgerSchema = z.object({
     name: nonEmptyText(200).optional(),
     group: z.string().min(1).max(100).optional(),
     isActive: z.boolean().optional(),
+    budgetHeadId: uuid.nullable().optional(),
   }),
 });
 export const listLedgersSchema = z.object({

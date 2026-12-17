@@ -39,7 +39,7 @@ import { logAudit } from '../services/audit.service';
 import { getProjectCode } from '../services/project.service';
 import { ensureVendorLedger, findLedgerByName } from './ledger.routes';
 
-import { VOUCHER_PAYMENT_TYPE } from '@hospital-erp/shared';
+import { VOUCHER_PAYMENT_TYPE, PAYMENT_MATCH_TOLERANCE } from '@hospital-erp/shared';
 import { assertAdvanceFits, livePaymentsOnVoucher, payableVouchers, reverseVoucherPayments, voucherPaymentsOf } from '../services/voucher-settlement.service';
 
 const router = Router();
@@ -540,6 +540,7 @@ router.post(
         res.status(400).json({ error: contraError });
         return;
       }
+      applyLedgerBudgetHead(String(voucherType), entries, ledgerMap);
 
       // ── Payment-request-linked voucher ("Post to Ledgers" from Payments page) ──
       // The voucher posts normally and, in the same transaction, the payment
@@ -576,8 +577,8 @@ router.post(
           res.status(409).json({ error: 'Payment has already been recorded for this request' });
           return;
         }
-        if (Math.abs(totalDebit - Number(pr.amount)) > 0.01) {
-          res.status(400).json({ error: `Voucher amount must equal the approved amount of ${Number(pr.amount)}` });
+        if (Math.abs(totalDebit - Number(pr.amount)) > PAYMENT_MATCH_TOLERANCE) {
+          res.status(400).json({ error: `Voucher amount must be within ₹${PAYMENT_MATCH_TOLERANCE} of the approved amount of ${Number(pr.amount)}` });
           return;
         }
         // The credit entry must be a bank/cash ledger linked to a real account —
@@ -1338,6 +1339,7 @@ router.patch(
         res.status(400).json({ error: contraError });
         return;
       }
+      applyLedgerBudgetHead(voucher.voucherType, newEntries, ledgerMap);
 
       // Validate budget heads
       const budgetHeadIds = newEntries.map((e) => e.budgetHeadId).filter((id): id is string => !!id);
@@ -1931,6 +1933,23 @@ router.patch(
 // ═══════════════════════════════════════════════════════════
 // Voucher Posting Engine — core double-entry logic
 // ═══════════════════════════════════════════════════════════
+
+/**
+ * A ledger can carry a default budget head. A PAYMENT voucher whose party (first debit)
+ * line names no head of its own is charged to its ledger's head, so the accountant need
+ * not pick one on every voucher. Edits the entries in place; an explicit head always wins.
+ */
+export function applyLedgerBudgetHead(
+  voucherType: string,
+  entries: Array<{ ledgerId: string; debit: number | string; budgetHeadId?: string | null }>,
+  ledgerMap: Map<string, { budgetHeadId?: string | null }>,
+): void {
+  if (voucherType !== VoucherType.PAYMENT) return;
+  const party = entries.find((e) => Number(e.debit) > 0);
+  if (!party || party.budgetHeadId) return;
+  const inherited = ledgerMap.get(party.ledgerId)?.budgetHeadId;
+  if (inherited) party.budgetHeadId = inherited;
+}
 
 export interface PostVoucherArgs {
   projectId: string;

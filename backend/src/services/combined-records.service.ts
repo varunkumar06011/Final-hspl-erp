@@ -165,7 +165,7 @@ export type RecordPaymentStatus = 'PAID' | 'PENDING' | 'PARTIAL' | 'UNPAID';
 
 /**
  * Payment status of a record, for colouring its total amount. Null when nothing is
- * payable yet (no live PO with an amount). Paid within ₹1 (PAYMENT_MATCH_TOLERANCE,
+ * payable yet (no live PO with an amount). Paid within ₹15 (PAYMENT_MATCH_TOLERANCE,
  * compared in paise) of the payable counts as fully paid; a request still awaiting
  * approval / its voucher shows as pending; otherwise partially paid or unpaid.
  */

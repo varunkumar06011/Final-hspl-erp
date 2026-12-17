@@ -142,10 +142,10 @@
   "noUnlinkedVouchers": "No unlinked posted payment vouchers found",
   "multiPickRequests": "Approved requests covered by this voucher",
   "multiNoRequests": "No approved requests are waiting for payment",
-  "multiTotals": "Selected requests: {{selected}} — Voucher: {{voucher}}. The two must match exactly.",
+  "multiTotals": "Selected requests: {{selected}} — Voucher: {{voucher}}. The two must be within ₹{{tol}} of each other.",
   "markAllPaid": "Mark All as Paid",
   "multiLinkDone": "Marked as paid — all selected requests are linked to the voucher.",
-  "linkNote": "The payment of <b>{{v}}</b> was already posted to the ledgers. Select the posted voucher that recorded it — this request will be marked as paid without posting a new voucher (avoids double-entry).",
+  "linkNote": "The payment of <b>{{v}}</b> was already posted to the ledgers. Tick the posted voucher that recorded it — or several vouchers if it was paid in instalments. This request is marked as paid without posting a new voucher (avoids double-entry). The vouchers may differ from the approved amount by up to ₹{{tol}} (rounding).",
   "deleteQ": "Are you sure you want to delete payment request <b>{{code}}</b>?",
   "advStatusPENDING": "Not requested",
   "advStatusREQUESTED": "Awaiting approval",
@@ -206,5 +206,7 @@
   "vpReverse": "Reverse",
   "vpReverseTitle": "Reverse payment {{code}}?",
   "vpReverseNote": "The payment voucher is cancelled, {{v}} goes back to the account and the linked vouchers become outstanding again.",
-  "vpReversed": "{{code}} reversed."
+  "vpReversed": "{{code}} reversed.",
+  "linkTotals": "Selected vouchers: {{selected}} — Approved amount: {{approved}}. They must be within ₹{{tol}} of each other.",
+  "linkDone": "Marked as paid — linked to the selected voucher(s)."
 }

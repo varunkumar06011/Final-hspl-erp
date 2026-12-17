@@ -49,7 +49,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import VoucherPaymentDialog, { type VoucherPaymentDraft } from '../components/payments/VoucherPaymentDialog';
 import { useAuthStore } from '../stores/authStore';
-import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE } from '@hospital-erp/shared';
+import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE, PAYMENT_MATCH_TOLERANCE } from '@hospital-erp/shared';
 import { enumLabel, formatCurrency, formatIndianNumber, STATUS_COLORS, todayLocalDate } from '../utils/enumOptions';
 import { dateLocale } from '../i18n';
 import api, { extractErrorMessage } from '../config/api';
@@ -208,7 +208,9 @@ export default function PaymentsPage() {
   const [editForm, setEditForm] = useState<Record<string, unknown>>({});
   const [voucherPromptRow, setVoucherPromptRow] = useState<PaymentRequestRow | null>(null);
   const [linkVoucherRow, setLinkVoucherRow] = useState<PaymentRequestRow | null>(null);
-  const [selectedVoucherId, setSelectedVoucherId] = useState('');
+  // One request can be paid by several vouchers (instalments): tick them all.
+  const [selectedVoucherIds, setSelectedVoucherIds] = useState<string[]>([]);
+  const [voucherFilter, setVoucherFilter] = useState('');
   // One voucher settling several approved requests (e.g. 4 POs, one transfer)
   const [multiLinkOpen, setMultiLinkOpen] = useState(false);
   const [multiVoucherId, setMultiVoucherId] = useState('');
@@ -424,8 +426,6 @@ export default function PaymentsPage() {
         params: {
           voucherTypes: 'PAYMENT,JOURNAL,CONTRA',
           status: 'POSTED',
-          minAmount: linkVoucherRow!.amount,
-          maxAmount: linkVoucherRow!.amount,
           unlinked: 'true',
           pageSize: 100,
         },
@@ -433,22 +433,46 @@ export default function PaymentsPage() {
       return response.data;
     },
   });
-  const linkableVouchers: LinkableVoucher[] = (linkVouchersData?.data ?? []).filter(
-    (v: LinkableVoucher) => (v.payments?.length ?? 0) === 0,
-  );
+  const linkableVouchers: LinkableVoucher[] = ((linkVouchersData?.data ?? []) as LinkableVoucher[])
+    .filter((v) => (v.payments?.length ?? 0) === 0)
+    // Vouchers close to the approved amount first (within the round-off limit), then the rest.
+    .sort((a, b) => {
+      const target = Number(linkVoucherRow?.amount ?? 0);
+      const near = (v: LinkableVoucher) => (Math.abs(Number(v.totalDebit) - target) <= PAYMENT_MATCH_TOLERANCE ? 0 : 1);
+      return near(a) - near(b);
+    });
+  const voucherFilterText = voucherFilter.trim().toLowerCase();
+  const shownVouchers = voucherFilterText
+    ? linkableVouchers.filter((v) =>
+        `${v.jvNumber} ${v.description ?? ''} ${Number(v.totalDebit)}`.toLowerCase().includes(voucherFilterText) || selectedVoucherIds.includes(v.id))
+    : linkableVouchers;
+  const selectedVoucherTotal = linkableVouchers
+    .filter((v) => selectedVoucherIds.includes(v.id))
+    .reduce((sum, v) => sum + Number(v.totalDebit), 0);
+  const linkMatches =
+    selectedVoucherIds.length > 0 && Math.abs(selectedVoucherTotal - Number(linkVoucherRow?.amount ?? 0)) <= PAYMENT_MATCH_TOLERANCE;
+
+  function closeLinkVoucher() {
+    setLinkVoucherRow(null);
+    setSelectedVoucherIds([]);
+    setVoucherFilter('');
+  }
 
   const linkVoucherMutation = useMutation({
     mutationFn: async () => {
-      const response = await api.post(`/payments/${linkVoucherRow!.id}/link-voucher`, { journalVoucherId: selectedVoucherId });
+      const ids = selectedVoucherIds;
+      const response = ids.length === 1
+        ? await api.post(`/payments/${linkVoucherRow!.id}/link-voucher`, { journalVoucherId: ids[0] })
+        : await api.post(`/payments/${linkVoucherRow!.id}/link-vouchers`, { journalVoucherIds: ids });
       return response.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/payments'] });
+      queryClient.invalidateQueries({ queryKey: ['/vouchers'] });
       queryClient.invalidateQueries({ queryKey: ['/invoices'] });
       queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
-      setLinkVoucherRow(null);
-      setSelectedVoucherId('');
-      setSuccessMsg('Marked as paid — linked to the existing voucher.');
+      closeLinkVoucher();
+      setSuccessMsg(tr('linkDone'));
       setTimeout(() => setSuccessMsg(''), 3000);
     },
     onError: (err: unknown) => setError(extractErrorMessage(err)),
@@ -505,7 +529,7 @@ export default function PaymentsPage() {
   const multiSelectedTotal = multiRequests
     .filter((r) => multiRequestIds.includes(r.id))
     .reduce((s, r) => s + Number(r.amount), 0);
-  const multiMatches = !!multiVoucher && multiRequestIds.length >= 2 && Math.abs(Number(multiVoucher.totalDebit) - multiSelectedTotal) < 0.01;
+  const multiMatches = !!multiVoucher && multiRequestIds.length >= 2 && Math.abs(Number(multiVoucher.totalDebit) - multiSelectedTotal) <= PAYMENT_MATCH_TOLERANCE;
 
   const linkMultiMutation = useMutation({
     mutationFn: async () => {
@@ -846,7 +870,7 @@ export default function PaymentsPage() {
                                 </Button>
                               )}
                               <Button size="small" variant="outlined" startIcon={<LinkIcon />}
-                                onClick={() => { setLinkVoucherRow(row); setSelectedVoucherId(''); }}>
+                                onClick={() => { setLinkVoucherRow(row); setSelectedVoucherIds([]); setVoucherFilter(''); }}>
                                 {tr('linkVoucher')}
                               </Button>
                             </>
@@ -1359,41 +1383,49 @@ export default function PaymentsPage() {
       </ResponsiveDialog>
 
       {/* Link Existing Voucher Dialog — payment already posted to ledgers */}
-      <ResponsiveDialog open={!!linkVoucherRow} onClose={() => { setLinkVoucherRow(null); setSelectedVoucherId(''); }} maxWidth="sm" fullWidth>
+      <ResponsiveDialog open={!!linkVoucherRow} onClose={closeLinkVoucher} maxWidth="sm" fullWidth>
         <DialogTitle>{tr('linkTitle', { code: linkVoucherRow?.paymentCode })}</DialogTitle>
         <DialogContent>
           {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
             <Typography variant="body2" color="text.secondary">
-              <Trans t={tr} i18nKey="linkNote" values={{ v: formatCurrency(Number(linkVoucherRow?.amount ?? 0)) }} components={{ b: <strong /> }} />
+              <Trans t={tr} i18nKey="linkNote" values={{ v: formatCurrency(Number(linkVoucherRow?.amount ?? 0)), tol: PAYMENT_MATCH_TOLERANCE }} components={{ b: <strong /> }} />
             </Typography>
             {linkVouchersLoading ? (
               <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}><CircularProgress size={28} /></Box>
+            ) : linkableVouchers.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">{tr('noUnlinkedVouchers')}</Typography>
             ) : (
-              <TextField
-                select
-                label={tr('postedPaymentVoucher')}
-                value={selectedVoucherId}
-                onChange={(e) => setSelectedVoucherId(e.target.value)}
-                fullWidth
-                size="small"
-                required
-                helperText={linkableVouchers.length === 0 ? tr('noVouchers') : tr('vouchersFound', { n: linkableVouchers.length })}
-              >
-                {linkableVouchers.map((v) => (
-                  <MenuItem key={v.id} value={v.id}>
-                    {v.jvNumber} — {new Date(v.date).toLocaleDateString(dateLocale())}{v.description ? ` — ${v.description}` : ''}
-                  </MenuItem>
-                ))}
-              </TextField>
+              <>
+                <TextField size="small" fullWidth placeholder={tr('search')} value={voucherFilter} onChange={(e) => setVoucherFilter(e.target.value)} />
+                <Box sx={{ maxHeight: 280, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1, px: 1 }}>
+                  {shownVouchers.map((v) => (
+                    <FormControlLabel
+                      key={v.id}
+                      sx={{ display: 'flex', mr: 0 }}
+                      control={
+                        <Checkbox
+                          size="small"
+                          checked={selectedVoucherIds.includes(v.id)}
+                          onChange={(e) => setSelectedVoucherIds((prev) => (e.target.checked ? [...prev, v.id] : prev.filter((id) => id !== v.id)))}
+                        />
+                      }
+                      label={`${v.jvNumber} — ${formatCurrency(Number(v.totalDebit))} — ${new Date(v.date).toLocaleDateString(dateLocale())}${v.description ? ` — ${v.description}` : ''}`}
+                    />
+                  ))}
+                </Box>
+              </>
             )}
+            <Alert severity={linkMatches ? 'success' : 'info'}>
+              {tr('linkTotals', { selected: formatCurrency(selectedVoucherTotal), approved: formatCurrency(Number(linkVoucherRow?.amount ?? 0)), tol: PAYMENT_MATCH_TOLERANCE })}
+            </Alert>
           </Box>
         </DialogContent>
         <DialogActions sx={{ flexWrap: "wrap", gap: 1 }}>
-          <Button onClick={() => { setLinkVoucherRow(null); setSelectedVoucherId(''); }}>{tr('cancel')}</Button>
+          <Button onClick={closeLinkVoucher}>{tr('cancel')}</Button>
           <Button
             variant="contained"
-            disabled={!selectedVoucherId || linkVoucherMutation.isPending}
+            disabled={!linkMatches || linkVoucherMutation.isPending}
             onClick={() => { setError(''); linkVoucherMutation.mutate(); }}
           >
             {linkVoucherMutation.isPending ? <CircularProgress size={20} /> : tr('markPaid')}
@@ -1452,7 +1484,7 @@ export default function PaymentsPage() {
               </Box>
             )}
             <Alert severity={multiMatches ? 'success' : 'info'}>
-              {tr('multiTotals', { selected: formatCurrency(multiSelectedTotal), voucher: multiVoucher ? formatCurrency(Number(multiVoucher.totalDebit)) : '—' })}
+              {tr('multiTotals', { selected: formatCurrency(multiSelectedTotal), voucher: multiVoucher ? formatCurrency(Number(multiVoucher.totalDebit)) : '—', tol: PAYMENT_MATCH_TOLERANCE })}
             </Alert>
           </Box>
         </DialogContent>

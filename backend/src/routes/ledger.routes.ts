@@ -56,6 +56,7 @@ router.get(
         prisma.ledger.findMany({
           where,
           orderBy: [{ group: 'asc' }, { name: 'asc' }],
+          include: { budgetHead: { select: { id: true, slNo: true, particulars: true } } },
           skip: (Number(page) - 1) * Number(pageSize),
           take: Number(pageSize),
         }),
@@ -125,6 +126,20 @@ router.get(
   },
 );
 
+/** Checks a ledger's default budget head belongs to the project. Returns false after sending the error. */
+async function resolveBudgetHeadId(projectId: string, value: unknown, res: Response): Promise<string | null | false> {
+  if (!value) return null;
+  const head = await prisma.budgetHead.findFirst({
+    where: { id: String(value), projectId, deletedAt: null },
+    select: { id: true },
+  });
+  if (!head) {
+    res.status(400).json({ error: 'Budget head not found' });
+    return false;
+  }
+  return head.id;
+}
+
 // ── Create ledger ──
 router.post(
   '/',
@@ -134,6 +149,8 @@ router.post(
     try {
       const projectId = requireProjectId(req);
       const { name, group, openingBalance, isActive } = req.body;
+      const budgetHeadId = await resolveBudgetHeadId(projectId, req.body.budgetHeadId, res);
+      if (budgetHeadId === false) return;
 
       // Compute initial currentBalance from opening balance based on group nature.
       // Debit-nature groups: positive opening = debit balance (positive stored).
@@ -151,6 +168,7 @@ router.post(
           openingBalance: Number(openingBalance),
           currentBalance: signedOpening,
           isActive: isActive !== false,
+          budgetHeadId,
         },
       });
 
@@ -269,6 +287,11 @@ router.patch(
       if (req.body.name !== undefined) data.name = req.body.name;
       if (req.body.group !== undefined) data.group = req.body.group;
       if (req.body.isActive !== undefined) data.isActive = req.body.isActive;
+      if (req.body.budgetHeadId !== undefined) {
+        const budgetHeadId = await resolveBudgetHeadId(projectId, req.body.budgetHeadId, res);
+        if (budgetHeadId === false) return;
+        data.budgetHeadId = budgetHeadId;
+      }
 
       const updated = await prisma.ledger.update({
         where: { id: req.params.id },
@@ -281,7 +304,7 @@ router.patch(
         entityType: 'LEDGER',
         entityId: req.params.id,
         projectId,
-        oldValue: { name: existing.name, group: existing.group },
+        oldValue: { name: existing.name, group: existing.group, budgetHeadId: existing.budgetHeadId },
         newValue: data,
       });
 
