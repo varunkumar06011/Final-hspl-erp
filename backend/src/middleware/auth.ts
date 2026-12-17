@@ -16,6 +16,8 @@ import { enterSyncContext } from '../services/data-sync/context';
 import { recordCache } from '../services/perf/perfMonitor';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const SESSION_DAYS = 30;
+const SESSION_RENEW_BELOW_SECONDS = (SESSION_DAYS / 2) * 86400;
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -194,7 +196,7 @@ export async function authMiddleware(
     // JWT token (from PIN-based login) — 3-part dot-separated token
     if (idToken.split('.').length === 3) {
       try {
-        const decoded = jwt.verify(idToken, JWT_SECRET) as { userId: string; projectId?: string };
+        const decoded = jwt.verify(idToken, JWT_SECRET) as { userId: string; projectId?: string; exp?: number };
         const user = await cachedUser(`id:${decoded.userId}`, () =>
           prisma.user.findUnique({ where: { id: decoded.userId } }),
         );
@@ -211,6 +213,11 @@ export async function authMiddleware(
           return;
         }
         req.user = toRequestUser(user, await activeProjectId(decoded.projectId, user.projectId));
+        // Sliding session: a token in its last half of life is swapped for a fresh one, so people
+        // who use the app are never logged out; only someone away for the full period is.
+        if (decoded.exp && decoded.exp - Date.now() / 1000 < SESSION_RENEW_BELOW_SECONDS) {
+          res.setHeader('x-refreshed-token', jwt.sign({ userId: decoded.userId, projectId: decoded.projectId }, JWT_SECRET, { expiresIn: SESSION_DAYS * 86400 }));
+        }
         passModuleGuard(req, res, next);
         return;
       } catch {

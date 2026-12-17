@@ -9,7 +9,7 @@ import bcrypt from 'bcryptjs';
 import { isProjectUsable, resolveLoginProjectId } from '../services/project.service';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
-const JWT_EXPIRES_IN = '7d';
+const JWT_EXPIRES_IN = '30d'; // renewed on use, see authMiddleware
 const MAX_PIN_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 

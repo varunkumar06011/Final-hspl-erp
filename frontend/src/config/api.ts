@@ -36,6 +36,11 @@ api.interceptors.request.use(
 
 api.interceptors.response.use(
   (response) => {
+    // Sliding session: the server hands out a fresh token while the old one is half used up.
+    const renewed = response.headers?.['x-refreshed-token'];
+    if (typeof renewed === 'string' && renewed) {
+      try { localStorage.setItem('firebaseToken', renewed); } catch { /* storage unavailable */ }
+    }
     // Unified data sync: a successful save refreshes every screen showing related data.
     const method = (response.config?.method ?? 'get').toLowerCase();
     if (method !== 'get' && method !== 'head' && response.config?.url) {
