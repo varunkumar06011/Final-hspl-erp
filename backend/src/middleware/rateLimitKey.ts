@@ -4,7 +4,7 @@ import type { Request } from 'express';
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
 /** Requests per 15 minutes: one signed-in person, versus everything from one address. */
-export const USER_LIMIT = 1500;
+export const USER_LIMIT = 3000;
 export const IP_LIMIT = 500;
 
 /**
