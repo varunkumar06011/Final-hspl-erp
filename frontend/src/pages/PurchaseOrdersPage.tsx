@@ -74,6 +74,8 @@ import { patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optim
 import { fetchAllLedgers } from '../utils/ledgers';
 import { useAuthStore } from '../stores/authStore';
 import { useEditLock } from '../hooks/useEditLock';
+import { isPoLockedForEdit } from '../hooks/useEditAccess';
+import EditAccessGate from '../components/EditAccessGate';
 import AcknowledgementCheckbox from '../components/AcknowledgementCheckbox';
 import ApprovalActionDialog from '../components/ApprovalActionDialog';
 import CreatableSelect from '../components/CreatableSelect';
@@ -952,7 +954,9 @@ export default function PurchaseOrdersPage() {
                                 <IconButton size="small" color="warning" disabled={resubmitMutation.isPending} onClick={() => resubmitMutation.mutate(row.id)} title={t('resubmitForApproval')}><ResubmitIcon fontSize="small" /></IconButton>
                               )}
                               {!isUmbrellaContract(row) && (row.status === POStatus.PENDING_APPROVAL || row.status === POStatus.REJECTED || row.status === POStatus.APPROVED) && (
-                                <IconButton size="small" color="primary" onClick={() => setEditUnapprovedRow(row)} title={t('editPo')}><EditIcon fontSize="small" /></IconButton>
+                                <EditAccessGate entityType="PURCHASE_ORDER" entityId={row.id} entityNumber={row.poNumber} locked={isPoLockedForEdit(row)} variant="icon">
+                                  <IconButton size="small" color="primary" onClick={() => setEditUnapprovedRow(row)} title={t('editPo')}><EditIcon fontSize="small" /></IconButton>
+                                </EditAccessGate>
                               )}
                             </Box>
                           </TableCell>
@@ -1331,7 +1335,9 @@ export default function PurchaseOrdersPage() {
                                     <Button size="small" startIcon={<TimelineIcon />} onClick={() => setTrailRow(row)}>{t('trail')}</Button>
                                   )}
                                   {!isUmbrellaContract(row) && (row.status === POStatus.PENDING_APPROVAL || row.status === POStatus.REJECTED || row.status === POStatus.APPROVED) && (
-                                    <Button size="small" color="primary" startIcon={<EditIcon />} onClick={() => setEditUnapprovedRow(row)}>{t('editPo')}</Button>
+                                    <EditAccessGate entityType="PURCHASE_ORDER" entityId={row.id} entityNumber={row.poNumber} locked={isPoLockedForEdit(row)}>
+                                      <Button size="small" color="primary" startIcon={<EditIcon />} onClick={() => setEditUnapprovedRow(row)}>{t('editPo')}</Button>
+                                    </EditAccessGate>
                                   )}
                                   {(row.status === POStatus.APPROVED || row.status === POStatus.DELIVERED || row.status === POStatus.PARTIALLY_DELIVERED) && (
                                     <Button size="small" startIcon={<EditIcon />} onClick={() => { setNotesEditRow(row); setNotesEditValue(row.notes ?? ''); setReferredByEditValue(row.referredBy ?? ''); }}>{t('editDetails')}</Button>

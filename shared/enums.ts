@@ -940,6 +940,27 @@ export function canFinalizeQuotation(
 }
 
 /**
+ * Edit access. A Supervisor / Site Supervisor edits a material request or PO freely until a head has
+ * approved it. After that they ask for edit access (with a reason); an admin approves or rejects in
+ * My Work, and an approved request lets them edit that one record without a new approval round.
+ */
+export const EDIT_ACCESS_ENTITY_TYPES = ['MATERIAL_PURCHASE_REQUEST', 'PURCHASE_ORDER'] as const;
+export type EditAccessEntityType = (typeof EDIT_ACCESS_ENTITY_TYPES)[number];
+/** How long an approved edit-access request stays usable. */
+export const EDIT_ACCESS_WINDOW_HOURS = 24;
+
+/** True for the roles that must ask before changing an approved request / PO (a super admin never has to). */
+export function needsEditAccess(role: UserRole | string, extraPermissions?: readonly string[] | null): boolean {
+  if (extraPermissions?.includes('*')) return false;
+  return role === UserRole.SUPERVISOR || role === UserRole.SITE_SUPERVISOR;
+}
+
+/** Who may approve or reject an edit-access request: Admin 1, Admin 2 … and super admins. */
+export function canDecideEditAccess(role: UserRole | string, extraPermissions?: readonly string[] | null): boolean {
+  return isAdminRole(role) || !!extraPermissions?.includes('*');
+}
+
+/**
  * Who may connect Task Hub to see their ERP approvals there: the same people
  * (Project Head, Head of Construction, Admin 1, Admin 2, super admins).
  */

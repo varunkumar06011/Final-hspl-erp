@@ -3,6 +3,7 @@ import {
   POStatus,
   QuotationStatus,
   InvoiceVerificationStatus,
+  canDecideEditAccess,
   canFinalizeQuotation,
   findApprovableStep,
   isWorkflowOpenToRole,
@@ -15,6 +16,7 @@ import {
 import { prisma } from '../config/prisma';
 import { EXCLUDE_PART_POS } from './part-po.service';
 import { getInvoicePaymentSummary } from './invoice-payment.service';
+import { recordPath } from './edit-access.service';
 
 // ═══════════════════════════════════════════════════════════
 // "My Work" — one list per person of what needs them and what they started.
@@ -25,7 +27,7 @@ import { getInvoicePaymentSummary } from './invoice-payment.service';
 // decide quickly. Records are always filtered by the caller's project.
 // ═══════════════════════════════════════════════════════════
 
-export type WorkKind = 'MPR' | 'QUOTATION' | 'PO' | 'INVOICE' | 'GRN' | 'PAYMENT' | 'BILL_REVIEW';
+export type WorkKind = 'MPR' | 'QUOTATION' | 'PO' | 'INVOICE' | 'GRN' | 'PAYMENT' | 'BILL_REVIEW' | 'EDIT_ACCESS';
 /** RECEIVE: goods of an approved PO still to arrive at site; INSPECT / POST_STOCK: a goods receipt still to be checked / put into stock. */
 export type WorkAction =
   | 'APPROVE' | 'FINALIZE' | 'REVIEW' | 'SUBMIT' | 'FIX'
@@ -539,6 +541,15 @@ export async function getMyWork(projectId: string, viewer: Viewer): Promise<MyWo
   }
   if (viewer.role === UserRole.ACCOUNTS_HEAD) needsAction.push(...(await accountsHeadWork(projectId)));
 
+  // Edit access: admins decide on requests; a Supervisor sees their own still waiting.
+  // A side feature: if it ever fails, My Work still opens.
+  const editAccess = await editAccessWork(projectId, viewer).catch((err) => {
+    console.error('[MyWork] edit access failed:', err);
+    return { decide: [] as WorkItem[], waiting: [] as WorkItem[] };
+  });
+  needsAction.push(...editAccess.decide);
+  waiting.push(...editAccess.waiting);
+
   return {
     // The Accountant reads today's work first; everyone else sees what has waited longest.
     needsAction: needsAction.sort(viewer.role === UserRole.ACCOUNTANT ? byNewest : byOldest),
@@ -746,4 +757,37 @@ async function accountsHeadWork(projectId: string): Promise<WorkItem[]> {
     path: '/duplicate-bills',
     flags: buildFlags({ waitingSince: b.updatedAt }),
   }));
+}
+
+/** Edit-access requests: the ones an admin has to decide on, and the viewer's own that are still waiting. */
+async function editAccessWork(projectId: string, viewer: Viewer): Promise<{ decide: WorkItem[]; waiting: WorkItem[] }> {
+  const decides = canDecideEditAccess(viewer.role, viewer.extraPermissions);
+  const rows = await prisma.editAccessRequest.findMany({
+    where: { projectId, status: 'PENDING', ...(decides ? {} : { requestedById: viewer.id }) },
+    orderBy: { createdAt: 'asc' },
+    take: PER_TYPE_LIMIT,
+  });
+  if (rows.length === 0) return { decide: [], waiting: [] };
+  const people = decides
+    ? await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.requestedById))] } }, select: { id: true, name: true } })
+    : [];
+  const names = new Map(people.map((u) => [u.id, u.name]));
+  const items = rows.map<WorkItem>((r) => ({
+    ...plainItem,
+    kind: 'EDIT_ACCESS',
+    id: r.id,
+    number: r.entityNumber,
+    party: null,
+    amount: null,
+    summary: r.entityType === 'PURCHASE_ORDER' ? 'PO' : 'MPR',
+    why: clean(r.reason),
+    status: r.status,
+    action: decides ? 'APPROVE' : 'WAIT',
+    requestedBy: names.get(r.requestedById) ?? null,
+    waitingOn: decides ? [] : ['ADMIN'],
+    waitingSince: r.createdAt.toISOString(),
+    path: recordPath(r.entityType, r.entityId),
+    flags: buildFlags({ waitingSince: r.createdAt }),
+  }));
+  return decides ? { decide: items, waiting: [] } : { decide: [], waiting: items };
 }

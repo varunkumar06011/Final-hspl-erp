@@ -38,7 +38,8 @@
     "PO": "Purchase order",
     "INVOICE": "Invoice",
     "PAYMENT": "Payment",
-    "GRN": "Goods receipt"
+    "GRN": "Goods receipt",
+    "EDIT_ACCESS": "Edit access request"
   },
   "wait": {
     "BILL_APPROVAL": "Waiting for bill approval",

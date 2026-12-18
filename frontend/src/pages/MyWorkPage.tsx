@@ -1,12 +1,15 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
   Button,
   Chip,
   CircularProgress,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   IconButton,
   InputAdornment,
   Paper,
@@ -25,12 +28,14 @@ import {
   Search as SearchIcon,
 } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
-import api from '../config/api';
+import api, { extractErrorMessage } from '../config/api';
+import ResponsiveDialog from '../components/ResponsiveDialog';
+import { useToast } from '../components/ToastProvider';
 import PurchaseTexts from '../components/PurchaseTexts';
 import { useUrlState } from '../hooks/useUrlState';
 import { formatCurrency, roleLabel } from '../utils/enumOptions';
 
-type Kind = 'MPR' | 'QUOTATION' | 'PO' | 'INVOICE' | 'GRN' | 'PAYMENT' | 'BILL_REVIEW';
+type Kind = 'MPR' | 'QUOTATION' | 'PO' | 'INVOICE' | 'GRN' | 'PAYMENT' | 'BILL_REVIEW' | 'EDIT_ACCESS';
 type Action =
   | 'APPROVE' | 'FINALIZE' | 'REVIEW' | 'SUBMIT' | 'FIX'
   | 'RECEIVE' | 'INSPECT' | 'POST_STOCK'
@@ -81,7 +86,7 @@ const TABS: TabKey[] = ['needsAction', 'waiting', 'sentBack', 'drafts'];
 const KINDS: Kind[] = ['MPR', 'QUOTATION', 'PO', 'GRN', 'INVOICE'];
 const DAY_MS = 86_400_000;
 /** Kinds only some roles ever get: their filter chip shows when the list has one. */
-const ROLE_KINDS: Kind[] = ['PAYMENT', 'BILL_REVIEW'];
+const ROLE_KINDS: Kind[] = ['PAYMENT', 'BILL_REVIEW', 'EDIT_ACCESS'];
 /** What the Supervisor's "Pending" page lists, out of their My Work. */
 const PENDING_ACTIONS: Action[] = ['RECEIVE', 'INSPECT', 'POST_STOCK'];
 
@@ -181,11 +186,55 @@ function WorkCard({ item, tab }: { item: WorkItem; tab: TabKey }) {
             .filter(Boolean)
             .join(' · ')}
         </Typography>
-        <Button size="small" variant={primary ? 'contained' : 'outlined'} onClick={() => navigate(item.path)}>
-          {t(`act.${item.action}`)}
-        </Button>
+        {item.kind === 'EDIT_ACCESS' && primary ? (
+          <EditAccessDecision item={item} />
+        ) : (
+          <Button size="small" variant={primary ? 'contained' : 'outlined'} onClick={() => navigate(item.path)}>
+            {t(`act.${item.action}`)}
+          </Button>
+        )}
       </Box>
     </Paper>
+  );
+}
+
+/** An admin's Approve / Reject on a Supervisor's edit-access request (the reason is the card's text above). */
+function EditAccessDecision({ item }: { item: WorkItem }) {
+  const { t } = useTranslation('editAccess');
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [rejecting, setRejecting] = useState(false);
+  const [note, setNote] = useState('');
+
+  const decide = useMutation({
+    mutationFn: async (v: { action: 'approve' | 'reject'; note?: string }) => (await api.post(`/edit-access/${item.id}/${v.action}`, { note: v.note || undefined })).data,
+    onSuccess: (_d, v) => {
+      setRejecting(false);
+      toast.success(t(v.action === 'approve' ? 'approved' : 'rejectedToast'));
+    },
+    onError: (err: unknown) => toast.error(extractErrorMessage(err)),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['/my-work'] }),
+  });
+
+  return (
+    <>
+      <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+        <Button size="small" onClick={() => navigate(item.path)}>{t('openRecord', { what: item.summary ?? '' })}</Button>
+        <Button size="small" color="error" disabled={decide.isPending} onClick={() => setRejecting(true)}>{t('reject')}</Button>
+        <Button size="small" variant="contained" color="success" disabled={decide.isPending} onClick={() => decide.mutate({ action: 'approve' })}>{t('approve')}</Button>
+      </Box>
+      <ResponsiveDialog open={rejecting} onClose={() => setRejecting(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>{t('rejectTitle', { number: item.number })}</DialogTitle>
+        <DialogContent>
+          <TextField autoFocus fullWidth multiline minRows={2} label={t('rejectNote')} value={note} onChange={(e) => setNote(e.target.value)} inputProps={{ maxLength: 500 }} sx={{ mt: 1 }} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRejecting(false)}>{t('cancel')}</Button>
+          <Button color="error" variant="contained" disabled={decide.isPending} onClick={() => decide.mutate({ action: 'reject', note: note.trim() })}>{t('rejectConfirm')}</Button>
+        </DialogActions>
+      </ResponsiveDialog>
+    </>
   );
 }
 

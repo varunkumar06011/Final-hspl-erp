@@ -2094,6 +2094,20 @@ export const changeMPRPaymentMethodSchema = z.object({
   }),
 });
 
+// ═══ Edit access (Supervisor asks an admin to edit an approved request / PO) ═══
+export const createEditAccessSchema = z.object({
+  body: z.object({
+    entityType: z.enum(['MATERIAL_PURCHASE_REQUEST', 'PURCHASE_ORDER']),
+    entityId: uuid,
+    reason: z.string().trim().min(5, 'Say why this needs to be edited (at least 5 characters)').max(500),
+  }),
+});
+
+export const decideEditAccessSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: z.object({ note: z.string().trim().max(500).optional() }),
+});
+
 export const listMPRSchema = z.object({
   query: pagination.extend({
     search: z.string().optional(),

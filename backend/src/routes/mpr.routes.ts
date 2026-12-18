@@ -32,6 +32,7 @@ import multer from 'multer';
 import { syncChainDescription } from '../services/description-sync.service';
 import { addAccount, lockVendor, recordBankChanges, BankActor } from '../services/vendor-bank.service';
 import { findMprDuplicates, type DuplicateLine } from '../services/mpr-duplicate.service';
+import { checkEditAccess } from '../services/edit-access.service';
 import { draftSubmitProblems } from '../services/mpr-draft.service';
 import { z } from 'zod';
 
@@ -742,6 +743,12 @@ router.put(
         res.status(400).json({ error: 'Only a draft can be saved as a draft' });
         return;
       }
+      // A Supervisor needs an approved edit-access request once a head has approved the request.
+      const access = await checkEditAccess(req.user!, 'MATERIAL_PURCHASE_REQUEST', existing.id, wasApproved);
+      if (!access.ok) {
+        res.status(403).json({ error: access.message, code: access.code });
+        return;
+      }
       // Approved MPR with quotation(s) raised: it stays approved, the change is
       // pushed into the quotation(s) and the linked PO is re-approved instead.
       let linkedQuotations: { id: string }[] = [];
@@ -899,7 +906,7 @@ router.put(
 
       // An edit by an admin, Project Head or Head of Construction stands as it is: no new
       // approval round, status and workflow stay (and the linked PO keeps its approvals).
-      const adminEdit = editsStandWithoutReapproval(req.user!) || isAdminRole(req.user!.role) || approvalService.canOverride(req.user!);
+      const adminEdit = editsStandWithoutReapproval(req.user!) || isAdminRole(req.user!.role) || approvalService.canOverride(req.user!) || access.viaGrant;
       if (adminEdit) wasSubmitted = false;
 
       let record;
@@ -936,7 +943,7 @@ router.put(
         });
       }
 
-      await logAudit({ userId: req.user!.id, action: AuditAction.UPDATE_MPR, entityType: 'material_purchase_requests', entityId: record.id, projectId, newValue: { mprNumber: record.mprNumber } });
+      await logAudit({ userId: req.user!.id, action: AuditAction.UPDATE_MPR, entityType: 'material_purchase_requests', entityId: record.id, projectId, newValue: { mprNumber: record.mprNumber, ...(access.ok && access.requestId ? { editAccessRequestId: access.requestId } : {}) } });
       // The request's description is the master copy: quotations, POs and payments follow it.
       if (req.body.description !== undefined) await syncChainDescription({ mprId: record.id }, req.body.description);
 

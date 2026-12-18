@@ -170,6 +170,17 @@ Admin 1, Admin 2 and super admins can switch any module on or off per user (Modu
 - **Materials.** `GET /material-purchase-requests/material-catalog` feeds the material type-ahead; MPR create/update (`canonicalizeMaterialCodes`) forces a material that already exists to reuse its existing code.
 - **Fuzzy search.** `shared/fuzzy.ts` (`fuzzyFilter`) tolerates typos and spelling variants (lakshmi/laxmi). Vendor pickers use `components/VendorAutocomplete.tsx`; `createCrudRouter` takes `fuzzyFields` to retry a list search fuzzily when nothing matches. `hooks/useUrlState.ts` batches same-tick writes (react-router's functional `setSearchParams` otherwise drops the first one: this was why list searches did nothing).
 
+## Edit access (Supervisor edits of approved requests / POs)
+
+A Supervisor / Site Supervisor (`needsEditAccess` in `shared/enums.ts`; super admins never) edits a material request or PO freely until a head approves it (an edit then re-raises approval as before). After that they must ask for **edit access**; admins decide in My Work; an approved request lets that person edit that one record for `EDIT_ACCESS_WINDOW_HOURS` (24 h, several saves) and the edit **stands with no new approval round**.
+
+- **Locked** = request `APPROVED` / `QUOTATIONS_RECEIVED` (`isMprLocked`); PO `APPROVED` / `PARTIALLY_DELIVERED` / `DELIVERED`, or `PENDING_APPROVAL` once its head step is approved (`isPoLocked`). Both in `services/edit-access.service.ts`; the frontend mirrors the PO rule in `hooks/useEditAccess.ts`.
+- **Enforced on the server** where a Supervisor changes content: `PUT /material-purchase-requests/:id`, `POST /purchase-orders/:id/edit-unapproved`, `POST /purchase-orders/:id/edit`. They call `checkEditAccess(user, type, id, locked)` and answer 403 `EDIT_ACCESS_REQUIRED`; a live grant sets `viaGrant`, which makes the edit stand like an admin's (`adminEdit` / `keepStanding`) and puts `editAccessRequestId` in the audit entry. Notes, payment type, budget head and PO classification were never re-approved and are not gated.
+- **API** (`/api/edit-access`, `routes/edit-access.routes.ts`): `POST /` (`entityType`, `entityId`, `reason` ≥ 5 chars), `GET /mine`, `POST /:id/approve|reject` (`note`; admins and super admins only, claimed atomically), `POST /:id/cancel`. Table `edit_access_requests` (migration `20261218000000_edit_access_requests`); no relations. Excluded from global search and Miko data questions.
+- **My Work**: kind `EDIT_ACCESS`; admins get it under "needs action" with the reason and Approve / Reject (`EditAccessDecision` in `MyWorkPage.tsx`), the requester sees it under "waiting". The request also pushes an in-app notice to every admin role, and the decision notifies the requester.
+- **UI**: `components/EditAccessGate.tsx` wraps the Edit control (MPR page, both PO Edit controls): normal button, or "Request edit access" (reason dialog) / "Edit access requested" / "Ask again" with the admin's note. `data-edit-keep` keeps it visible past the Supervisor edit lock. Strings in the `editAccess` i18n namespace.
+- Tests: `tests/edit-access.test.ts`, `tests/my-work.test.ts`.
+
 ## Approval pop-up
 
 A card with Approve / Reject (plus "Later") that opens in the app for requests waiting on the signed-in user. Off for everyone except Project Heads (`users.approvalPopup`, set by migration `20261125000000_approval_popup`); Admin 1 / Admin 2 / super admins switch it per user on the Module Access page (`PATCH /module-access/approval-popup`). It is only a layer on top of the existing approvals.

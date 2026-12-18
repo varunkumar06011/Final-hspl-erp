@@ -23,7 +23,7 @@ const COMMERCE_ROOTS = [
   '/combined-records', '/vouchers', '/journal-vouchers', '/ledgers', '/bank-accounts',
   '/cash-accounts', '/owner-accounts', '/budget-heads', '/budget-revisions', '/finance-reports',
   '/transaction-register', '/inventory', '/stock-entries', '/assets', '/catalog', '/proof-numbers',
-  '/related-records', '/contracts', 'part-balance', 'contract-summary', 'pending-items', 'stalled',
+  '/related-records', '/edit-access', '/contracts', 'part-balance', 'contract-summary', 'pending-items', 'stalled',
   '/stalled', '/duplicates', '/gst-records', '/accounting-reports', '/payment-reports',
 ];
 
@@ -43,7 +43,7 @@ const COMMERCE_MODELS = new Set([
   'AssetMovement', 'AssetScan', 'AssetMaintenance', 'Contract', 'ContractMilestone', 'BudgetHead',
   'BudgetRevision', 'BankAccount', 'BankTransaction', 'CashAccount', 'CashTransaction', 'OwnerAccount',
   'JournalVoucher', 'JournalEntry', 'Ledger', 'LedgerCustomGroup', 'LedgerEntry', 'BillSettlement',
-  'MaterialPurchaseRequest', 'MaterialPurchaseRequestItem', 'CatalogItem', 'CatalogItemSpec', 'DuplicateFlag',
+  'MaterialPurchaseRequest', 'MaterialPurchaseRequestItem', 'EditAccessRequest', 'CatalogItem', 'CatalogItemSpec', 'DuplicateFlag',
   'Project', 'DropdownOption',
 ]);
 const SITE_MODELS = new Set(['Phase', 'Activity', 'SitePhoto', 'Issue', 'WorkTask', 'WorkTaskQuotation', 'Inspection', 'Staff', 'StaffAttendance']);

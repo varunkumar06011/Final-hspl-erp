@@ -8,6 +8,8 @@ const db = vi.hoisted(() => ({
   paymentRequest: { findMany: vi.fn() },
   goodsReceipt: { findMany: vi.fn() },
   billIdentity: { findMany: vi.fn() },
+  editAccessRequest: { findMany: vi.fn() },
+  user: { findMany: vi.fn() },
 }));
 const paymentSummary = vi.hoisted(() => vi.fn());
 vi.mock('../src/services/invoice-payment.service', () => ({ getInvoicePaymentSummary: paymentSummary }));
@@ -69,6 +71,8 @@ describe('getMyWork', () => {
     db.paymentRequest.findMany.mockResolvedValue([]);
     db.goodsReceipt.findMany.mockResolvedValue([]);
     db.billIdentity.findMany.mockResolvedValue([]);
+    db.editAccessRequest.findMany.mockResolvedValue([]);
+    db.user.findMany.mockResolvedValue([]);
     paymentSummary.mockResolvedValue({ outstanding: 1000 });
   });
 
@@ -310,5 +314,32 @@ describe('getMyWork', () => {
     db.purchaseOrder.findMany.mockReset().mockResolvedValue([]);
     const head = await getMyWork('p1', { id: 'head', role: 'PROJECT_HEAD' });
     expect(head.needsAction.some((i) => i.action === 'RECEIVE' || i.kind === 'GRN')).toBe(false);
+  });
+});
+
+describe('getMyWork: edit access requests', () => {
+  const request = { id: 'r1', entityType: 'MATERIAL_PURCHASE_REQUEST', entityId: 'm1', entityNumber: 'VGH-MPR169', requestedById: 'sup', reason: 'Wrong quantity of sand', status: 'PENDING', createdAt: new Date('2026-12-18T05:00:00Z') };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    for (const m of [db.materialPurchaseRequest, db.quotation, db.purchaseOrder, db.vendorInvoice, db.paymentRequest, db.goodsReceipt, db.billIdentity]) m.findMany.mockResolvedValue([]);
+    db.purchaseOrder.groupBy.mockResolvedValue([]);
+    db.user.findMany.mockResolvedValue([{ id: 'sup', name: 'Avinash' }]);
+    db.editAccessRequest.findMany.mockResolvedValue([request]);
+  });
+
+  it("puts a Supervisor's request in an admin's needs-action list, with the reason and who asked", async () => {
+    const work = await getMyWork('p1', { id: 'adm', role: 'ADMIN' });
+    const item = work.needsAction.find((i) => i.kind === 'EDIT_ACCESS');
+    expect(item).toMatchObject({ id: 'r1', number: 'VGH-MPR169', action: 'APPROVE', why: 'Wrong quantity of sand', requestedBy: 'Avinash' });
+  });
+  it('shows the Supervisor their own request as waiting, only their own', async () => {
+    const work = await getMyWork('p1', { id: 'sup', role: 'SUPERVISOR' });
+    expect(work.needsAction.some((i) => i.kind === 'EDIT_ACCESS')).toBe(false);
+    expect(work.waiting.find((i) => i.kind === 'EDIT_ACCESS')).toMatchObject({ id: 'r1', action: 'WAIT' });
+    expect(db.editAccessRequest.findMany.mock.calls[0][0].where).toMatchObject({ requestedById: 'sup' });
+  });
+  it('still opens if the edit-access lookup fails', async () => {
+    db.editAccessRequest.findMany.mockRejectedValue(new Error('table missing'));
+    await expect(getMyWork('p1', { id: 'adm', role: 'ADMIN' })).resolves.toBeDefined();
   });
 });

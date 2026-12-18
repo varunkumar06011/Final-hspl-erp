@@ -10,6 +10,7 @@ import { validateMiddleware } from '../middleware/validate';
 import { catalogLinesMiddleware } from '../middleware/catalogLines';
 import { logAudit } from '../services/audit.service';
 import { notifyAdminsOfFlag } from '../services/duplicate.service';
+import { checkEditAccess, isPoLocked } from '../services/edit-access.service';
 import * as approvalService from '../services/approval.service';
 import { HEAD_THEN_ADMIN_POLICY, headThenAdminSteps } from '../services/approval.service';
 import { notifyApprovers } from '../services/push.service';
@@ -2185,7 +2186,18 @@ router.post(
       // Admins, Project Head and Head of Construction edit it in place: no new approval round.
       // Anyone else (e.g. a Supervisor) can edit too, but the PO then goes for approval again
       // at whatever stage it is in. A rejected PO is always re-submitted.
-      const keepStanding = editsStandWithoutReapproval(req.user!) && po.status !== POStatus.REJECTED;
+      // A Supervisor needs an approved edit-access request once a head has approved the PO; that
+      // edit then stands like an admin's (no new approval round).
+      const headApproved =
+        po.status === POStatus.PENDING_APPROVAL && po.approvalWorkflowId
+          ? (await prisma.approvalStep.count({ where: { workflowId: po.approvalWorkflowId, status: 'APPROVED' } })) > 0
+          : false;
+      const access = await checkEditAccess(req.user!, 'PURCHASE_ORDER', po.id, isPoLocked(po.status, headApproved));
+      if (!access.ok) {
+        res.status(403).json({ error: access.message, code: access.code });
+        return;
+      }
+      const keepStanding = (editsStandWithoutReapproval(req.user!) || access.viaGrant) && po.status !== POStatus.REJECTED;
       const { paymentTerms, deliveryDate, items: newItems, deductions, notes, referredBy } = req.body;
       // The budget head is optional: omitted keeps the PO's current one (which may be none).
       const budgetHeadId: string | null = req.body.budgetHeadId ?? po.budgetHeadId ?? null;
@@ -2364,7 +2376,7 @@ router.post(
         entityId: po.id,
         projectId,
         oldValue,
-        newValue: { paymentTerms, deliveryDate, budgetHeadId, items: newItems, notes, totalAmount, gstAmount, grandTotal },
+        newValue: { paymentTerms, deliveryDate, budgetHeadId, items: newItems, notes, totalAmount, gstAmount, grandTotal, ...(access.ok && access.requestId ? { editAccessRequestId: access.requestId } : {}) },
       });
 
       // The edit flows into its quotation, the request and the other quotations / POs of that
@@ -2483,6 +2495,11 @@ router.post(
       if (rejectIfStale(req, res, 'purchase order', po.updatedAt)) return;
       if (po.status !== POStatus.PARTIALLY_DELIVERED) {
         res.status(400).json({ error: 'Only partially delivered POs can be edited' });
+        return;
+      }
+      const access = await checkEditAccess(req.user!, 'PURCHASE_ORDER', po.id, true);
+      if (!access.ok) {
+        res.status(403).json({ error: access.message, code: access.code });
         return;
       }
       if (po.parentPoId) {
