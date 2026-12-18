@@ -8,6 +8,7 @@ import { rbacMiddleware } from '../middleware/rbac';
 import { validateMiddleware } from '../middleware/validate';
 import { catalogLinesMiddleware } from '../middleware/catalogLines';
 import { logAudit } from '../services/audit.service';
+import { notifyAdminsOfFlag } from '../services/duplicate.service';
 import * as approvalService from '../services/approval.service';
 import { HEAD_THEN_ADMIN_POLICY, headThenAdminSteps } from '../services/approval.service';
 import { notifyApprovers } from '../services/push.service';
@@ -551,9 +552,11 @@ router.post(
         return;
       }
 
-      // Warn before a second PO is raised for work that already has one (same vendor, same
-      // material, recent). The person must confirm; the answer shows what was already paid.
-      if (!req.body.confirmDuplicate) {
+      // Flag (never block) a second PO raised for work that already has one (same vendor, same
+      // material, recent). The PO is still created; the response carries `duplicateWarning` and
+      // the admins are told, with what was already paid.
+      let duplicateFlag: { message: string; matches: Array<Record<string, unknown>> } | null = null;
+      {
         const since = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
         const itemIds = quotation.items.map((i) => i.itemId).filter((v): v is string => !!v);
         const names = quotation.items.map((i) => i.materialName);
@@ -581,20 +584,17 @@ router.post(
             })
           : [];
         if (similar.length > 0) {
-          res.status(409).json({
-            code: 'POSSIBLE_DUPLICATE',
-            error: 'A similar PO for this vendor already exists. Check it before raising another.',
-            matches: similar.map((p) => ({
-              id: p.id,
-              poNumber: p.poNumber,
-              date: p.date,
-              status: p.status,
-              grandTotal: Number(p.grandTotal),
-              paid: paidRows.filter((r) => (r.poId ?? r.invoice?.poId) === p.id).reduce((sum, r) => sum + Number(r.amount), 0),
-              materials: p.items.map((i) => i.materialName),
-            })),
-          });
-          return;
+          const matches = similar.map((p) => ({
+            id: p.id,
+            poNumber: p.poNumber,
+            date: p.date,
+            status: p.status,
+            grandTotal: Number(p.grandTotal),
+            paid: paidRows.filter((r) => (r.poId ?? r.invoice?.poId) === p.id).reduce((sum, r) => sum + Number(r.amount), 0),
+            materials: p.items.map((i) => i.materialName),
+          }));
+          const list = matches.map((m) => `${m.poNumber} (₹${m.grandTotal.toLocaleString('en-IN')}, paid ₹${m.paid.toLocaleString('en-IN')})`).join(', ');
+          duplicateFlag = { message: `A similar PO for this vendor already exists: ${list}.`, matches };
         }
       }
 
@@ -737,7 +737,11 @@ router.post(
         include: poInclude,
       });
 
-      res.status(201).json(result);
+      if (duplicateFlag) {
+        void notifyAdminsOfFlag(projectId, req.user!.id, 'Possible duplicate PO', `${poNumber}: ${duplicateFlag.message} Please reconcile.`);
+      }
+
+      res.status(201).json({ ...result, duplicateWarning: duplicateFlag ? [duplicateFlag] : undefined });
     } catch (error) {
       next(error);
     }
