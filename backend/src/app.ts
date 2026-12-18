@@ -4,6 +4,7 @@ import cors from 'cors';
 import compression from 'compression';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { rateLimitIdentity } from './middleware/rateLimitKey';
 import routes from './routes';
 import { errorMiddleware } from './middleware/error';
 import { requestLogger } from './middleware/requestLogger';
@@ -40,7 +41,9 @@ app.use(requestLogger);
 
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 500,
+  // A signed-in person counts on their own (USER_LIMIT); anonymous traffic counts by address (IP_LIMIT).
+  limit: (req) => rateLimitIdentity(req).limit,
+  keyGenerator: (req) => rateLimitIdentity(req).key,
   standardHeaders: true,
   legacyHeaders: false,
   // The AI assistant calls this server's own API on the user's behalf; those
