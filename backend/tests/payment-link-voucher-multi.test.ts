@@ -105,6 +105,7 @@ function makeVoucher(total: number, overrides: Record<string, unknown> = {}) {
     chequeNumber: null,
     postedAt: new Date('2026-09-30'),
     payments: [],
+    paymentSheets: [],
     ledgerEntries: [{ credit: total, ledger: { linkedEntityType: 'BANK_ACCOUNT', linkedEntityId: 'bank-1' } }],
     ...overrides,
   };
@@ -141,9 +142,21 @@ describe('POST /payments/link-voucher-multi', () => {
     db.requests = makeRequests([10000, 9000, 9500, 9000]);
     const res = await post([1, 2, 3, 4].map(reqId));
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/must match exactly/);
+    expect(res.body.error).toMatch(/within ₹15/);
     expect(db.created).toHaveLength(0);
     expect(db.claimed).toHaveLength(0);
+  });
+
+  it('accepts a round-off of up to ₹15 either way, not more', async () => {
+    db.voucher = makeVoucher(38000 - 14.5);
+    expect((await post([1, 2, 3, 4].map(reqId))).status).toBe(201);
+    db.created = [];
+    db.voucher = makeVoucher(38000 + 15);
+    expect((await post([1, 2, 3, 4].map(reqId))).status).toBe(201);
+    db.created = [];
+    db.voucher = makeVoucher(38000 + 15.5);
+    expect((await post([1, 2, 3, 4].map(reqId))).status).toBe(400);
+    expect(db.created).toHaveLength(0);
   });
 
   it('rejects fewer than two requests', async () => {
@@ -160,6 +173,25 @@ describe('POST /payments/link-voucher-multi', () => {
 
   it('rejects a voucher that is already linked to a payment', async () => {
     db.voucher = makeVoucher(38000, { payments: [{ id: 'p' }] });
+    const res = await post([1, 2, 3, 4].map(reqId));
+    expect(res.status).toBe(409);
+    expect(db.created).toHaveLength(0);
+  });
+
+  it('links JOURNAL and CONTRA vouchers too, but not a RECEIPT', async () => {
+    db.voucher = makeVoucher(38000, { voucherType: 'JOURNAL' });
+    expect((await post([1, 2, 3, 4].map(reqId))).status).toBe(201);
+    db.created = [];
+    db.voucher = makeVoucher(38000, { voucherType: 'CONTRA' });
+    expect((await post([1, 2, 3, 4].map(reqId))).status).toBe(201);
+    db.created = [];
+    db.voucher = makeVoucher(38000, { voucherType: 'RECEIPT' });
+    expect((await post([1, 2, 3, 4].map(reqId))).status).toBe(400);
+    expect(db.created).toHaveLength(0);
+  });
+
+  it('rejects a voucher already used on a payment sheet entry', async () => {
+    db.voucher = makeVoucher(38000, { paymentSheets: [{ id: 's' }] });
     const res = await post([1, 2, 3, 4].map(reqId));
     expect(res.status).toBe(409);
     expect(db.created).toHaveLength(0);

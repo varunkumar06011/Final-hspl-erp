@@ -1,7 +1,8 @@
 import { Router, Response, NextFunction } from 'express';
 import { findDuplicateGroups, mergeInventoryItems } from '../services/inventory-match.service';
 import { resolveCatalogLines } from '../services/catalog.service';
-import { canOverrideApprovals, Permission, AuditAction, InventoryTxnType, InventoryItemType, AssetStatus, AssetMovementType, isAdminRole } from '@hospital-erp/shared';
+import { CatalogError, renameCatalogItem } from '../services/catalog-admin.service';
+import { canManageCatalog, lineLabel, canOverrideApprovals, Permission, AuditAction, InventoryTxnType, InventoryItemType, AssetStatus, AssetMovementType, isAdminRole } from '@hospital-erp/shared';
 import {
   createInventoryItemSchema,
   updateInventoryItemSchema,
@@ -257,12 +258,56 @@ router.patch(
         }
       }
 
-      const updated = await prisma.inventoryItem.update({
-        where: { id: req.params.id },
-        data: req.body,
-      });
+      // Name, unit and category of a catalogued material belong to the item catalog (one master for
+      // every module and project). Editing them here edits the master, so requests, quotations, POs,
+      // gate passes, receipts and every stock row follow; without catalog rights they cannot be changed here.
+      const body: Record<string, unknown> = { ...req.body };
+      let masterNote: Record<string, unknown> | undefined;
+      if (existing.catalogItemId) {
+        const catalog = await prisma.catalogItem.findUnique({ where: { id: existing.catalogItemId } });
+        const newName = typeof body.name === 'string' ? body.name.trim() : undefined;
+        const nameChanged = newName !== undefined && newName !== existing.name;
+        const unitChanged = body.unit !== undefined && body.unit !== existing.unit;
+        const categoryChanged = body.category !== undefined && (body.category || null) !== (existing.category || null);
+        if (catalog && (nameChanged || unitChanged || categoryChanged)) {
+          if (!canManageCatalog(req.user!.role, req.user!.extraPermissions)) {
+            res.status(403).json({
+              error: 'The name, unit and category of this material are shared by every module. Ask a Project Head, supervisor or admin to change them.',
+              code: 'CATALOG_MASTER',
+            });
+            return;
+          }
+          if (nameChanged && existing.specification && newName !== lineLabel({ materialName: catalog.name, specification: existing.specification })) {
+            res.status(400).json({
+              error: `This stock item is "${catalog.name}" with specification "${existing.specification}". Rename the item or its specification in Settings → Items & specifications.`,
+              code: 'CATALOG_MASTER',
+            });
+            return;
+          }
+          await renameCatalogItem(catalog.id, {
+            ...(nameChanged && !existing.specification ? { name: newName } : {}),
+            ...(unitChanged ? { unit: String(body.unit) } : {}),
+            ...(categoryChanged ? { category: (body.category as string | null) ?? null } : {}),
+          });
+          masterNote = { catalogItemId: catalog.id, catalogCode: catalog.code, from: 'INVENTORY' };
+          delete body.name;
+          delete body.unit;
+          delete body.category;
+        }
+      }
+      const stillThere = masterNote
+        ? await prisma.inventoryItem.findFirst({ where: { id: req.params.id, deletedAt: null } })
+        : existing;
+      if (!stillThere) {
+        res.status(409).json({ error: 'This item was merged into an identical stock item after the rename. Reload the list.', code: 'MERGED' });
+        return;
+      }
 
-      const auditValue: Record<string, unknown> = { ...req.body };
+      const updated = Object.keys(body).length
+        ? await prisma.inventoryItem.update({ where: { id: req.params.id }, data: body })
+        : stillThere;
+
+      const auditValue: Record<string, unknown> = { ...req.body, ...(masterNote ? { sharedMaster: masterNote } : {}) };
       if (req.body.itemType !== undefined && req.body.itemType !== existing.itemType) {
         auditValue.itemTypeChanged = { from: existing.itemType, to: req.body.itemType };
       }
@@ -279,6 +324,10 @@ router.patch(
 
       res.json(updated);
     } catch (error) {
+      if (error instanceof CatalogError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
       next(error);
     }
   }

@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Menu as MenuIcon,
+  MoreVert as MoreIcon,
   Dashboard as DashboardIcon,
   Business as VendorIcon,
   Event as WorkIcon,
@@ -14,6 +15,7 @@ import {
   Inventory as InventoryIcon,
   AddBox as AddInventoryIcon,
   Engineering as LabourIcon,
+  Timeline as ProgressIcon,
   Devices as AssetsIcon,
   CameraAlt as PhotoIcon,
   BugReport as IssueIcon,
@@ -48,12 +50,16 @@ import {
   AccountTree as CombinedRecordsIcon,
   ReceiptLong as SiteBillsIcon,
   AssignmentTurnedIn as MyWorkIcon,
+  PendingActions as PendingIcon,
   ExpandMore as ExpandMoreIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '../stores/authStore';
 import { APP_MODULES, UserRole, isAdminRole, moduleForPath, type UserResponse } from '@hospital-erp/shared';
 import { canManageModuleAccess, canUseModule } from '../utils/moduleAccess';
 import { useSessionProfile } from '../hooks/useSessionProfile';
+import { useDataSync } from '../hooks/useDataSync';
+import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
+import { DuplicateBillGuard } from './DuplicateBill';
 import ApprovalPopup from './ApprovalPopup';
 import { useEditLock } from '../hooks/useEditLock';
 import { onForegroundMessage, enableNotifications, isPushSupported, getPermissionState, PUSH_DEEP_LINK_KEY } from '../config/notifications';
@@ -111,6 +117,7 @@ const NAV_ITEMS = [
   { label: 'Add Inventory', icon: <AddInventoryIcon />, path: '/add-inventory', section: 'Site Operations' },
   { label: 'Assets', icon: <AssetsIcon />, path: '/assets', section: 'Site Operations' },
   { label: 'Attendance', icon: <LabourIcon />, path: '/labour', section: 'Site Operations' },
+  { label: 'Construction Progress', icon: <ProgressIcon />, path: '/construction-progress', section: 'Site Operations' },
   { label: 'Site Photos', icon: <PhotoIcon />, path: '/photos', section: 'Site Operations' },
   { label: 'Issues', icon: <IssueIcon />, path: '/issues', section: 'Site Operations' },
   { label: 'Inspections', icon: <InspectionIcon />, path: '/inspections', section: 'Site Operations' },
@@ -157,6 +164,7 @@ const ADMIN_NAV_ITEMS = [
   // ── Project ──
   { label: 'Work Calendar', icon: <WorkIcon />, path: '/work-calendar', section: 'Project' },
   { label: 'Issues', icon: <IssueIcon />, path: '/issues', section: 'Project' },
+  { label: 'Construction Progress', icon: <ProgressIcon />, path: '/construction-progress', section: 'Project' },
   { label: 'Site Photos', icon: <PhotoIcon />, path: '/photos', section: 'Project' },
   { label: 'Documents', icon: <DocumentIcon />, path: '/documents', section: 'Project' },
   // ── Reports ──
@@ -212,6 +220,11 @@ function navItemsFor(user: UserResponse | null): NavItem[] {
     items.splice(at, 0, item);
   }
 
+  // Supervisors also get their goods work on its own page, right under My Work.
+  if (user.role === UserRole.SUPERVISOR && canUseModule(user, 'myWork')) {
+    items.splice(items.findIndex((i) => i.path === '/my-work') + 1, 0, { label: 'Pending', icon: <PendingIcon />, path: '/pending', section: '' });
+  }
+
   if (canManageModuleAccess(user)) {
     const usersAt = items.findIndex((i) => i.path === '/users');
     items.splice(usersAt >= 0 ? usersAt + 1 : items.length, 0, MODULE_ACCESS_ITEM);
@@ -259,9 +272,13 @@ function getRoleLabelLocal(role: string, t: TFunction): string {
 }
 
 const DRAWER_WIDTH = 260;
+/** Phones narrower than 400px: search + assistant move into the overflow menu. */
+const NARROW = '@media (max-width:399.95px)';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  // Phone-only overflow menu for the secondary top-bar actions.
+  const [moreAnchor, setMoreAnchor] = useState<null | HTMLElement>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [nlQueryOpen, setNlQueryOpen] = useState(false);
@@ -317,10 +334,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     body: '',
   });
   const navigate = useNavigate();
+  useKeyboardAwareScroll();
   const location = useLocation();
   const { user, logout } = useAuthStore();
   // Role / module access changes made by an admin apply without signing in again.
   useSessionProfile();
+  useDataSync();
   // Supervisors cannot edit existing records: hide every Edit control (see hooks/useEditLock.ts).
   const editLocked = useEditLock();
   useEffect(() => {
@@ -340,12 +359,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   });
 
   // Things waiting on this user, shown next to "My Work" in the sidebar.
-  const { data: myWorkCount = 0 } = useQuery<number>({
+  const { data: workCounts } = useQuery<{ all: number; pending: number }>({
     queryKey: ['/my-work', 'count'],
-    queryFn: async () => (await api.get('/my-work')).data?.needsAction?.length ?? 0,
+    queryFn: async () => {
+      const items: { action: string }[] = (await api.get('/my-work')).data?.needsAction ?? [];
+      return { all: items.length, pending: items.filter((i) => ['RECEIVE', 'INSPECT', 'POST_STOCK'].includes(i.action)).length };
+    },
     enabled: !!user && canUseModule(user, 'myWork'),
     refetchInterval: 60000,
   });
+  const myWorkCount = workCounts?.all ?? 0;
+  const pendingCount = workCounts?.pending ?? 0;
 
   // Unread comments / mentions / replies, shown next to "Comments" in the sidebar.
   const { data: unreadComments = 0 } = useQuery<number>({
@@ -552,6 +576,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   {item.path === '/my-work' && myWorkCount > 0 && (
                     <Chip label={myWorkCount > 99 ? '99+' : myWorkCount} size="small" color="warning" sx={{ height: 20, fontWeight: 700 }} />
                   )}
+                  {item.path === '/pending' && pendingCount > 0 && (
+                    <Chip label={pendingCount > 99 ? '99+' : pendingCount} size="small" color="warning" sx={{ height: 20, fontWeight: 700 }} />
+                  )}
                   {item.path === '/chat' && unreadChat > 0 && (
                     <Chip label={unreadChat > 99 ? '99+' : unreadChat} size="small" color="error" sx={{ height: 20, fontWeight: 700 }} />
                   )}
@@ -604,7 +631,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             px: { xs: 1, sm: 3 },
             // Tighter icon buttons on phones so the avatar stays inside the bar
             // instead of being pushed off the right edge.
-            '& .MuiIconButton-root': { p: { xs: 0.5, sm: 1 }, flexShrink: 0 },
+            // 40px on phones (44px from 360px up) so the bar fits without clipping;
+            // the desktop sizing is untouched.
+            '& .MuiIconButton-root': {
+              p: { xs: 0.5, sm: 1 },
+              flexShrink: 0,
+              minWidth: { xs: 40, sm: 'auto' },
+              minHeight: { xs: 40, sm: 'auto' },
+              '@media (min-width:360px) and (max-width:599.95px)': { minWidth: 44, minHeight: 44 },
+            },
           }}
         >
           {isMobile && (
@@ -627,14 +662,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           {/* On phones the app title is dropped so the project chip gets the room. */}
           <Box sx={{ flexGrow: 1, display: { xs: 'block', sm: 'none' } }} />
           <ProjectSwitcher />
-          <Box sx={{ mr: { xs: 0.5, sm: 1 }, flexShrink: 0 }}>
+          <Box sx={{ mr: { xs: 0.5, sm: 1 }, flexShrink: 0, display: { xs: 'none', sm: 'block' } }}>
             <LanguageToggle onDark />
           </Box>
           <IconButton color="inherit" onClick={() => setNlQueryOpen(true)} title={t('shell.askErp')} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
             <AutoAwesomeIcon />
           </IconButton>
           {assistantOn && (
-            <IconButton color="inherit" onClick={() => setAssistantOpen(true)} title={tAssistant('open')} aria-label={tAssistant('open')}>
+            <IconButton color="inherit" onClick={() => setAssistantOpen(true)} title={tAssistant('open')} aria-label={tAssistant('open')} sx={{ [NARROW]: { display: 'none' } }}>
               <AssistantIcon />
             </IconButton>
           )}
@@ -645,18 +680,52 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </Badge>
             </IconButton>
           )}
-          <IconButton color="inherit" onClick={toggleColorMode} title={mode === 'dark' ? t('shell.switchToLight') : t('shell.switchToDark')}>
+          <IconButton color="inherit" onClick={toggleColorMode} title={mode === 'dark' ? t('shell.switchToLight') : t('shell.switchToDark')} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
             {mode === 'dark' ? <LightModeIcon /> : <DarkModeIcon />}
           </IconButton>
-          <IconButton color="inherit" onClick={handleManualRefresh} title={t('common.refresh')} disabled={manualRefreshing}>
+          <IconButton color="inherit" onClick={handleManualRefresh} title={t('common.refresh')} disabled={manualRefreshing} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
             {manualRefreshing ? <CircularProgress size={20} color="inherit" /> : <RefreshIcon />}
           </IconButton>
-          <IconButton color="inherit" onClick={() => setSearchOpen(true)} title={t('common.search')}>
+          <IconButton color="inherit" onClick={() => setSearchOpen(true)} title={t('common.search')} aria-label={t('common.search')} sx={{ [NARROW]: { display: 'none' } }}>
             <SearchIcon />
           </IconButton>
-          <Box sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
+          {/* Notifications stay one tap away on phones too. */}
+          <Box sx={{ display: 'inline-flex' }}>
             <NotificationBell />
           </Box>
+          {/* Phones: the less-used actions live in one overflow menu. */}
+          <IconButton
+            color="inherit"
+            onClick={(e) => setMoreAnchor(e.currentTarget)}
+            aria-label={t('common.more')}
+            title={t('common.more')}
+            sx={{ display: { xs: 'inline-flex', sm: 'none' } }}
+          >
+            <MoreIcon />
+          </IconButton>
+          <Menu anchorEl={moreAnchor} open={Boolean(moreAnchor)} onClose={() => setMoreAnchor(null)}>
+            <MenuItem sx={{ display: 'none', [NARROW]: { display: 'flex' }, minHeight: 44 }} onClick={() => { setMoreAnchor(null); setSearchOpen(true); }}>
+              <SearchIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('common.search')}
+            </MenuItem>
+            {assistantOn && (
+              <MenuItem sx={{ display: 'none', [NARROW]: { display: 'flex' }, minHeight: 44 }} onClick={() => { setMoreAnchor(null); setAssistantOpen(true); }}>
+                <AssistantIcon fontSize="small" sx={{ mr: 1.5 }} /> {tAssistant('open')}
+              </MenuItem>
+            )}
+            <MenuItem sx={{ minHeight: 44 }} onClick={() => { setMoreAnchor(null); setNlQueryOpen(true); }}>
+              <AutoAwesomeIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('shell.askErp')}
+            </MenuItem>
+            <MenuItem sx={{ minHeight: 44 }} onClick={() => { setMoreAnchor(null); toggleColorMode(); }}>
+              {mode === 'dark' ? <LightModeIcon fontSize="small" sx={{ mr: 1.5 }} /> : <DarkModeIcon fontSize="small" sx={{ mr: 1.5 }} />}
+              {mode === 'dark' ? t('shell.switchToLight') : t('shell.switchToDark')}
+            </MenuItem>
+            <MenuItem sx={{ minHeight: 44 }} disabled={manualRefreshing} onClick={() => { setMoreAnchor(null); handleManualRefresh(); }}>
+              <RefreshIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('common.refresh')}
+            </MenuItem>
+            <MenuItem sx={{ minHeight: 44, justifyContent: 'flex-start' }} disableRipple>
+              <LanguageToggle />
+            </MenuItem>
+          </Menu>
           {user && (
             <>
               <Chip
@@ -699,7 +768,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           onClose={() => setMobileOpen(false)}
           ModalProps={{ keepMounted: true }}
           sx={{
-            '& .MuiDrawer-paper': { width: DRAWER_WIDTH, boxSizing: 'border-box' },
+            '& .MuiDrawer-paper': { width: DRAWER_WIDTH, maxWidth: '85vw', boxSizing: 'border-box' },
           }}
         >
           {drawer}
@@ -722,7 +791,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           reset page state; only the header Refresh button (or app relaunch)
           reloads. overscroll-behavior-y in index.css also suppresses the
           native browser/PWA pull-refresh gesture. */}
-      <Box component="main" sx={{ flexGrow: 1, p: { xs: 1.5, sm: 2, md: 3 }, mt: 'calc(64px + env(safe-area-inset-top))', pb: 'max(12px, env(safe-area-inset-bottom))', pl: 'max(12px, env(safe-area-inset-left))', pr: 'max(12px, env(safe-area-inset-right))', width: { xs: '100%', md: 'auto' }, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
+      <Box component="main" sx={{ flexGrow: 1, p: { xs: 1.5, sm: 2, md: 3 }, mt: { xs: 'calc(56px + env(safe-area-inset-top))', sm: 'calc(64px + env(safe-area-inset-top))', '@media (max-width:599.95px) and (orientation: landscape)': 'calc(48px + env(safe-area-inset-top))' }, pb: 'max(12px, env(safe-area-inset-bottom))', pl: 'max(12px, env(safe-area-inset-left))', pr: 'max(12px, env(safe-area-inset-right))', width: { xs: '100%', md: 'auto' }, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
         {/* Mobile back button — iPhones have no hardware back gesture.
             React Router sets location.key='default' on the first entry only,
             which reliably detects in-app history (unlike window.history.length,
@@ -784,6 +853,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Approve / reject pop-up for users it is switched on for (Module Access) */}
       <ApprovalPopup />
+      <DuplicateBillGuard />
 
       {/* Real-time presence — shows other users viewing the same page */}
       <PresenceBar />

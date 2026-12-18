@@ -39,6 +39,9 @@ import ResponsiveTable from '../components/ResponsiveTable';
 import WarrantySavingsWidget from '../components/WarrantySavingsWidget';
 import WarrantyExpiringWidget from '../components/WarrantyExpiringWidget';
 import { usePrefetchDetail } from '../hooks/usePrefetchDetail';
+import LegacyAssetsDialog from '../components/LegacyAssetsDialog';
+import { useAuthStore } from '../stores/authStore';
+import { canManageCatalog } from '@hospital-erp/shared';
 
 import { useTranslation } from 'react-i18next';
 const STATUS_COLORS: Record<string, 'success' | 'warning' | 'info' | 'error' | 'default'> = {
@@ -67,6 +70,9 @@ export default function AssetsPage() {
   const [search, setSearch] = useState('');
   const [view, setView] = useState<'cards' | 'table'>('cards');
   const [error, setError] = useState('');
+  const [legacyOpen, setLegacyOpen] = useState(false);
+  const user = useAuthStore((s) => s.user);
+  const canNumber = !!user && canManageCatalog(user.role, user.extraPermissions);
 
   // Aggregate stats across all asset units (total units, status counts, expiring warranties/AMCs)
   const { data: statsData } = useQuery({
@@ -115,10 +121,13 @@ export default function AssetsPage() {
         </Typography>
         <Box sx={{ flexGrow: 1 }} />
         <RefreshButton onClick={() => refetch()} />
+        {canNumber && <Button variant="outlined" onClick={() => setLegacyOpen(true)} size="small">{tr('legacy.button')}</Button>}
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={handleExport} size="small">{tr('exportCsv')}</Button>
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+
+      {legacyOpen && <LegacyAssetsDialog onClose={() => setLegacyOpen(false)} />}
 
       {/* Stats Dashboard */}
       {statsData && (

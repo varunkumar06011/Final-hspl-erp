@@ -1,5 +1,5 @@
 import { Router, Response, NextFunction } from 'express';
-import { isUmbrellaContract, GoodsReceiptStatus, Permission, AuditAction, InspectionStatus, InventoryItemType, AssetStatus, AssetMovementType, GatePassStatus, VoucherType, LedgerGroup, GST_LEDGER_NAMES, findLine, lineLabel, CatalogItemKind } from '@hospital-erp/shared';
+import { isUmbrellaContract, GoodsReceiptStatus, Permission, AuditAction, InspectionStatus, InventoryItemType, AssetStatus, AssetMovementType, GatePassStatus, VoucherType, LedgerGroup, GST_LEDGER_NAMES, findLine, lineLabel, CatalogItemKind, guessItemType } from '@hospital-erp/shared';
 import {
   createGoodsReceiptSchema,
   inspectGoodsReceiptSchema,
@@ -8,7 +8,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { EXCLUDE_PART_POS } from '../services/part-po.service';
 import { prisma } from '../config/prisma';
-import { findInventoryItemForMaterial, materialCodeForName } from '../services/inventory-match.service';
+import { findInventoryItemForMaterial, materialCodeForName, suggestItemType } from '../services/inventory-match.service';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
 import { validateMiddleware } from '../middleware/validate';
@@ -21,6 +21,7 @@ import { postVoucher, generateVoucherNumber } from './voucher.routes';
 import { hasPoAccrual } from '../services/po-accrual.service';
 import { applyInbound } from '../services/inventory-valuation.service';
 import { goodsReceiptChecklist } from '../services/inventory-checklist.service';
+import { recordedLine } from '../utils/recordedWording';
 
 const router = Router();
 router.use(authMiddleware);
@@ -121,72 +122,6 @@ router.get(
   },
 );
 
-// GET /:id — single goods receipt with full traceability (PO, vendor, gate
-// pass, inspection, users, and every individual asset generated from it).
-router.get(
-  '/:id',
-  rbacMiddleware(Permission.VIEW_FINANCIALS),
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const projectId = requireProjectId(req);
-      const receipt = await prisma.goodsReceipt.findFirst({
-        where: { id: req.params.id, projectId, deletedAt: null },
-        select: {
-          id: true,
-          receiptNumber: true,
-          status: true,
-          createdAt: true,
-          inspectedAt: true,
-          postedAt: true,
-          items: {
-            select: {
-              id: true, materialName: true, unit: true, deliveredQty: true, acceptedQty: true,
-              rejectedQty: true, rejectionReason: true, itemType: true,
-              poItem: { select: { unitPrice: true, gstRate: true, quantity: true } },
-            },
-          },
-          inspection: { select: { id: true, status: true, completedDate: true } },
-          purchaseOrder: {
-            select: {
-              id: true, poNumber: true, date: true, status: true, paymentType: true, grandTotal: true,
-              vendor: { select: { id: true, name: true, vendorCode: true, referenceBy: true, contactPersonName: true, phone: true } },
-              quotation: { select: { id: true, quotationNumber: true, date: true } },
-              budgetHead: { select: { id: true, particulars: true } },
-              createdByUser: { select: { id: true, name: true } },
-            },
-          },
-          gatePass: {
-            select: {
-              id: true, passNumber: true, date: true, status: true, gatePassType: true,
-              vehicleNumber: true, driverName: true, driverMobile: true,
-              items: { select: { id: true, materialName: true, itemId: true, specification: true, quantity: true, unit: true } },
-              createdByUser: { select: { id: true, name: true } },
-            },
-          },
-          assets: {
-            orderBy: { assetId: 'asc' },
-            select: {
-              id: true, assetId: true, status: true, location: true, serialNumber: true,
-              totalCost: true, warrantyExpiry: true,
-              inventoryItem: { select: { id: true, name: true } },
-            },
-          },
-          createdByUser: { select: { id: true, name: true } },
-          inspectedByUser: { select: { id: true, name: true } },
-          postedByUser: { select: { id: true, name: true } },
-        },
-      });
-      if (!receipt) {
-        res.status(404).json({ error: 'Goods receipt not found' });
-        return;
-      }
-      res.json(receipt);
-    } catch (error) {
-      next(error);
-    }
-  },
-);
-
 /** Quantity already accepted (posted receipts) and still sitting in open receipts, per PO line. */
 async function receivedByPo(poId: string) {
   const receipts = await prisma.goodsReceipt.findMany({
@@ -268,6 +203,73 @@ router.get(
   },
 );
 
+// Declared after the fixed GET paths above, or '/:id' would catch them.
+// GET /:id — single goods receipt with full traceability (PO, vendor, gate
+// pass, inspection, users, and every individual asset generated from it).
+router.get(
+  '/:id',
+  rbacMiddleware(Permission.VIEW_FINANCIALS),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      const receipt = await prisma.goodsReceipt.findFirst({
+        where: { id: req.params.id, projectId, deletedAt: null },
+        select: {
+          id: true,
+          receiptNumber: true,
+          status: true,
+          createdAt: true,
+          inspectedAt: true,
+          postedAt: true,
+          items: {
+            select: {
+              id: true, recordedName: true, recordedSpecification: true, itemId: true, specification: true, materialName: true, unit: true, deliveredQty: true, acceptedQty: true,
+              rejectedQty: true, rejectionReason: true, itemType: true,
+              poItem: { select: { unitPrice: true, gstRate: true, quantity: true } },
+            },
+          },
+          inspection: { select: { id: true, status: true, completedDate: true } },
+          purchaseOrder: {
+            select: {
+              id: true, poNumber: true, date: true, status: true, paymentType: true, grandTotal: true,
+              vendor: { select: { id: true, name: true, vendorCode: true, referenceBy: true, contactPersonName: true, phone: true } },
+              quotation: { select: { id: true, quotationNumber: true, date: true } },
+              budgetHead: { select: { id: true, particulars: true } },
+              createdByUser: { select: { id: true, name: true } },
+            },
+          },
+          gatePass: {
+            select: {
+              id: true, passNumber: true, date: true, status: true, gatePassType: true,
+              vehicleNumber: true, driverName: true, driverMobile: true,
+              items: { select: { id: true, materialName: true, itemId: true, specification: true, quantity: true, unit: true } },
+              createdByUser: { select: { id: true, name: true } },
+            },
+          },
+          assets: {
+            orderBy: { assetId: 'asc' },
+            select: {
+              id: true, assetId: true, status: true, location: true, serialNumber: true,
+              totalCost: true, warrantyExpiry: true,
+              inventoryItem: { select: { id: true, name: true } },
+            },
+          },
+          createdByUser: { select: { id: true, name: true } },
+          inspectedByUser: { select: { id: true, name: true } },
+          postedByUser: { select: { id: true, name: true } },
+        },
+      });
+      if (!receipt) {
+        res.status(404).json({ error: 'Goods receipt not found' });
+        return;
+      }
+      res.json(receipt);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
 router.post(
   '/',
   rbacMiddleware(Permission.MANAGE_INVENTORY),
@@ -316,8 +318,11 @@ router.post(
       // Each line is the PO line it names (by id, else same item + spec, else same name), so
       // two PO lines of one material in different specs stay apart.
       const deliveredItems = req.body.items as { materialName: string; specification?: string | null; poItemId?: string; deliveredQty: number; unit?: string | null }[];
-      const poLineFor = (item: (typeof deliveredItems)[number]) => findLine(po.items, item);
-      const gatePassLineFor = (item: (typeof deliveredItems)[number]) => (gatePass ? findLine(gatePass.items, item) : undefined);
+      // A line may be named as the approved PO still shows it (the wording kept before a rename).
+      const poLineFor = (item: (typeof deliveredItems)[number]) => {
+        const hit = findLine(po.items, item) ?? findLine(po.items.map(recordedLine), item);
+        return hit && po.items.find((line) => line.id === hit.id);
+      };
 
       // Cumulative received (accepted + still in open receipts) must not pass the ordered quantity.
       const { accepted, pending } = await receivedByPo(po.id);
@@ -335,7 +340,8 @@ router.post(
         }
         seenPoLines.add(poItem.id);
         if (gatePass) {
-          const gpItem = gatePassLineFor(item);
+          // Gate pass lines carry current names, so match them through the PO line.
+          const gpItem = findLine(gatePass.items, { materialName: poItem.materialName, itemId: poItem.itemId, specification: poItem.specification });
           if (!gpItem) {
             res.status(400).json({ error: `Item ${item.materialName} was not on gate pass ${gatePass!.passNumber}` });
             return;
@@ -357,6 +363,17 @@ router.post(
         }
       }
 
+      // Pre-fill asset / consumable for the inspector, who can still change it.
+      const suggestedTypes = new Map<unknown, InventoryItemType>();
+      for (const item of deliveredItems) {
+        suggestedTypes.set(item, (await suggestItemType(prisma, projectId, {
+          materialName: poLineFor(item)?.materialName ?? item.materialName,
+          quantity: Number(item.deliveredQty),
+          itemId: poLineFor(item)?.itemId,
+          specification: poLineFor(item)?.specification,
+        })) as InventoryItemType);
+      }
+
       const receiptNumber = await generateReceiptNumber(projectId);
       const receipt = await prisma.goodsReceipt.create({
         data: {
@@ -375,7 +392,7 @@ router.post(
               specification: poLineFor(item)?.specification ?? null,
               unit: item.unit || poLineFor(item)?.unit || null,
               deliveredQty: item.deliveredQty,
-              itemType: InventoryItemType.CONSUMABLE,
+              itemType: suggestedTypes.get(item) ?? InventoryItemType.CONSUMABLE,
             })),
           },
         },
@@ -609,7 +626,7 @@ router.post(
                 materialCode: catalogItem?.code ?? (await materialCodeForName(tx, projectId, line.materialName)),
                 catalogItemId: link.itemId,
                 specification: link.specification,
-                category: autoCategory,
+                category: guessItemType(line.materialName)?.category ?? autoCategory,
                 unit: line.unit || 'nos',
                 itemType: lineItemType,
                 currentStock: 0,

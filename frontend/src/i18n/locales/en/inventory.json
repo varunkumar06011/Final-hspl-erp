@@ -49,6 +49,7 @@
   "consumable": "Consumable",
   "editItem": "Edit Item",
   "typeHelp": "Type can be changed only if item has no stock, transactions, or assets",
+  "typeGuessed": "Filled in from the name. Change it if it is wrong.",
   "update": "Update",
   "create": "Create",
   "absHelp": "Set absolute stock value",

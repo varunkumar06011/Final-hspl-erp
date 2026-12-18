@@ -1,11 +1,14 @@
 import { billableQuantity } from '@hospital-erp/shared';
 import { Box, Table, TableBody, TableCell, TableHead, TableRow } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import ItemNameEdit from './ItemNameEdit';
 import { formatCurrency, formatIndianNumber } from '../utils/enumOptions';
 
 export interface GistItem {
   id?: string;
   materialName: string;
+  itemId?: string | null;
+  specification?: string | null;
   quantity: number | string;
   unit?: string | null;
   /** PO / quotation use unitPrice, a material request uses estimatedRate */
@@ -43,7 +46,7 @@ export default function ItemsGist({ items, max = 4 }: { items?: GistItem[] | nul
             const base = it.amount != null ? Number(it.amount) : billableQuantity(it.quantity, it.unit) * rate;
             return (
               <TableRow key={it.id ?? i}>
-                <TableCell sx={{ ...cell, whiteSpace: 'normal', minWidth: 120 }}>{it.materialName}</TableCell>
+                <TableCell sx={{ ...cell, whiteSpace: 'normal', minWidth: 120 }}>{it.materialName}<ItemNameEdit itemId={it.itemId} specification={it.specification} /></TableCell>
                 <TableCell sx={cell} align="right">{formatIndianNumber(Number(it.quantity))} {it.unit ?? ''}</TableCell>
                 <TableCell sx={cell} align="right">{formatCurrency(rate)}</TableCell>
                 <TableCell sx={cell} align="right">{formatCurrency(base * (1 + Number(it.gstRate ?? 0) / 100))}</TableCell>

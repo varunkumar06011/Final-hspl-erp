@@ -1,12 +1,12 @@
 // Payment voucher amount matching.
 //
 // A payment request may be marked PAID when the amount actually paid (or the
-// linked PAYMENT voucher's total) is within ₹1 of the approved amount, either
-// way. All comparisons are done in whole paise (integers) so floating-point
+// linked PAYMENT voucher's total) is within ₹15 of the approved amount, either
+// way (the accountant rounds paise off and sometimes pays ₹10-15 more or less). All comparisons are done in whole paise (integers) so floating-point
 // noise such as 999.1 - 1000.1 never decides the outcome.
 
 /** Largest allowed difference between the approved and the paid amount, in rupees. */
-export const PAYMENT_MATCH_TOLERANCE = 1;
+export const PAYMENT_MATCH_TOLERANCE = 15;
 
 const TOLERANCE_PAISE = Math.round(PAYMENT_MATCH_TOLERANCE * 100);
 
@@ -16,7 +16,7 @@ export function toPaise(amount: number | string): number {
   return Number.isFinite(n) ? Math.round(n * 100) : NaN;
 }
 
-/** True when `paid` is a valid positive amount within ±₹1 of `expected`. */
+/** True when `paid` is a valid positive amount within ±₹15 of `expected`. */
 export function isWithinPaymentTolerance(expected: number | string, paid: number | string): boolean {
   const e = toPaise(expected);
   const p = toPaise(paid);
@@ -26,7 +26,7 @@ export function isWithinPaymentTolerance(expected: number | string, paid: number
 
 /**
  * Split one actual paid total over several approved amounts: each keeps its own
- * approved amount, and the (at most ₹1) difference goes onto the largest one, so
+ * approved amount, and the (at most ₹15) difference goes onto the largest one, so
  * the recorded amounts add up exactly to what was paid. Returns null when the
  * total is outside the tolerance or a share would not stay positive.
  */

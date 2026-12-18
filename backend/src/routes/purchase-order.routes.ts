@@ -1,3 +1,4 @@
+import { rejectIfStale } from '../utils/staleEdit';
 import { Router, Response, NextFunction } from 'express';
 import { Permission, PaymentStatus, POStatus, POPaymentType, AuditAction, UserRole, GoodsReceiptStatus, isAdminRole, isFirstLevelApproverRole, FIRST_LEVEL_APPROVER_ROLES, VoucherType, GST_LEDGER_NAMES, VendorType, MPRStatus, CatalogItemKind, catalogNameKey, lineKey, billableQuantity } from '@hospital-erp/shared';
 import { createPOSchema, listPOsSchema, approvalActionSchema, editPOSchema, editUnapprovedPOSchema, regeneratePOSchema, changePOPaymentTypeSchema, createContractPOSchema, convertToContractSchema, isUmbrellaContract, createSubPOSchema, createPartPOSchema, updateContractTermsSchema } from '@hospital-erp/shared';
@@ -24,6 +25,9 @@ import { hasPoAccrual, payableAfterDeductions } from '../services/po-accrual.ser
 import { isPartPo, partPoBalance } from '../services/part-po.service';
 import { syncChainDescription, chainDescription } from '../services/description-sync.service';
 import { propagateFromPo, editsStandWithoutReapproval } from '../services/mpr-revision.service';
+import { recordedLine } from '../utils/recordedWording';
+
+import { paidThroughVouchers } from '../services/voucher-settlement.service';
 
 const router = Router();
 router.use(authMiddleware);
@@ -119,7 +123,7 @@ const poInclude = {
       quotationNumber: true,
       date: true,
       createdAt: true,
-      items: { select: { materialName: true, quantity: true, unit: true, unitPrice: true } },
+      items: { select: { recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true } },
       mpr: { select: { id: true, mprNumber: true, technicalRequirements: true, items: { select: { materialName: true, quantity: true, unit: true, estimatedRate: true } } } },
     },
   },
@@ -342,7 +346,7 @@ router.get(
               createdAt: true,
               inspectedAt: true,
               postedAt: true,
-              items: { select: { materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, rejectionReason: true } },
+              items: { select: { recordedName: true, recordedSpecification: true, materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, rejectionReason: true } },
             },
           },
           gatePasses: {
@@ -364,7 +368,7 @@ router.get(
                   postedAt: true,
                   items: {
                     select: {
-                      materialName: true,
+                      recordedName: true, recordedSpecification: true, materialName: true,
                       deliveredQty: true,
                       acceptedQty: true,
                       rejectedQty: true,
@@ -388,7 +392,8 @@ router.get(
         const ordered = Number(item.quantity);
         const accepted = acceptedForPoItem(acceptedMap, item);
         return {
-          materialName: item.materialName,
+          id: item.id,
+          materialName: recordedLine(item).materialName,
           unit: item.unit,
           orderedQuantity: ordered,
           acceptedQuantity: accepted,
@@ -414,7 +419,7 @@ router.get(
           inspectedAt: gr.inspectedAt,
           postedAt: gr.postedAt,
           items: gr.items.map((gri) => ({
-            materialName: gri.materialName,
+            materialName: recordedLine(gri).materialName,
             deliveredQty: Number(gri.deliveredQty),
             acceptedQty: Number(gri.acceptedQty),
             rejectedQty: Number(gri.rejectedQty),
@@ -431,7 +436,7 @@ router.get(
           gatePassStatus: null,
           gatePassDate: gr.createdAt,
           approvedDate: null,
-          items: gr.items.map((gri) => ({ materialName: gri.materialName, deliveredQty: Number(gri.deliveredQty), unit: null })),
+          items: gr.items.map((gri) => ({ materialName: recordedLine(gri).materialName, deliveredQty: Number(gri.deliveredQty), unit: null })),
           goodsReceipts: [
             {
               receiptNumber: gr.receiptNumber,
@@ -439,7 +444,7 @@ router.get(
               inspectedAt: gr.inspectedAt,
               postedAt: gr.postedAt,
               items: gr.items.map((gri) => ({
-                materialName: gri.materialName,
+                materialName: recordedLine(gri).materialName,
                 deliveredQty: Number(gri.deliveredQty),
                 acceptedQty: Number(gri.acceptedQty),
                 rejectedQty: Number(gri.rejectedQty),
@@ -572,7 +577,7 @@ router.post(
           },
           select: {
             id: true, poNumber: true, date: true, status: true, grandTotal: true,
-            items: { select: { materialName: true } },
+            items: { select: { recordedName: true, recordedSpecification: true, materialName: true } },
           },
           orderBy: { createdAt: 'desc' },
           take: 5,
@@ -863,7 +868,7 @@ router.post(
       const projectId = requireProjectId(req);
       const po = await prisma.purchaseOrder.findFirst({
         where: { id: req.params.id, projectId, deletedAt: null },
-        include: { items: { select: { materialName: true }, take: 1, orderBy: { createdAt: 'asc' } } },
+        include: { items: { select: { recordedName: true, recordedSpecification: true, materialName: true }, take: 1, orderBy: { createdAt: 'asc' } } },
       });
       if (!po) {
         res.status(404).json({ error: 'Purchase order not found' });
@@ -1400,6 +1405,8 @@ router.patch(
       }
 
       const updated = await prisma.purchaseOrder.update({ where: { id: contract.id }, data, include: poInclude });
+      // The contract's description is its purchase's one description (no-op when it has no request behind it).
+      if (b.notes !== undefined) await syncChainDescription({ poId: contract.id }, b.notes || null);
 
       await logAudit({
         userId: req.user!.id,
@@ -1490,6 +1497,10 @@ router.get(
         const subId = p.paymentRequest?.poId ?? p.paymentRequest?.invoice?.poId;
         if (subId) paidBySub.set(subId, (paidBySub.get(subId) ?? 0) + Number(p.amount));
       }
+      for (const id of ids) {
+        const viaVouchers = await paidThroughVouchers(prisma, { poId: id });
+        if (viaVouchers > 0) paidBySub.set(id, (paidBySub.get(id) ?? 0) + viaVouchers);
+      }
 
       const rows = allRows.map((s) => {
         const grandTotal = Number(s.grandTotal);
@@ -1568,6 +1579,8 @@ router.patch(
         res.status(404).json({ error: 'Purchase order not found' });
         return;
       }
+
+      if (rejectIfStale(req, res, 'purchase order', existing.updatedAt)) return;
 
       // DELETED POs are frozen — no edits allowed
       if (existing.status === POStatus.DELETED) {
@@ -1922,7 +1935,7 @@ router.post(
             where: { budgetHeadId: po.budgetHeadId, paymentRequest: { poId: po.id, deletedAt: null } },
             _sum: { amount: true },
           });
-          const paidSoFar = Number(paymentsAgg._sum.amount) || 0;
+          const paidSoFar = (Number(paymentsAgg._sum.amount) || 0) + (await paidThroughVouchers(prisma, { poId: po.id }));
           const remainingCommitment = Number(po.grandTotal) - paidSoFar;
           if (remainingCommitment > 0) {
             // Atomic decrement — DB applies the delta.
@@ -1975,7 +1988,8 @@ router.post(
             where: { budgetHeadId: po.budgetHeadId, paymentRequest: { poId: po.id, deletedAt: null } },
             _sum: { amount: true },
           });
-          const remainingCommitment = Number(po.grandTotal) - (Number(paymentsAgg._sum.amount) || 0);
+          const remainingCommitment =
+            Number(po.grandTotal) - (Number(paymentsAgg._sum.amount) || 0) - (await paidThroughVouchers(tx, { poId: po.id }));
           if (remainingCommitment > 0) {
             await tx.budgetHead.update({
               where: { id: po.budgetHeadId },
@@ -2152,6 +2166,7 @@ router.post(
         res.status(404).json({ error: 'Purchase order not found' });
         return;
       }
+      if (rejectIfStale(req, res, 'purchase order', po.updatedAt)) return;
       if (isUmbrellaContract(po)) {
         res.status(400).json({ error: CONTRACT_PO_ITEM_EDIT_ERROR });
         return;
@@ -2465,6 +2480,7 @@ router.post(
         res.status(404).json({ error: 'Purchase order not found' });
         return;
       }
+      if (rejectIfStale(req, res, 'purchase order', po.updatedAt)) return;
       if (po.status !== POStatus.PARTIALLY_DELIVERED) {
         res.status(400).json({ error: 'Only partially delivered POs can be edited' });
         return;
@@ -2581,6 +2597,8 @@ router.post(
                 materialName: i.materialName,
                 itemId: i.itemId ?? null,
                 specification: i.specification ?? null,
+                recordedName: null,
+                recordedSpecification: null,
                 quantity: i.quantity,
                 unit: i.unit,
                 unitPrice: i.unitPrice,
@@ -2929,6 +2947,12 @@ router.post(
           newValue: { budgetHeadId: newBudgetHeadId, budgetHead: newBudgetHead.particulars, committed: toCommit, noReapproval: true },
         });
         res.json(tagged);
+        return;
+      }
+
+      // A voucher payment's budget posting can cover several POs at once, so it cannot be moved from here.
+      if ((await paidThroughVouchers(prisma, { poId: po.id })) > 0) {
+        res.status(409).json({ error: 'This PO was paid through a payment against vouchers. Reverse that payment before changing the budget head.' });
         return;
       }
 

@@ -413,12 +413,12 @@ export default function WorkCalendarPage() {
       {successMsg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccessMsg('')}>{successMsg}</Alert>}
 
       {/* Month navigation */}
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <IconButton onClick={() => setCursor(new Date(cursorYear, cursorMonth - 1, 1))} size="small">
             <PrevIcon />
           </IconButton>
-          <Typography variant="h6" sx={{ minWidth: 180, textAlign: 'center' }}>
+          <Typography variant="h6" sx={{ minWidth: { xs: 120, sm: 180 }, textAlign: 'center', fontSize: { xs: '1.05rem', sm: '1.25rem' } }}>
             {new Date(2000, cursorMonth, 1).toLocaleString(dateLocale(), { month: 'long' })} {cursorYear}
           </Typography>
           <IconButton onClick={() => setCursor(new Date(cursorYear, cursorMonth + 1, 1))} size="small">
@@ -444,9 +444,9 @@ export default function WorkCalendarPage() {
       {/* Calendar grid — horizontally scrollable on small screens */}
       <Card sx={{ p: { xs: 0.5, sm: 1 }, overflow: 'hidden' }}>
         <Box sx={{ overflowX: 'auto' }}>
-          <Box sx={{ minWidth: 700 }}>
+          <Box sx={{ minWidth: { xs: 0, md: 700 } }}>
             {/* Weekday header */}
-            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5, mb: 0.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 0.5, mb: 0.5 }}>
               {WEEKDAYS.map((d, wi) => (
                 <Box key={d} sx={{ textAlign: 'center', py: 0.5 }}>
                   <Typography variant="caption" fontWeight={600} color="text.secondary">{new Date(2024, 0, 7 + wi).toLocaleString(dateLocale(), { weekday: 'short' })}</Typography>
@@ -455,7 +455,7 @@ export default function WorkCalendarPage() {
             </Box>
 
             {/* Day cells */}
-            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 0.5 }}>
               {days.map((day) => {
                 const key = toISODate(day);
                 const inMonth = day.getMonth() === cursorMonth;
@@ -471,7 +471,7 @@ export default function WorkCalendarPage() {
                     key={key}
                     onClick={() => setSelectedDate(key)}
                     sx={{
-                      minHeight: { xs: 84, sm: 110 },
+                      minHeight: { xs: 64, sm: 110 },
                       p: 0.5,
                       border: '1px solid',
                       borderColor: isToday ? 'primary.main' : 'divider',

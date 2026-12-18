@@ -359,7 +359,7 @@ export default function GlobalSearch({ open, onClose }: GlobalSearchProps) {
       onClose={onClose}
       maxWidth="sm"
       fullWidth
-      PaperProps={{ sx: { position: 'fixed', top: 80, m: 0, width: '100%', maxWidth: 560 } }}
+      PaperProps={{ sx: { position: 'fixed', top: { xs: 8, sm: 80 }, m: 0, width: '100%', maxWidth: 560 } }}
     >
       <DialogContent sx={{ p: 0 }} onKeyDown={handleKeyDown}>
         <TextField

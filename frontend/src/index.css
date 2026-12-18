@@ -104,3 +104,114 @@ html, body {
 html[data-no-edit] button:has([data-testid='EditIcon']):not(:where([data-edit-keep] *)) {
   display: none !important;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Mobile / touch responsiveness layer
+   Everything below is scoped to phones/tablets or coarse pointers, so the
+   desktop layout is untouched.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Media never forces the page wider than the screen. */
+img, video, canvas {
+  max-width: 100%;
+}
+
+/* Tables scroll inside their own container, with momentum on iOS, and never
+   drag the whole page sideways. */
+.MuiTableContainer-root {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Touch targets: ~44px for anything tappable on touch screens.
+   Controls inside inputs (adornments), chips and pickers keep their size so
+   field heights and calendars do not grow. */
+@media (pointer: coarse) {
+  .MuiIconButton-root:not(.MuiInputAdornment-root *):not(.MuiPickersDay-root):not(.MuiChip-deleteIcon):not(.MuiAlert-action *):not(.MuiToolbar-root *) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .MuiButton-root.MuiButton-sizeSmall,
+  .MuiToggleButton-root {
+    min-height: 40px;
+  }
+  .MuiMenuItem-root,
+  .MuiListItemButton-root,
+  .MuiTab-root {
+    min-height: 44px;
+  }
+  .MuiCheckbox-root,
+  .MuiRadio-root {
+    padding: 11px;
+  }
+}
+
+/* Inputs: 16px text stops iOS Safari zooming the page when a field is focused. */
+@media (max-width: 899.95px) and (pointer: coarse) {
+  .MuiInputBase-input,
+  .MuiSelect-select,
+  .MuiNativeSelect-select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Dialogs: stay inside the *visible* viewport (dynamic vh excludes the browser
+   toolbar and on-screen keyboard), body scrolls inside, actions stay reachable. */
+@media (max-width: 599.95px) {
+  .MuiDialog-paper {
+    max-height: calc(100dvh - 16px) !important;
+  }
+  .MuiDialog-paperFullScreen {
+    max-height: 100dvh !important;
+    height: 100dvh !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+  .MuiDialogContent-root {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+  /* Save / Cancel / Submit wrap onto a second line instead of overflowing. */
+  .MuiDialogActions-root {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 8px;
+  }
+  .MuiDialogTitle-root {
+    overflow-wrap: anywhere;
+  }
+  /* Pickers / popovers / menus never exceed the screen. */
+  .MuiPopover-paper,
+  .MuiAutocomplete-popper .MuiPaper-root {
+    max-width: calc(100vw - 16px) !important;
+  }
+}
+
+/* Short landscape phones: trim vertical chrome so forms keep usable room. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .MuiDialogTitle-root { padding-top: 8px; padding-bottom: 8px; }
+  .MuiDialogContent-root { padding-top: 8px; }
+}
+
+/* Keep the focused field clear of the sticky bars / on-screen keyboard. */
+input, textarea, select, [contenteditable='true'] {
+  scroll-margin-top: 80px;
+  scroll-margin-bottom: 120px;
+}
+
+/* Pagination / toolbars that would overflow wrap instead. */
+@media (max-width: 599.95px) {
+  .MuiTablePagination-toolbar {
+    justify-content: center;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .MuiTablePagination-spacer {
+    display: none;
+  }
+  .MuiTabs-flexContainer {
+    scroll-snap-type: x proximity;
+  }
+}

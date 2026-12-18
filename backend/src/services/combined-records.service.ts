@@ -1,3 +1,4 @@
+import { allocationsAsPayments } from './voucher-settlement.service';
 import {
   PAYMENT_MATCH_TOLERANCE,
   Permission,
@@ -164,7 +165,7 @@ export type RecordPaymentStatus = 'PAID' | 'PENDING' | 'PARTIAL' | 'UNPAID';
 
 /**
  * Payment status of a record, for colouring its total amount. Null when nothing is
- * payable yet (no live PO with an amount). Paid within ₹1 (PAYMENT_MATCH_TOLERANCE,
+ * payable yet (no live PO with an amount). Paid within ₹15 (PAYMENT_MATCH_TOLERANCE,
  * compared in paise) of the payable counts as fully paid; a request still awaiting
  * approval / its voucher shows as pending; otherwise partially paid or unpaid.
  */
@@ -245,6 +246,22 @@ const listWorkflow = {
     steps: { select: { stepNumber: true, approverRole: true, status: true, approverUserId: true } },
   },
 };
+
+export type RecordStatus = 'INITIATED' | 'PROCESSING' | 'PAID';
+
+/**
+ * The one-word status of a record: Initiated until a PO is approved, Processing from then,
+ * Paid once fully paid. Null for a rejected or cancelled record.
+ */
+export function computeRecordStatus(
+  current: string,
+  pos: { status: string }[],
+  paymentStatus: RecordPaymentStatus | null,
+): RecordStatus | null {
+  if (current === 'CLOSED') return null;
+  if (paymentStatus === 'PAID') return 'PAID';
+  return pos.some((p) => APPROVED_PO.includes(p.status)) ? 'PROCESSING' : 'INITIATED';
+}
 
 /** The step this viewer may approve or reject now, or null (same rules as the approve endpoints). */
 function decidableStep(
@@ -328,6 +345,9 @@ export async function listCombinedRecords(projectId: string, viewer: Viewer, que
       : [],
   ]);
 
+  // Payments made against a PO's or invoice's purchase voucher belong to its record too.
+  const viaVouchers = fin ? await allocationsAsPayments(projectId) : [];
+
   // ── group into records ──
   interface Rec {
     type: RootType;
@@ -376,7 +396,7 @@ export async function listCombinedRecords(projectId: string, viewer: Viewer, que
   const grsByPo = groupBy(grs, (g) => g.poId);
   const invByPo = groupBy(invoices, (i) => i.poId ?? '');
   const invPo = new Map(invoices.map((i) => [i.id, i.poId]));
-  const payByPo = groupBy(payments, (p) => p.poId ?? (p.invoiceId ? invPo.get(p.invoiceId) ?? '' : ''));
+  const payByPo = groupBy([...payments, ...viaVouchers], (p) => p.poId ?? (p.invoiceId ? invPo.get(p.invoiceId) ?? '' : ''));
   const billsByPo = groupBy(siteBills, (b) => b.sitePoId ?? '');
 
   const rows = records.map((r) => {
@@ -465,6 +485,8 @@ export async function listCombinedRecords(projectId: string, viewer: Viewer, que
       materialCount: materials.length,
       amount: Math.round(amount * 100) / 100,
       paymentStatus,
+      // Without financial access the POs and payments are not loaded, so the status is unknown.
+      recordStatus: fin ? computeRecordStatus(stages.current, chainPos, paymentStatus) : null,
       numbers: {
         mpr: r.mpr ? { id: r.mpr.id, number: r.mpr.mprNumber, status: r.mpr.status } : null,
         quotations: r.quotations.map((q) => ({ id: q.id, number: q.quotationNumber, status: q.status })),
@@ -644,6 +666,7 @@ export async function getCombinedRecord(projectId: string, viewer: Viewer, type:
         orderBy: { createdAt: 'asc' },
       })
     : [];
+  if (poIds.length) payments.push(...(await allocationsAsPayments(projectId, { poIds, invoiceIds })));
 
   const finalizerName = new Map(finalizers.map((u) => [u.id, u.name]));
   const isSiteBatch = pos.some((p) => p.isSiteBillBatch);

@@ -79,6 +79,7 @@ const AssetsPage = lazyWithRetry(() => import('./pages/AssetsPage'));
 const AssetDetailPage = lazyWithRetry(() => import('./pages/AssetDetailPage'));
 const AssetScanPage = lazyWithRetry(() => import('./pages/AssetScanPage'));
 const PhotosPage = lazyWithRetry(() => import('./pages/PhotosPage'));
+const ConstructionProgressPage = lazyWithRetry(() => import('./pages/ConstructionProgressPage'));
 const IssuesPage = lazyWithRetry(() => import('./pages/IssuesPage'));
 const InspectionsPage = lazyWithRetry(() => import('./pages/InspectionsPage'));
 const DocumentsPage = lazyWithRetry(() => import('./pages/DocumentsPage'));
@@ -86,12 +87,14 @@ const LabourPage = lazyWithRetry(() => import('./pages/LabourPage'));
 const SettingsPage = lazyWithRetry(() => import('./pages/SettingsPage'));
 const UsersPage = lazyWithRetry(() => import('./pages/UsersPage'));
 const DuplicatesPage = lazyWithRetry(() => import('./pages/DuplicatesPage'));
+const DuplicateBillsPage = lazyWithRetry(() => import('./pages/DuplicateBillsPage'));
 const ProjectsPage = lazyWithRetry(() => import('./pages/ProjectsPage'));
 const InwardFundsPage = lazyWithRetry(() => import('./pages/InwardFundsPage'));
 const ExpenditurePage = lazyWithRetry(() => import('./pages/ExpenditurePage'));
 const MaterialPurchaseRequestsPage = lazyWithRetry(() => import('./pages/MaterialPurchaseRequestsPage'));
 const CombinedRecordsPage = lazyWithRetry(() => import('./pages/CombinedRecordsPage'));
 const MyWorkPage = lazyWithRetry(() => import('./pages/MyWorkPage'));
+const PendingPage = lazyWithRetry(() => import('./pages/PendingPage'));
 const SiteBillsPage = lazyWithRetry(() => import('./pages/SiteBillsPage'));
 const TransactionRegisterPage = lazyWithRetry(() => import('./pages/TransactionRegisterPage'));
 const CommentsPage = lazyWithRetry(() => import('./pages/CommentsPage'));
@@ -147,6 +150,7 @@ const ROUTES = [
   { path: '/assets', element: <AssetsPage /> },
   { path: '/assets/:itemId', element: <AssetDetailPage /> },
   { path: '/labour', element: <LabourPage /> },
+  { path: '/construction-progress', element: <ConstructionProgressPage /> },
   { path: '/photos', element: <PhotosPage /> },
   { path: '/issues', element: <IssuesPage /> },
   { path: '/inspections', element: <InspectionsPage /> },
@@ -159,6 +163,7 @@ const ROUTES = [
   { path: '/activity-log', element: <ActivityLogPage /> },
   { path: '/users', element: <UsersPage /> },
   { path: '/duplicates', element: <DuplicatesPage /> },
+  { path: '/duplicate-bills', element: <DuplicateBillsPage /> },
   { path: '/projects', element: <ProjectsPage /> },
   // Admin 1 / Admin 2 only (the page and its API check it)
   { path: '/module-access', element: <ModuleAccessPage /> },
@@ -171,6 +176,7 @@ const ROUTES = [
   { path: '/material-purchase-requests', element: <MaterialPurchaseRequestsPage /> },
   { path: '/combined-records', element: <CombinedRecordsPage /> },
   { path: '/my-work', element: <MyWorkPage /> },
+  { path: '/pending', element: <PendingPage /> },
   { path: '/site-bills', element: <SiteBillsPage /> },
 ];
 

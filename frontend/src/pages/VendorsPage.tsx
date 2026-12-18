@@ -7,13 +7,15 @@ import {
 } from '@mui/material';
 import { Link as LinkIcon, ReceiptLong as StatementIcon, AccountBalance as BankIcon } from '@mui/icons-material';
 import { useQuery } from '@tanstack/react-query';
-import { hasPermission, Permission, UserRole } from '@hospital-erp/shared';
+import { canViewBankNumbers, hasPermission, Permission, UserRole } from '@hospital-erp/shared';
 import { useAuthStore } from '../stores/authStore';
 import EntityPage from '../components/EntityPage';
 import ResponsiveDialog from '../components/ResponsiveDialog';
 import ResponsiveTable from '../components/ResponsiveTable';
 import VendorHistoryDialog from '../components/VendorHistoryDialog';
 import VendorBankAccountsDialog from '../components/VendorBankAccountsDialog';
+import VendorBankSection from '../components/bank/VendorBankSection';
+import { BankSectionValue, bankPayload, draftErrors } from '../components/bank/bankDraft';
 import api from '../config/api';
 import { formatDate, formatCurrency, formatIndianNumber, STATUS_COLORS, enumLabel } from '../utils/enumOptions';
 import { useTranslation } from 'react-i18next';
@@ -326,6 +328,12 @@ export default function VendorsPage() {
   // Vendor-only users (Site Supervisor) edit vendor details but see no money figures.
   const fin = !!user && hasPermission(user.role as UserRole, Permission.VIEW_FINANCIALS, user.extraPermissions);
   const canEditVendor = !!user && hasPermission(user.role as UserRole, Permission.CREATE_VENDOR, user.extraPermissions);
+  const canSeeNumbers = !!user && canViewBankNumbers(user.role as UserRole, user.extraPermissions);
+  // The form's bank section value turns into the API's bankAccounts / removedBankAccountIds.
+  const vendorPayload = ({ bankSection, ...form }: Record<string, unknown>) => ({
+    ...form,
+    ...bankPayload(bankSection as BankSectionValue | undefined),
+  });
   const FIN_KEYS = ['totalBilled', 'totalPaid', 'outstanding', 'weOwe', 'theyOwe'];
 
   return (
@@ -335,6 +343,8 @@ export default function VendorsPage() {
       <EntityPage
         title={t('title')}
         endpoint="/vendors"
+        buildPayload={vendorPayload}
+        awaitServer={(form) => Object.keys(bankPayload(form.bankSection as BankSectionValue | undefined)).length > 0}
         entityName={t('entity')}
         entityType="VENDOR"
         deepLinkField="name"
@@ -356,6 +366,17 @@ export default function VendorsPage() {
           { key: 'outstanding', label: t('outstanding'), render: (r: Record<string, unknown>) => `₹${Number(r.outstanding ?? 0).toLocaleString('en-IN')}` },
           { key: 'weOwe', label: t('weOwe'), render: (r: Record<string, unknown>) => r.ledgerId ? `₹${Number(r.weOwe ?? 0).toLocaleString('en-IN')}` : '—' },
           { key: 'theyOwe', label: t('theyOwe'), render: (r: Record<string, unknown>) => r.ledgerId ? `₹${Number(r.theyOwe ?? 0).toLocaleString('en-IN')}` : '—' },
+          { key: 'bankSummary', label: t('bankColumn'), render: (r: Record<string, unknown>) => {
+            const b = r.bankSummary as { count: number; primaryBankName?: string | null; primaryAccount?: string | null; pending: number } | undefined;
+            if (!b?.count) return '—';
+            return (
+              <Box component="span">
+                {[b.primaryBankName, b.primaryAccount].filter(Boolean).join(' · ')}
+                {b.count > 1 && ` ${t('bankMore', { n: b.count - 1 })}`}
+                {b.pending > 0 && <Chip size="small" color="warning" label={t('bankPending')} sx={{ ml: 0.5 }} />}
+              </Box>
+            );
+          } },
           { key: 'status', label: t('status') },
         ].filter((c) => fin || !FIN_KEYS.includes(c.key))}
         statusKey="status"
@@ -393,21 +414,25 @@ export default function VendorsPage() {
           ] },
           { name: 'materials', label: t('materialsSupplied'), type: 'materials-list' },
           { name: 'panNumber', label: t('panNumber'), type: 'text' },
-          // Bank accounts live only in the accounts list (one source); the form just opens it.
-          { name: 'bankAccountsLink', label: t('bankAccounts'), type: 'custom', render: ({ editing }) => (
-            editing ? (
-              <Button
-                variant="outlined"
-                size="small"
-                startIcon={<BankIcon />}
-                onClick={() => setBankVendor({ id: String(editing.id), name: String(editing.name ?? '') })}
-              >
-                {t('bankAccounts')}
-              </Button>
-            ) : (
-              <Typography variant="caption" color="text.secondary">{t('bankAccountsAfterSave')}</Typography>
-            )
-          ) },
+          // All of the vendor's bank accounts, saved together with the vendor. People who may not
+          // see account numbers get no section at all.
+          ...(canEditVendor && canSeeNumbers ? [{
+            name: 'bankSection',
+            label: t('bankDetailsTitle'),
+            type: 'custom' as const,
+            render: ({ editing, value, setValue, showErrors }: { editing: Record<string, unknown> | null; value: unknown; setValue: (v: unknown) => void; showErrors: boolean }) => (
+              <VendorBankSection
+                vendorId={editing ? String(editing.id) : null}
+                value={value as BankSectionValue | undefined}
+                onChange={setValue}
+                showErrors={showErrors}
+              />
+            ),
+            validate: (value: unknown) => {
+              const entries = (value as BankSectionValue | undefined)?.entries ?? [];
+              return entries.some((e) => Object.keys(draftErrors(e, entries)).length > 0) ? t('bankFixErrors') : null;
+            },
+          }] : []),
           { name: 'address', label: t('address'), type: 'textarea' },
           { name: 'email', label: t('email'), type: 'text' },
           { name: 'description', label: t('description'), type: 'textarea' },

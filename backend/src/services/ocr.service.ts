@@ -44,7 +44,7 @@ export type {
  * Try to extract text from a PDF using pdfjs-dist.
  * Returns the extracted text or null if no text could be extracted (scanned PDF).
  */
-async function tryExtractPdfText(buffer: Buffer, maxPages = 3): Promise<string | null> {
+export async function tryExtractPdfText(buffer: Buffer, maxPages = 3): Promise<string | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
 
@@ -122,7 +122,8 @@ async function renderPdfPagesToPng(buffer: Buffer, maxPages = 1): Promise<Buffer
 export async function extractFromFile(
   fileBuffer: Buffer,
   mimeType: string,
-  documentType: OcrDocumentType
+  documentType: OcrDocumentType,
+  options: { localOnly?: boolean } = {}
 ): Promise<OcrResult> {
   const isImage = mimeType.startsWith('image/');
   const isPdf = mimeType === 'application/pdf';
@@ -176,7 +177,7 @@ export async function extractFromFile(
   // column-oriented OCR result can look superficially valid while assigning
   // a quantity to the wrong column. OpenAI receives the original image for
   // visual layout understanding, not just Tesseract's reordered text.
-  if (isOcrLlmConfigured()) {
+  if (!options.localOnly && isOcrLlmConfigured()) {
     try {
       if (rawImages && rawImages.length > 0) {
         console.log('[OCR] Using OpenAI vision to structure the document layout');

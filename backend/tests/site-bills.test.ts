@@ -13,6 +13,8 @@ const prismaMock = vi.hoisted(() => {
   return m;
 });
 vi.mock('../src/config/prisma', () => ({ prisma: prismaMock }));
+// Duplicate bill rules have their own tests; here every bill is clear.
+vi.mock('../src/services/bill-registry.service', () => ({ assertBillProcessable: vi.fn(async () => {}), registerBill: vi.fn() }));
 vi.mock('../src/services/audit.service', () => ({ logAudit: vi.fn(async () => undefined) }));
 vi.mock('../src/services/push.service', () => ({ notifyApprovers: vi.fn(async () => undefined) }));
 vi.mock('../src/services/sequence.service', () => ({ generateProjectSequenceNumber: vi.fn(async () => 'V001') }));

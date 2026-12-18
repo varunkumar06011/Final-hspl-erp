@@ -1,6 +1,6 @@
 import { Router, Response, NextFunction } from 'express';
 import { Permission, AuditAction } from '@hospital-erp/shared';
-import { createPhotoSchema, listPhotosSchema } from '@hospital-erp/shared';
+import { createPhotoSchema, listPhotosSchema, updatePhotoSchema } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
@@ -73,6 +73,13 @@ router.post(
         return;
       }
 
+      // Construction Progress is built from these words, so a photo cannot be saved without them.
+      const caption = String(req.body.caption ?? '').trim();
+      if (!caption) {
+        res.status(400).json({ error: 'Write a description for the photo' });
+        return;
+      }
+
       const storage = getStorageService();
       const uploadResult = await storage.upload(req.file.buffer, req.file.originalname, req.file.mimetype, 'photos');
       const filePath = uploadResult.filePath;
@@ -84,7 +91,7 @@ router.post(
           activityId: req.body.activityId || null,
           zone: req.body.zone || null,
           imageUrl: filePath,
-          caption: req.body.caption || null,
+          caption,
           takenAt: req.body.takenAt ? new Date(req.body.takenAt) : new Date(),
           tag: req.body.tag || 'DURING',
           uploadedBy: req.user!.id,
@@ -100,13 +107,16 @@ router.post(
         newValue: { fileName: req.file.originalname, tag: record.tag },
       });
 
-      notifyAllHeads(projectId, {
-        entityType: 'SITE_PHOTO',
-        entityId: record.id,
-        title: 'New Site Photo Uploaded',
-        body: `${req.file.originalname} — Tag: ${record.tag}`,
-        url: '/photos',
-      }).catch((err) => console.error('[Push] Photo notification error:', err));
+      // When many photos are sent together only the first one notifies.
+      if (req.body.quiet !== 'true') {
+        notifyAllHeads(projectId, {
+          entityType: 'SITE_PHOTO',
+          entityId: record.id,
+          title: 'New Site Photo Uploaded',
+          body: `${caption} — Tag: ${record.tag}`,
+          url: '/photos',
+        }).catch((err) => console.error('[Push] Photo notification error:', err));
+      }
 
       res.status(201).json(record);
     } catch (error) {
@@ -150,6 +160,50 @@ router.post(
       }).catch((err) => console.error('[Push] Photo notification error:', err));
 
       res.status(201).json(record);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+const indiaDay = (date: Date) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
+
+// PATCH /:id — correct the description or the date of work
+router.patch(
+  '/:id',
+  rbacMiddleware(Permission.UPLOAD_PHOTOS),
+  validateMiddleware(updatePhotoSchema),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      const { caption, takenAt } = req.body as { caption: string; takenAt?: Date };
+      const existing = await prisma.sitePhoto.findFirst({ where: { id: req.params.id, projectId } });
+      if (!existing) {
+        res.status(404).json({ error: 'Photo not found' });
+        return;
+      }
+      if (takenAt && indiaDay(takenAt) > indiaDay(new Date())) {
+        res.status(400).json({ error: 'The date of work cannot be in the future' });
+        return;
+      }
+
+      const record = await prisma.sitePhoto.update({
+        where: { id: existing.id },
+        data: { caption, ...(takenAt ? { takenAt } : {}) },
+      });
+
+      await logAudit({
+        userId: req.user!.id,
+        action: AuditAction.UPDATE,
+        entityType: 'SITE_PHOTO',
+        entityId: record.id,
+        projectId,
+        oldValue: { caption: existing.caption, takenAt: existing.takenAt },
+        newValue: { caption: record.caption, takenAt: record.takenAt },
+      });
+
+      res.json(record);
     } catch (error) {
       next(error);
     }

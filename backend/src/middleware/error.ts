@@ -2,6 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import { Prisma } from '@prisma/client';
 import { ZodError } from 'zod';
 import { logger } from '../utils/logger';
+import { BillDuplicateError } from '../services/bill-registry.service';
+import { duplicateResponse } from '../services/duplicate-attempts.service';
 
 /**
  * Detect a ZodError that may come from a different instance of the `zod`
@@ -23,6 +25,14 @@ export function errorMiddleware(
   res: Response,
   _next: NextFunction
 ): void {
+  if (err instanceof BillDuplicateError) {
+    const req = _req as Request & { user?: { id: string; role: string; name?: string; directPermissions?: string[] } };
+    duplicateResponse(err, req.user!, req.originalUrl)
+      .then((body) => res.status(409).json(body))
+      .catch(() => res.status(409).json({ error: err.message, code: err.code }));
+    return;
+  }
+
   logger.error({ event: 'unhandled_error', message: err.message, stack: err.stack });
 
   if (isZodError(err)) {
@@ -40,6 +50,10 @@ export function errorMiddleware(
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === 'P2025') {
       res.status(404).json({ error: 'Record not found' });
+      return;
+    }
+    if (err.code === 'P2002' && String(err.meta?.target ?? '').includes('identityKey')) {
+      res.status(409).json({ error: 'This bill has just been registered by someone else. It cannot be entered again.', code: 'DUPLICATE_BILL' });
       return;
     }
     if (err.code === 'P2002') {

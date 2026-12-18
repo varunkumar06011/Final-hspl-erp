@@ -357,6 +357,8 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "materialName",
     "itemId",
     "specification",
+    "recordedName",
+    "recordedSpecification",
     "unit",
     "deliveredQty",
     "acceptedQty",
@@ -519,6 +521,7 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "currentBalance",
     "isActive",
     "isSystem",
+    "budgetHeadId",
     "createdAt",
     "updatedAt",
     "deletedAt"
@@ -590,6 +593,17 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "updatedAt",
     "deletedAt"
   ],
+  "PaymentAllocation": [
+    "id",
+    "paymentRequestId",
+    "journalVoucherId",
+    "amount",
+    "invoiceId",
+    "poId",
+    "budgetHeadId",
+    "budgetPosted",
+    "createdAt"
+  ],
   "PaymentRequest": [
     "id",
     "invoiceId",
@@ -612,6 +626,7 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "createdAt",
     "updatedAt",
     "deletedAt",
+    "vendorBankAccountId",
     "approvalWorkflowId"
   ],
   "PaymentSheetNarration": [
@@ -685,11 +700,31 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "materialName",
     "itemId",
     "specification",
+    "recordedName",
+    "recordedSpecification",
     "quantity",
     "unit",
     "unitPrice",
     "amount",
     "gstRate",
+    "createdAt"
+  ],
+  "ProgressItem": [
+    "id",
+    "stageId",
+    "name",
+    "sortOrder",
+    "weight",
+    "status",
+    "statusBy",
+    "statusAt",
+    "createdAt"
+  ],
+  "ProgressStage": [
+    "id",
+    "name",
+    "sortOrder",
+    "weight",
     "createdAt"
   ],
   "PurchaseOrder": [
@@ -745,6 +780,8 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "materialName",
     "itemId",
     "specification",
+    "recordedName",
+    "recordedSpecification",
     "quantity",
     "unit",
     "unitPrice",
@@ -890,7 +927,6 @@ export const GUARDED_COLUMNS: Record<string, readonly string[]> = {
     "category",
     "bankName",
     "accountHolderName",
-    "bankAccountNumber",
     "ifscCode",
     "address",
     "phone",

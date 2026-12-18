@@ -11,7 +11,7 @@ import {
   isApproverRole,
   canOverrideApprovals,
 } from '@hospital-erp/shared';
-import { createStockEntrySchema, rejectStockEntrySchema, lineLabel } from '@hospital-erp/shared';
+import { createStockEntrySchema, rejectStockEntrySchema, lineLabel, guessItemType } from '@hospital-erp/shared';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { findInventoryItemForMaterial, materialCodeForName } from '../services/inventory-match.service';
@@ -80,13 +80,14 @@ async function postEntry(
       );
     }
     if (!item) {
-      const category = line.category?.trim() || (lineType === InventoryItemType.ASSET ? 'ASSET' : 'CONSUMABLE');
+      const typeCategory = lineType === InventoryItemType.ASSET ? 'ASSET' : 'CONSUMABLE';
+      const category = line.category?.trim() || guessItemType(line.materialName)?.category || typeCategory;
       item = await tx.inventoryItem.create({
         data: {
           projectId: entry.projectId,
           // One stock item per catalog item + spec: "Steel - 12mm TMT Bar".
           name: lineLabel(line),
-          sku: await generateSku(tx, entry.projectId, category),
+          sku: await generateSku(tx, entry.projectId, line.category?.trim() || typeCategory),
           materialCode: (link.itemId ? (await tx.catalogItem.findUnique({ where: { id: link.itemId }, select: { code: true } }))?.code : null)
             ?? (await materialCodeForName(tx, entry.projectId, line.materialName)),
           catalogItemId: link.itemId,

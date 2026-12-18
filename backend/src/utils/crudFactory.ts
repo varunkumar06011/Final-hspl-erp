@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from 'express';
 import { ZodSchema } from 'zod';
 import { Prisma } from '@prisma/client';
+import { rejectIfStale } from './staleEdit';
 import { prisma } from '../config/prisma';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
@@ -32,6 +33,16 @@ interface CrudConfig {
   transformUpdate?: (body: Record<string, unknown>, userId: string, projectId: string, existingId: string) => Record<string, unknown> | Promise<Record<string, unknown>>;
   transformList?: (records: Record<string, unknown>[], projectId: string, viewer: { role: string; extraPermissions?: readonly string[] | null }) => Record<string, unknown>[] | Promise<Record<string, unknown>[]>;
   beforeDelete?: (id: string) => Promise<void>;
+  /**
+   * Extra writes for related rows, run in the same transaction as the create / update. The
+   * function it returns runs after the commit (audit, notifications).
+   */
+  writeRelated?: (
+    tx: Prisma.TransactionClient,
+    recordId: string,
+    body: Record<string, unknown>,
+    req: AuthenticatedRequest,
+  ) => Promise<(() => Promise<void>) | void>;
   afterCreate?: (record: Record<string, unknown>, userId: string, projectId: string) => void | Promise<void>;
   afterUpdate?: (record: Record<string, unknown>, userId: string, projectId: string) => void | Promise<void>;
 }
@@ -197,7 +208,7 @@ export function createCrudRouter(config: CrudConfig): Router {
           data = await config.transformCreate(req.body, req.user!.id, projectId);
         }
 
-        const record = await model.create({ data, include: config.include });
+        const record = await saveWithRelated(config, req, (client) => client.create({ data, include: config.include }));
 
         await logAudit({
           userId: req.user!.id,
@@ -240,16 +251,17 @@ export function createCrudRouter(config: CrudConfig): Router {
           return;
         }
 
+        // Stale-edit guard (opt-in): see utils/staleEdit.ts.
+        if (rejectIfStale(req, res, config.entityType.toLowerCase().replace(/_/g, ' '), (existing as { updatedAt?: Date | null }).updatedAt)) return;
+
         let updateData: Record<string, unknown> = req.body;
         if (config.transformUpdate) {
           updateData = await config.transformUpdate(req.body, req.user!.id, requireProjectId(req), req.params.id);
         }
 
-        const updated = await model.update({
-          where: { id: req.params.id },
-          data: updateData,
-          include: config.include,
-        });
+        const updated = await saveWithRelated(config, req, (client) =>
+          client.update({ where: { id: req.params.id }, data: updateData, include: config.include }),
+        );
 
         await logAudit({
           userId: req.user!.id,
@@ -319,6 +331,29 @@ export function createCrudRouter(config: CrudConfig): Router {
   );
 
   return router;
+}
+
+/** The create / update itself, plus config.writeRelated in one transaction when there is one. */
+async function saveWithRelated(
+  config: CrudConfig,
+  req: AuthenticatedRequest,
+  write: (client: any) => Promise<any>,
+): Promise<any> {
+  if (!config.writeRelated) return write((prisma as any)[config.model]);
+  const after: { commit?: () => Promise<void> } = {};
+  const record = await prisma.$transaction(
+    async (tx) => {
+      const saved = await write((tx as any)[config.model]);
+      after.commit = (await config.writeRelated!(tx, saved.id, req.body, req)) || undefined;
+      // Related writes may have changed the record itself (mirrored columns): read it again.
+      return after.commit
+        ? (tx as any)[config.model].findUnique({ where: { id: saved.id }, include: config.include })
+        : saved;
+    },
+    { timeout: 20000 },
+  );
+  await after.commit?.();
+  return record;
 }
 
 function buildFilterWhere(filters: Record<string, unknown>): Record<string, unknown> {

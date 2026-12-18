@@ -96,5 +96,9 @@
   "mOwners": "{{n}} owner accounts",
   "mSystem": "{{n}} system ledgers (GST/expense)",
   "noCustom": "No custom groups yet. Create a sub-group (e.g. \"Travel Expenses\" under \"Indirect Expenses\") for finer classification in reports.",
-  "noLedgers": "No ledgers found. Click \"Sync Ledgers\" to auto-create ledgers for your existing vendors, banks, and owners, or click \"New Ledger\" to create one manually."
+  "noLedgers": "No ledgers found. Click \"Sync Ledgers\" to auto-create ledgers for your existing vendors, banks, and owners, or click \"New Ledger\" to create one manually.",
+  "budgetHead": "Budget head (optional)",
+  "budgetHeadHelp": "Payments posted to this ledger are charged to this budget head automatically. A head picked on a voucher line still wins.",
+  "budgetHeadNone": "None",
+  "budgetHeadLine": "Budget head: {{head}}"
 }

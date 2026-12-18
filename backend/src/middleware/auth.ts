@@ -12,8 +12,12 @@ import {
 import type { User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import { isProjectUsable } from '../services/project.service';
+import { enterSyncContext } from '../services/data-sync/context';
+import { recordCache } from '../services/perf/perfMonitor';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const SESSION_DAYS = 30;
+const SESSION_RENEW_BELOW_SECONDS = (SESSION_DAYS / 2) * 86400;
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -95,7 +99,11 @@ const userCache = new Map<string, { user: User | null; expiresAt: number }>();
 async function cachedUser(key: string, load: () => Promise<User | null>): Promise<User | null> {
   if (USER_CACHE_MS === 0) return load();
   const hit = userCache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.user;
+  if (hit && hit.expiresAt > Date.now()) {
+    recordCache('authUser', true);
+    return hit.user;
+  }
+  recordCache('authUser', false);
   const user = await load();
   if (userCache.size > 5_000) userCache.clear();
   userCache.set(key, { user, expiresAt: Date.now() + USER_CACHE_MS });
@@ -124,6 +132,8 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  */
 function passModuleGuard(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   const user = req.user;
+  // Attribute every database write of this request to its project and user (data sync).
+  if (user) enterSyncContext({ projectId: user.projectId, userId: user.id });
   const url = req.originalUrl || req.url;
   if (user && url && req.method && !READ_METHODS.has(req.method)) {
     const apiPath = url.split('?')[0].replace(/^\/api(?=\/)/, '');
@@ -186,7 +196,7 @@ export async function authMiddleware(
     // JWT token (from PIN-based login) — 3-part dot-separated token
     if (idToken.split('.').length === 3) {
       try {
-        const decoded = jwt.verify(idToken, JWT_SECRET) as { userId: string; projectId?: string };
+        const decoded = jwt.verify(idToken, JWT_SECRET) as { userId: string; projectId?: string; exp?: number };
         const user = await cachedUser(`id:${decoded.userId}`, () =>
           prisma.user.findUnique({ where: { id: decoded.userId } }),
         );
@@ -203,6 +213,11 @@ export async function authMiddleware(
           return;
         }
         req.user = toRequestUser(user, await activeProjectId(decoded.projectId, user.projectId));
+        // Sliding session: a token in its last half of life is swapped for a fresh one, so people
+        // who use the app are never logged out; only someone away for the full period is.
+        if (decoded.exp && decoded.exp - Date.now() / 1000 < SESSION_RENEW_BELOW_SECONDS) {
+          res.setHeader('x-refreshed-token', jwt.sign({ userId: decoded.userId, projectId: decoded.projectId }, JWT_SECRET, { expiresIn: SESSION_DAYS * 86400 }));
+        }
         passModuleGuard(req, res, next);
         return;
       } catch {

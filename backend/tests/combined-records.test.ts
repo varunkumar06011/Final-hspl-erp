@@ -148,9 +148,9 @@ describe('combined records payment status (total amount colour)', () => {
   it('partially paid when some, not all, is paid', () => {
     expect(status([po(1000)], [{ status: 'PAID', amount: 400.25 }])).toBe('PARTIAL');
   });
-  it('fully paid within the ₹1 tolerance (decimals compared in paise)', () => {
-    expect(status([po(1000.5)], [{ status: 'PAID', amount: 999.5 }])).toBe('PAID');
-    expect(status([po(1000.5)], [{ status: 'PAID', amount: 999.49 }])).toBe('PARTIAL');
+  it('fully paid within the ₹15 round-off tolerance (decimals compared in paise)', () => {
+    expect(status([po(1000.5)], [{ status: 'PAID', amount: 985.5 }])).toBe('PAID');
+    expect(status([po(1000.5)], [{ status: 'PAID', amount: 985.49 }])).toBe('PARTIAL');
     expect(status([po(600), po(400.1)], [{ status: 'PAID', amount: 600 }, { status: 'PAID', amount: 400.1 }])).toBe('PAID');
   });
   it('uses net payable when set', () => {

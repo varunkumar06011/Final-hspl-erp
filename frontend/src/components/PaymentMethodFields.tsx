@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Box, Grid, MenuItem, TextField, ToggleButton, ToggleButtonGroup, Typography, Alert } from '@mui/material';
 import {
   AccountBalance as BankIcon,
@@ -29,6 +30,10 @@ export interface SavedBankAccount {
   accountNumber: string;
   ifscCode: string;
   isPrimary: boolean;
+  branchName?: string | null;
+  accountType?: string | null;
+  verificationStatus?: string;
+  updatedAt?: string;
 }
 
 /** Payment fields of a request that has a stored payee account (its own account, else the vendor's). */
@@ -67,6 +72,8 @@ export function paymentErrorKey(v: PaymentFieldsValue, hasVendor: boolean): stri
   if (!v.method) return 'errPaymentType';
   if (v.method !== MPRPaymentMethod.BANK_TRANSFER) return null;
   if (!hasVendor) return 'errBankVendor';
+  // A saved account was checked when it was saved (its number may arrive masked).
+  if (v.bankAccountId) return null;
   if (!/^[0-9]{6,20}$/.test(v.accountNumber.trim())) return 'errAccountNumber';
   if (!IFSC_PATTERN.test(v.ifscCode.trim().toUpperCase())) return 'errIfsc';
   return null;
@@ -77,9 +84,9 @@ export function paymentPayload(v: PaymentFieldsValue) {
   const bank = v.method === MPRPaymentMethod.BANK_TRANSFER;
   return {
     paymentMethod: v.method || undefined,
-    // A saved account chosen from the list; the details below describe the same account.
+    // A saved account chosen from the list, or the details of a new one.
     vendorBankAccountId: bank && v.bankAccountId ? v.bankAccountId : undefined,
-    accountDetails: bank
+    accountDetails: bank && !v.bankAccountId
       ? {
           accountHolderName: v.accountHolderName.trim() || undefined,
           accountNumber: v.accountNumber.trim(),
@@ -123,8 +130,8 @@ export default function PaymentMethodFields({
   const { t } = useTranslation('mpr');
   const bank = value.method === MPRPaymentMethod.BANK_TRANSFER;
   const errKey = showError ? paymentErrorKey(value, hasVendor) : null;
-  const acctBad = showError && bank && !/^[0-9]{6,20}$/.test(value.accountNumber.trim());
-  const ifscBad = showError && bank && !IFSC_PATTERN.test(value.ifscCode.trim().toUpperCase());
+  const acctBad = showError && bank && !value.bankAccountId && !/^[0-9]{6,20}$/.test(value.accountNumber.trim());
+  const ifscBad = showError && bank && !value.bankAccountId && !IFSC_PATTERN.test(value.ifscCode.trim().toUpperCase());
 
   const { data: accountsData } = useQuery({
     queryKey: ['/vendors', vendorId, 'bank-accounts'],
@@ -153,6 +160,24 @@ export default function PaymentMethodFields({
       bankName: a.bankName ?? '',
     });
   };
+
+  // Preselect the vendor's primary account when nothing is entered yet (once per vendor, so
+  // choosing "new account" afterwards stays chosen), and show a picked account's own details.
+  const preselected = useRef<string | null>(null);
+  useEffect(() => {
+    if (!bank || !vendorId || !accountsData) return;
+    const picked = value.bankAccountId ? accounts.find((a) => a.id === value.bankAccountId) : undefined;
+    if (picked) {
+      preselected.current = vendorId;
+      if (picked.accountNumber !== value.accountNumber) pickAccount(picked.id);
+      return;
+    }
+    if (preselected.current === vendorId || value.accountNumber) return;
+    const primary = accounts.find((a) => a.isPrimary);
+    if (!primary) return;
+    preselected.current = vendorId;
+    pickAccount(primary.id);
+  });
 
   return (
     <Box sx={{ mb: 2 }}>

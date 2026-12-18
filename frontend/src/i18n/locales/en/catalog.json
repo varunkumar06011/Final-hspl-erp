@@ -1,4 +1,9 @@
 {
+  "editName": "Edit description",
+  "editNameField": "Item name",
+  "editSpecField": "Specification",
+  "editNameNote": "This changes the item in every module and project. Approved purchase orders, finalized quotations and posted goods receipts keep their original wording.",
+  "editSave": "Save",
   "specAdded": "\"{{spec}}\" added to {{item}}",
   "specAddFailed": "Could not add the specification",
   "addSpecOption": "Add \"{{spec}}\" as a new specification",

@@ -5,7 +5,11 @@ const mocks = vi.hoisted(() => ({
   poAgg: vi.fn(),
 }));
 vi.mock('../src/config/prisma', () => ({
-  prisma: { payment: { aggregate: mocks.payAgg }, purchaseOrder: { aggregate: mocks.poAgg } },
+  prisma: {
+    payment: { aggregate: mocks.payAgg },
+    purchaseOrder: { aggregate: mocks.poAgg },
+    paymentAllocation: { aggregate: vi.fn().mockResolvedValue({ _sum: { amount: null } }) },
+  },
 }));
 
 import { isPartPo, partPoBalance, EXCLUDE_PART_POS } from '../src/services/part-po.service';

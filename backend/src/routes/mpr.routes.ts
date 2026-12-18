@@ -1,3 +1,4 @@
+import { assertBillProcessable, digestFiles, precheckBill, registerBill, type BillInput } from '../services/bill-registry.service';
 import { Router, Response, NextFunction } from 'express';
 import {
   Permission,
@@ -8,7 +9,7 @@ import {
   MPRPaymentMethod,
   isSuperAdmin,
 } from '@hospital-erp/shared';
-import { createMPRSchema, updateMPRSchema, listMPRSchema, approvalActionSchema, changeMPRPaymentMethodSchema } from '@hospital-erp/shared';
+import { createMPRSchema, updateMPRSchema, listMPRSchema, approvalActionSchema, changeMPRPaymentMethodSchema, createMPRDraftSchema, updateMPRDraftSchema } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
@@ -29,8 +30,9 @@ import { nextCode, resolveCatalogLines } from '../services/catalog.service';
 import { CatalogItemKind, catalogNameKey, lineKey, isAdminRole, billableQuantity } from '@hospital-erp/shared';
 import multer from 'multer';
 import { syncChainDescription } from '../services/description-sync.service';
-import { makePrimary } from '../services/vendor-bank.service';
+import { addAccount, lockVendor, recordBankChanges, BankActor } from '../services/vendor-bank.service';
 import { findMprDuplicates, type DuplicateLine } from '../services/mpr-duplicate.service';
+import { draftSubmitProblems } from '../services/mpr-draft.service';
 import { z } from 'zod';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
@@ -174,6 +176,12 @@ async function validatePayment(
       select: { bankAccountNumber: true, ifscCode: true },
     });
     if (v?.bankAccountNumber && v?.ifscCode) return;
+    // A primary account still waiting for approval is not on the vendor's columns yet.
+    const primary = await prisma.vendorBankAccount.findFirst({
+      where: { vendorId: vendor.vendorId, isPrimary: true, deletedAt: null, vendor: { projectId, deletedAt: null } },
+      select: { id: true },
+    });
+    if (primary) return;
   }
   throw new PaymentInputError('Account number and IFSC code are required for a bank transfer');
 }
@@ -192,13 +200,13 @@ async function resolvePayeeAccount(args: {
   details?: AccountDetails;
   vendorBankAccountId?: string | null;
   projectId: string;
-  userId: string;
+  actor: BankActor;
 }): Promise<string | null> {
   if (args.method !== MPRPaymentMethod.BANK_TRANSFER) return null;
   if (!args.vendorId) throw new PaymentInputError('Choose a vendor before selecting bank transfer');
   const vendorId = args.vendorId;
   const projectId = args.projectId;
-  const ownedBy = { vendorId, vendor: { projectId, deletedAt: null } };
+  const ownedBy = { vendorId, deletedAt: null, vendor: { projectId, deletedAt: null } };
 
   if (args.vendorBankAccountId) {
     const chosen = await prisma.vendorBankAccount.findFirst({ where: { id: args.vendorBankAccountId, ...ownedBy }, select: { id: true } });
@@ -217,30 +225,13 @@ async function resolvePayeeAccount(args: {
   });
   if (existing) return existing.id;
 
-  const { id, count } = await prisma.$transaction(async (tx) => {
-    const existingCount = await tx.vendorBankAccount.count({ where: { vendorId } });
-    const account = await tx.vendorBankAccount.create({
-      data: {
-        vendorId,
-        bankName: d.bankName ?? null,
-        accountHolderName: d.accountHolderName ?? null,
-        accountNumber: d.accountNumber,
-        ifscCode: d.ifscCode,
-        isPrimary: false,
-      },
-    });
-    if (existingCount === 0) await makePrimary(tx, vendorId, account.id);
-    return { id: account.id, count: existingCount };
+  // Typed on a request by someone who cannot approve bank details: it waits for verification.
+  const { account, change } = await prisma.$transaction(async (tx) => {
+    await lockVendor(tx, vendorId);
+    return addAccount(tx, vendorId, d, args.actor);
   });
-  await logAudit({
-    userId: args.userId,
-    action: AuditAction.UPDATE,
-    entityType: 'VENDOR',
-    entityId: vendorId,
-    projectId,
-    newValue: { bankAccountAdded: { accountNumber: d.accountNumber, ifscCode: d.ifscCode, isPrimary: count === 0 } },
-  });
-  return id;
+  await recordBankChanges(projectId, vendorId, args.actor.id, [change]);
+  return account.id;
 }
 
 /** Whether the account a request would pay to is the one it already pays to (no new account is made). */
@@ -613,25 +604,35 @@ router.get(
   },
 );
 
+// "Save as draft" is validated by the lenient draft schema, everything else as strictly as ever.
+function validateRequest(strict: z.ZodTypeAny, draft: z.ZodTypeAny) {
+  const full = validateMiddleware(strict);
+  const lenient = validateMiddleware(draft);
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) =>
+    (req.body?.saveAsDraft === true ? lenient : full)(req, res, next);
+}
+
 // POST / — create MPR
 router.post(
   '/',
   rbacMiddleware(Permission.CREATE_MPR),
-  validateMiddleware(createMPRSchema),
+  validateRequest(createMPRSchema, createMPRDraftSchema),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const projectId = requireProjectId(req);
       const mprNumber = await nextRequestNumber(projectId, req.body.requestType);
 
-      await validatePayment(req.body.paymentMethod, req.body.accountDetails, { vendorId: req.body.vendorId, hasNewVendor: !!req.body.newVendor?.name, vendorBankAccountId: req.body.vendorBankAccountId }, projectId);
+      const asDraft = req.body.saveAsDraft === true;
+      if (!asDraft) await validatePayment(req.body.paymentMethod, req.body.accountDetails, { vendorId: req.body.vendorId, hasNewVendor: !!req.body.newVendor?.name, vendorBankAccountId: req.body.vendorBankAccountId }, projectId);
       const vendorId = await resolveVendor(req.body, projectId, req.user!.id);
-      const paymentBankAccountId = await resolvePayeeAccount({
+      // A draft may have chosen bank transfer before choosing the vendor.
+      const paymentBankAccountId = asDraft && !vendorId ? null : await resolvePayeeAccount({
         method: req.body.paymentMethod,
         vendorId,
         details: req.body.accountDetails,
         vendorBankAccountId: req.body.vendorBankAccountId,
         projectId,
-        userId: req.user!.id,
+        actor: req.user!,
       });
 
       const items = await catalogLines(req.body.items, req.body.requestType, req.user!.id);
@@ -718,7 +719,7 @@ router.post(
 router.put(
   '/:id',
   rbacMiddleware(Permission.CREATE_MPR),
-  validateMiddleware(updateMPRSchema),
+  validateRequest(updateMPRSchema, updateMPRDraftSchema),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const projectId = requireProjectId(req);
@@ -734,6 +735,11 @@ router.put(
       let wasSubmitted = existing.status === MPRStatus.SUBMITTED || wasApproved;
       if (existing.status !== MPRStatus.DRAFT && !wasSubmitted) {
         res.status(400).json({ error: 'Cannot edit MPR after it has been rejected, cancelled, or closed' });
+        return;
+      }
+      const asDraft = req.body.saveAsDraft === true;
+      if (asDraft && existing.status !== MPRStatus.DRAFT) {
+        res.status(400).json({ error: 'Only a draft can be saved as a draft' });
         return;
       }
       // Approved MPR with quotation(s) raised: it stays approved, the change is
@@ -819,7 +825,7 @@ router.put(
         paymentChanged = !(await isCurrentPayee(currentPayeeId, req.body.vendorBankAccountId, req.body.accountDetails));
       }
       if (paymentChanged) await assertCanChangePayment(req.user!, existing);
-      if (effectiveMethod === MPRPaymentMethod.BANK_TRANSFER && (paymentTouched || vendorChanged)) {
+      if (!asDraft && effectiveMethod === MPRPaymentMethod.BANK_TRANSFER && (paymentTouched || vendorChanged)) {
         await validatePayment(
           effectiveMethod,
           req.body.accountDetails,
@@ -833,14 +839,15 @@ router.put(
         updateData.vendorId = await resolveVendor(req.body, projectId, req.user!.id);
       }
       if (effectiveMethod === MPRPaymentMethod.BANK_TRANSFER) {
-        if (paymentTouched || vendorChanged) {
+        const payeeVendorId = (updateData.vendorId as string | null | undefined) ?? existing.vendorId;
+        if ((paymentTouched || vendorChanged) && !(asDraft && !payeeVendorId)) {
           updateData.paymentBankAccountId = await resolvePayeeAccount({
             method: effectiveMethod,
-            vendorId: (updateData.vendorId as string | null | undefined) ?? existing.vendorId,
+            vendorId: payeeVendorId,
             details: req.body.accountDetails,
             vendorBankAccountId: req.body.vendorBankAccountId,
             projectId,
-            userId: req.user!.id,
+            actor: req.user!,
           });
         }
       } else {
@@ -1015,7 +1022,7 @@ router.post(
         details: accountDetails,
         vendorBankAccountId,
         projectId,
-        userId: req.user!.id,
+        actor: req.user!,
       });
       const record = await prisma.materialPurchaseRequest.update({
         where: { id: existing.id },
@@ -1055,7 +1062,7 @@ router.post(
       const projectId = requireProjectId(req);
       const existing = await prisma.materialPurchaseRequest.findFirst({
         where: { id: req.params.id, projectId, deletedAt: null },
-        include: { items: true },
+        include: { items: true, vendor: { select: { bankAccountNumber: true, ifscCode: true } } },
       });
       if (!existing) {
         res.status(404).json({ error: 'Material Purchase Request not found' });
@@ -1065,8 +1072,9 @@ router.post(
         res.status(400).json({ error: 'Only DRAFT MPRs can be submitted' });
         return;
       }
-      if (existing.items.length === 0) {
-        res.status(400).json({ error: 'Cannot submit an MPR with no items' });
+      const problems = draftSubmitProblems(existing);
+      if (problems.length) {
+        res.status(400).json({ error: `This draft is not complete yet. Open it with Edit and ${problems.join('; ')}.` });
         return;
       }
 
@@ -1141,6 +1149,7 @@ router.post(
         res.status(403).json({ error: 'Only heads can approve material purchase requests' });
         return;
       }
+      if (mpr.isSiteBill) await assertBillProcessable(prisma, 'SITE_BILL', mpr.id);
 
       const step = approvalService.findApprovableStep(mpr.approvalWorkflow.steps, req.user!);
       if (!step) {
@@ -1269,6 +1278,22 @@ router.post(
         return;
       }
 
+      // The same bill document must not close a second request.
+      const requestReview = req.header('x-duplicate-review') === 'request';
+      const receiptBill: BillInput & { sourceId: string } = {
+        projectId,
+        sourceType: 'REQUEST_RECEIPT',
+        sourceId: mpr.id,
+        reference: mpr.mprNumber,
+        vendorId: mpr.vendorId,
+        vendorName: mpr.vendor?.name,
+        billDate: new Date(),
+        amount: Number(mpr.estimatedTotal ?? 0),
+        ...(await digestFiles([req.file])),
+        createdBy: req.user!.id,
+      };
+      await precheckBill(receiptBill, requestReview);
+
       const isImage = req.file.mimetype.startsWith('image/');
       const subPath = isImage ? 'images' : 'documents';
       const prefixedFileName = `mpr-receipts/${subPath}/${mpr.mprNumber}-${req.file.originalname}`;
@@ -1286,6 +1311,7 @@ router.post(
         },
         include: mprInclude,
       });
+      await registerBill(prisma, receiptBill, { mode: 'existing' });
 
       await logAudit({ userId: req.user!.id, action: AuditAction.CLOSE_MPR, entityType: 'material_purchase_requests', entityId: record.id, projectId, newValue: { mprNumber: record.mprNumber, receiptFileName: req.file.originalname } });
       res.json(record);

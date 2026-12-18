@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { recordedLine } from '../utils/recordedWording';
 import sharp from 'sharp';
 import { getStorageService } from './storage.service';
 
@@ -165,7 +166,7 @@ function drawPoDetails(doc: PDFKit.PDFDocument, e: any, startY: number): number 
   y = Math.max(y, blockTop + vBoxH + 10);
 
   // PO items table
-  const items = po?.items ?? [];
+  const items = (po?.items ?? []).map(recordedLine);
   if (items.length > 0) {
     const iCols = [
       { label: 'S.No', w: 24 },

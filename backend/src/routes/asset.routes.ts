@@ -1,5 +1,5 @@
 import { Router, Response, NextFunction } from 'express';
-import { Permission, AuditAction, AssetStatus, AssetMovementType, InventoryItemType, isAdminRole } from '@hospital-erp/shared';
+import { Permission, AuditAction, AssetStatus, AssetMovementType, InventoryItemType, isAdminRole, canManageCatalog } from '@hospital-erp/shared';
 import {
   listAssetsSchema,
   createAssetSchema,
@@ -22,6 +22,7 @@ import { validateMiddleware } from '../middleware/validate';
 import { logAudit } from '../services/audit.service';
 import { getProjectCode } from '../services/project.service';
 import { notifyAdmins } from '../services/push.service';
+import { findUnnumberedAssets, numberItem } from '../services/asset-legacy.service';
 
 const router = Router();
 
@@ -35,7 +36,7 @@ const warrantyNotifyLastSent = new Map<string, string>();
 // Admin roles are checked dynamically via isAdminRole() to support ADMIN_3, ADMIN_4, etc.
 
 const assetInclude = {
-  inventoryItem: { select: { id: true, name: true, category: true, unit: true, itemType: true } },
+  inventoryItem: { select: { id: true, name: true, category: true, unit: true, itemType: true, catalogItemId: true, specification: true } },
   issuedByUser: { select: { id: true, name: true } },
   movements: {
     orderBy: { timestamp: 'desc' as const },
@@ -123,10 +124,84 @@ router.get(
         prisma.asset.count({ where }),
       ]);
 
+      // Which one of its item each unit is (1st, 2nd...), whatever the page or filter: for "Ventilator - ICU - 01".
+      const itemIds = [...new Set(data.map((a) => a.inventoryItemId))];
+      const siblings = itemIds.length
+        ? await prisma.asset.findMany({
+            where: { projectId, inventoryItemId: { in: itemIds } },
+            select: { id: true, inventoryItemId: true },
+            orderBy: { assetId: 'asc' },
+          })
+        : [];
+      const counts = new Map<string, number>();
+      const unitNos = new Map<string, number>();
+      for (const s of siblings) {
+        const n = (counts.get(s.inventoryItemId) ?? 0) + 1;
+        counts.set(s.inventoryItemId, n);
+        unitNos.set(s.id, n);
+      }
+
       res.json({
-        data,
+        data: data.map((a) => ({ ...a, unitNo: unitNos.get(a.id) ?? null })),
         pagination: { page: Number(page), pageSize: Number(pageSize), total, totalPages: Math.ceil(total / Number(pageSize)) },
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /legacy — stock that was here before assets were typed and numbered
+router.get(
+  '/legacy',
+  authMiddleware,
+  rbacMiddleware(Permission.MANAGE_INVENTORY),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      res.json({ data: await findUnnumberedAssets(requireProjectId(req)) });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /legacy/number — give the picked old items asset numbers (admins, heads, supervisors)
+router.post(
+  '/legacy/number',
+  authMiddleware,
+  rbacMiddleware(Permission.MANAGE_INVENTORY),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      // A consumable turned into an asset cannot be turned back.
+      if (!canManageCatalog(req.user!.role, req.user!.extraPermissions)) {
+        res.status(403).json({ error: 'Only Admins, Heads and Supervisors can number old assets' });
+        return;
+      }
+      const itemIds: unknown = req.body?.itemIds;
+      if (!Array.isArray(itemIds) || itemIds.length === 0 || itemIds.length > 100 || !itemIds.every((id) => typeof id === 'string')) {
+        res.status(400).json({ error: 'itemIds must list 1 to 100 inventory items' });
+        return;
+      }
+
+      let created = 0;
+      let items = 0;
+      for (const itemId of new Set(itemIds as string[])) {
+        const done = await numberItem(projectId, itemId, req.user!.id);
+        if (!done) continue;
+        items += 1;
+        created += done.assetIds.length;
+        await logAudit({
+          userId: req.user!.id,
+          action: AuditAction.CREATE,
+          entityType: 'ASSET',
+          entityId: itemId,
+          projectId,
+          oldValue: { name: done.name, itemType: done.wasType },
+          newValue: { itemType: InventoryItemType.ASSET, assetIds: done.assetIds },
+        });
+      }
+      res.status(201).json({ items, created });
     } catch (error) {
       next(error);
     }
@@ -709,7 +784,7 @@ router.get(
 // complete backtrackable history. Falls back to snapshot strings when a FK is
 // null (e.g. legacy assets whose source record was deleted).
 const traceInclude = {
-  inventoryItem: { select: { id: true, name: true, category: true, unit: true, itemType: true } },
+  inventoryItem: { select: { id: true, name: true, category: true, unit: true, itemType: true, catalogItemId: true, specification: true } },
   vendor: {
     select: {
       id: true, vendorCode: true, name: true, referenceBy: true, contactPersonName: true,
@@ -720,7 +795,7 @@ const traceInclude = {
     select: {
       id: true, quotationNumber: true, date: true, status: true, totalAmount: true, gstAmount: true,
       grandTotal: true, fileName: true, filePath: true, fileMimeType: true,
-      items: { select: { id: true, materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } },
+      items: { select: { id: true, recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true, amount: true, gstRate: true } },
       createdByUser: { select: { id: true, name: true } },
     },
   },
@@ -732,7 +807,7 @@ const traceInclude = {
       quotation: { select: { id: true, quotationNumber: true, date: true } },
       budgetHead: { select: { id: true, particulars: true } },
       createdByUser: { select: { id: true, name: true } },
-      items: { select: { id: true, materialName: true, quantity: true, unit: true, unitPrice: true, gstRate: true, amount: true } },
+      items: { select: { id: true, recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true, gstRate: true, amount: true } },
     },
   },
   gatePass: {
@@ -746,7 +821,7 @@ const traceInclude = {
   goodsReceipt: {
     select: {
       id: true, receiptNumber: true, status: true, createdAt: true, inspectedAt: true, postedAt: true,
-      items: { select: { id: true, materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, rejectionReason: true, itemType: true } },
+      items: { select: { id: true, recordedName: true, recordedSpecification: true, materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, rejectionReason: true, itemType: true } },
       inspection: { select: { id: true, status: true, completedDate: true } },
       createdByUser: { select: { id: true, name: true } },
       inspectedByUser: { select: { id: true, name: true } },
@@ -1546,9 +1621,9 @@ router.get(
             ...assetInclude,
             vendor: { select: { id: true, vendorCode: true, name: true, referenceBy: true, contactPersonName: true, contactPersonPhone: true, phone: true, address: true } },
             quotation: { select: { id: true, quotationNumber: true, date: true, status: true, grandTotal: true } },
-            purchaseOrder: { select: { id: true, poNumber: true, date: true, status: true, paymentType: true, grandTotal: true, vendor: { select: { id: true, name: true, vendorCode: true } }, budgetHead: { select: { id: true, particulars: true } }, createdByUser: { select: { id: true, name: true } }, items: { select: { id: true, materialName: true, quantity: true, unit: true, unitPrice: true, gstRate: true } } } },
+            purchaseOrder: { select: { id: true, poNumber: true, date: true, status: true, paymentType: true, grandTotal: true, vendor: { select: { id: true, name: true, vendorCode: true } }, budgetHead: { select: { id: true, particulars: true } }, createdByUser: { select: { id: true, name: true } }, items: { select: { id: true, recordedName: true, recordedSpecification: true, materialName: true, quantity: true, unit: true, unitPrice: true, gstRate: true } } } },
             gatePass: { select: { id: true, passNumber: true, date: true, status: true, gatePassType: true, items: { select: { id: true, materialName: true, quantity: true, unit: true } }, createdByUser: { select: { id: true, name: true } } } },
-            goodsReceipt: { select: { id: true, receiptNumber: true, status: true, createdAt: true, inspectedAt: true, postedAt: true, items: { select: { id: true, materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, itemType: true } }, inspection: { select: { id: true, status: true, completedDate: true } }, createdByUser: { select: { id: true, name: true } }, inspectedByUser: { select: { id: true, name: true } }, postedByUser: { select: { id: true, name: true } } } },
+            goodsReceipt: { select: { id: true, receiptNumber: true, status: true, createdAt: true, inspectedAt: true, postedAt: true, items: { select: { id: true, recordedName: true, recordedSpecification: true, materialName: true, deliveredQty: true, acceptedQty: true, rejectedQty: true, itemType: true } }, inspection: { select: { id: true, status: true, completedDate: true } }, createdByUser: { select: { id: true, name: true } }, inspectedByUser: { select: { id: true, name: true } }, postedByUser: { select: { id: true, name: true } } } },
           },
         });
         res.json({ ...publicFields, authenticated: true, full: fullAsset });

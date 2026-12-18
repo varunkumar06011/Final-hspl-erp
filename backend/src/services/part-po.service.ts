@@ -10,6 +10,7 @@
  * No schema change: a part PO is a PO whose `parentPoId` points at the main PO and
  * whose `regenerationNumber` is 0 (regenerated POs always start at 1).
  */
+import { paidThroughVouchers } from './voucher-settlement.service';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma';
 
@@ -42,7 +43,8 @@ export async function partPoBalance(main: { id: string; grandTotal: unknown; net
       _sum: { grandTotal: true },
     }),
   ]);
-  const paid = Number(paidAgg._sum.amount) || 0;
+  // Payments made against the PO's purchase voucher count as paid too.
+  const paid = (Number(paidAgg._sum.amount) || 0) + (await paidThroughVouchers(prisma, { poId: main.id }));
   const inSubPos = Number(subAgg._sum.grandTotal) || 0;
   const remaining = Math.max(0, Math.round((total - paid - inSubPos) * 100) / 100);
   return { total, paid, inSubPos, remaining };

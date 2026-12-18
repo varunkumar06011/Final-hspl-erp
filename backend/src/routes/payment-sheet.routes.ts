@@ -1,3 +1,5 @@
+import { idempotent } from '../middleware/idempotency';
+import { assertRequestBillsProcessable, assertVoucherBillsProcessable, BillDuplicateError } from '../services/bill-registry.service';
 import { Router, Response, NextFunction } from 'express';
 import { Permission, AuditAction, PaymentStatus, POStatus, isAdminRole } from '@hospital-erp/shared';
 import { createPaymentSheetSchema, listPaymentSheetsSchema, updatePaymentSheetSchema, upsertPaymentSheetNarrationSchema } from '@hospital-erp/shared';
@@ -538,6 +540,7 @@ router.get(
 // POST / — create a payment sheet entry against a PO (must be approved) or a voucher
 router.post(
   '/',
+  idempotent,
   rbacMiddleware(Permission.VIEW_FINANCIALS),
   upload.single('file'),
   validateMiddleware(createPaymentSheetSchema),
@@ -571,6 +574,30 @@ router.post(
           return;
         }
         docLabel = voucher.jvNumber;
+      }
+
+      if (poId) await assertRequestBillsProcessable(prisma, { poId });
+      else await assertVoucherBillsProcessable(prisma, [voucherId]);
+      // The same payment (document, amount and reference) entered twice.
+      if (reference?.trim()) {
+        const twin = await prisma.paymentSheet.findFirst({
+          where: {
+            projectId,
+            deletedAt: null,
+            ...(poId ? { poId } : { voucherId }),
+            amount: Number(amount),
+            reference: { equals: reference.trim(), mode: 'insensitive' },
+          },
+          select: { id: true },
+        });
+        if (twin) {
+          throw new BillDuplicateError(
+            'DUPLICATE_BILL',
+            { projectId, reference, amount: Number(amount) },
+            null,
+            `A payment of this amount with reference ${reference} is already on the sheet for ${docLabel}`,
+          );
+        }
       }
 
       // Handle file upload (bill / receipt)

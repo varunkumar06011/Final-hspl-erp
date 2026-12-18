@@ -39,7 +39,8 @@ import {
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
-import { AssetStatus, isAdminRole } from '@hospital-erp/shared';
+import AssetTimeline from '../components/AssetTimeline';
+import { AssetStatus, isAdminRole, assetDisplayName, assetPurchaseDate, straightLineDepreciation, assetUsage } from '@hospital-erp/shared';
 import { enumLabel, enumToOptions, formatDate } from '../utils/enumOptions';
 import api, { extractErrorMessage } from '../config/api';
 import { QR_BASE_URL } from '../config/appConfig';
@@ -50,6 +51,7 @@ import TraceabilityChain, { TraceData } from '../components/TraceabilityChain';
 
 import { useTranslation } from 'react-i18next';
 import { useCreateReview } from '../components/CreateReview';
+import ItemNameEdit from '../components/ItemNameEdit';
 const STATUS_COLORS: Record<string, 'success' | 'warning' | 'info' | 'error' | 'default'> = {
   ACTIVE: 'success',
   ISSUED: 'warning',
@@ -60,6 +62,8 @@ const STATUS_COLORS: Record<string, 'success' | 'warning' | 'info' | 'error' | '
 interface AssetRow {
   id: string;
   assetId: string;
+  unitNo: number | null;
+  createdAt: string;
   serialNumber: string | null;
   status: string;
   location: string;
@@ -92,7 +96,7 @@ interface AssetRow {
   movements: { id: string; type: string; fromLocation: string | null; toLocation: string | null; fromStatus: string | null; toStatus: string | null; reason: string | null; notes: string | null; timestamp: string; user: { id: string; name: string; role: string } }[];
   maintenances: { id: string; reason: string; maintenanceVendor: string | null; technician: string | null; notes: string | null; cost: string | null; sentAt: string; completedAt: string | null; completionNotes: string | null; finalCost: string | null; sentByUser: { name: string }; completedByUser: { name: string } | null }[];
   scans: { id: string; timestamp: string; location: string | null; user: { id: string; name: string } | null }[];
-  inventoryItem: { id: string; name: string; category: string | null; unit: string; itemType: string };
+  inventoryItem: { id: string; name: string; category: string | null; unit: string; itemType: string; catalogItemId?: string | null; specification?: string | null };
 }
 
 export default function AssetDetailPage() {
@@ -302,19 +306,18 @@ export default function AssetDetailPage() {
 
   const qrBaseUrl = QR_BASE_URL;
 
-  // Depreciation calculation
+  // Straight line only, counted from the day it was bought (not from when it was last issued).
   const calcDepreciation = (asset: AssetRow | undefined) => {
-    if (!asset || !asset.unitPrice || !asset.usefulLifeYears) return null;
-    const cost = Number(asset.unitPrice);
-    const life = Number(asset.usefulLifeYears);
-    const salvage = Number(asset.salvageValue ?? 0);
-    if (asset.depreciationMethod === 'STRAIGHT_LINE') {
-      const annualDep = (cost - salvage) / life;
-      const yearsElapsed = (Date.now() - new Date(asset.issuedAt ?? asset.movements?.[asset.movements.length - 1]?.timestamp ?? Date.now()).getTime()) / (1000 * 60 * 60 * 24 * 365);
-      const accDep = Math.min(annualDep * Math.max(yearsElapsed, 0), cost - salvage);
-      return { annualDep, accDep, currentValue: cost - accDep };
-    }
-    return null;
+    if (!asset || asset.depreciationMethod !== 'STRAIGHT_LINE') return null;
+    const from = assetPurchaseDate(asset);
+    if (!from) return null;
+    const result = straightLineDepreciation({
+      cost: Number(asset.unitPrice),
+      salvage: Number(asset.salvageValue ?? 0),
+      lifeYears: Number(asset.usefulLifeYears),
+      from,
+    });
+    return result && { annualDep: result.annual, accDep: result.accumulated, currentValue: result.currentValue, from };
   };
 
   const isExpiringSoon = (dateStr: string | null) => {
@@ -418,7 +421,10 @@ export default function AssetDetailPage() {
                   sx={{ cursor: 'pointer', backgroundColor: selectedAsset?.id === row.id ? 'action.selected' : undefined }}
                   onClick={() => setSelectedAssetIds([row.id])}
                 >
-                  <TableCell data-label={tr('assetId')}><strong>{row.assetId}</strong></TableCell>
+                  <TableCell data-label={tr('assetId')}>
+                    <strong>{assetDisplayName(row.inventoryItem.name, row)}</strong>
+                    <Typography variant="caption" color="text.secondary" display="block">{row.assetId}</Typography>
+                  </TableCell>
                   <TableCell data-label={tr('serial')}>{row.serialNumber ?? '—'}</TableCell>
                   <TableCell data-label={tr('status')}>
                     <Chip label={enumLabel(row.status)} size="small" color={STATUS_COLORS[row.status] ?? 'default'} />
@@ -508,8 +514,8 @@ export default function AssetDetailPage() {
                   <Box sx={{ textAlign: 'center' }}>
                     <Card variant="outlined" sx={{ p: 2, display: 'inline-block' }}>
                       <QRCodeSVG value={`${qrBaseUrl}/scan/${selectedAsset.assetId}`} size={160} level="M" />
-                      <Typography variant="h6" fontWeight={700} sx={{ mt: 1 }}>{selectedAsset.assetId}</Typography>
-                      <Typography variant="body2" color="text.secondary">{selectedAsset.inventoryItem.name}</Typography>
+                      <Typography variant="h6" fontWeight={700} sx={{ mt: 1 }}>{assetDisplayName(selectedAsset.inventoryItem.name, selectedAsset)}<ItemNameEdit itemId={selectedAsset.inventoryItem.catalogItemId} specification={selectedAsset.inventoryItem.specification} /></Typography>
+                      <Typography variant="body2" color="text.secondary">{selectedAsset.assetId}</Typography>
                       <Typography variant="caption" color="text.secondary">{selectedAsset.location}</Typography>
                     </Card>
                     <Box sx={{ mt: 1 }}>
@@ -586,10 +592,20 @@ export default function AssetDetailPage() {
                         <Grid item xs={6} sm={4}><DetailField label={tr('salvageValue')} value={selectedAsset.salvageValue ? `₹${Number(selectedAsset.salvageValue).toLocaleString('en-IN')}` : '—'} /></Grid>
                         <Grid item xs={6} sm={4}><DetailField label={tr('annualDepreciation')} value={`₹${calcDepreciation(selectedAsset)!.annualDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`} /></Grid>
                         <Grid item xs={6} sm={4}><DetailField label={tr('accumulatedDep')} value={`₹${calcDepreciation(selectedAsset)!.accDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`} /></Grid>
+                        <Grid item xs={6} sm={4}><DetailField label={tr('countedFrom')} value={formatDate(calcDepreciation(selectedAsset)!.from.toISOString())} /></Grid>
                         <Grid item xs={6} sm={4}><DetailField label={tr('currentValue')} value={`₹${calcDepreciation(selectedAsset)!.currentValue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`} /></Grid>
                       </Grid>
                     </>
                   )}
+
+                  <Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>{tr('usage')}</Typography>
+                  <Grid container spacing={1}>
+                    <Grid item xs={6} sm={4}><DetailField label={tr('boughtAgo')} value={assetUsage(selectedAsset).daysSinceBought === null ? '—' : tr('days', { count: assetUsage(selectedAsset).daysSinceBought ?? 0 })} /></Grid>
+                    <Grid item xs={6} sm={4}><DetailField label={tr('inUse')} value={tr('days', { count: assetUsage(selectedAsset).daysInUse })} /></Grid>
+                  </Grid>
+
+                  <Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>{tr('lifeHistory')}</Typography>
+                  <AssetTimeline asset={selectedAsset} />
 
                   {selectedAsset.notes && (
                     <Box sx={{ mt: 2 }}>

@@ -78,6 +78,8 @@ interface Ledger {
   currentBalance: number;
   isActive: boolean;
   isSystem: boolean;
+  budgetHeadId?: string | null;
+  budgetHead?: { id: string; slNo: number; particulars: string } | null;
   createdAt: string;
 }
 
@@ -162,6 +164,13 @@ export default function LedgersPage() {
       return response.data;
     },
   });
+
+  // Budget heads a ledger can default to (payments posted to the ledger are charged to it).
+  const { data: budgetHeadsData } = useQuery({
+    queryKey: ['/budget-heads', 'all-active'],
+    queryFn: async () => (await api.get('/budget-heads', { params: { page: 1, pageSize: 100 } })).data,
+  });
+  const budgetHeadOptions: Array<{ id: string; slNo: number; particulars: string }> = budgetHeadsData?.data ?? [];
 
   const { data: syncStatus } = useQuery<SyncStatus>({
     queryKey: ['/ledgers/sync/status'],
@@ -365,14 +374,14 @@ export default function LedgersPage() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ name: '', group: LedgerGroup.INDIRECT_EXPENSE, openingBalance: 0, isActive: true });
+    setForm({ name: '', group: LedgerGroup.INDIRECT_EXPENSE, openingBalance: 0, isActive: true, budgetHeadId: '' });
     setError('');
     setDialogOpen(true);
   };
 
   const openEdit = (ledger: Ledger) => {
     setEditing(ledger);
-    setForm({ name: ledger.name, group: ledger.group, isActive: ledger.isActive });
+    setForm({ name: ledger.name, group: ledger.group, isActive: ledger.isActive, budgetHeadId: ledger.budgetHeadId ?? '' });
     setError('');
     setDialogOpen(true);
   };
@@ -384,8 +393,8 @@ export default function LedgersPage() {
     }
     setError('');
     const payload = editing
-      ? { name: form.name, group: form.group, isActive: form.isActive }
-      : { name: form.name, group: form.group, openingBalance: Number(form.openingBalance) || 0, isActive: form.isActive };
+      ? { name: form.name, group: form.group, isActive: form.isActive, budgetHeadId: form.budgetHeadId || null }
+      : { name: form.name, group: form.group, openingBalance: Number(form.openingBalance) || 0, isActive: form.isActive, budgetHeadId: form.budgetHeadId || null };
     if (editing) createMutation.mutate({ editing, payload, form });
     else review(() => createMutation.mutate({ editing, payload, form }));
   };
@@ -431,6 +440,11 @@ export default function LedgersPage() {
       <TableCell sx={{ fontWeight: 500 }} data-label={tr('ledgerName')}>
         {ledger.name}
         {ledger.isSystem && <Chip label={tr('system')} size="small" variant="outlined" sx={{ ml: 1 }} />}
+        {ledger.budgetHead && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+            {tr('budgetHeadLine', { head: `${ledger.budgetHead.slNo}. ${ledger.budgetHead.particulars}` })}
+          </Typography>
+        )}
       </TableCell>
       <TableCell data-label={tr('type')}>
         <Typography variant="caption" color="text.secondary">
@@ -800,6 +814,18 @@ export default function LedgersPage() {
               helperText={tr('groupHelp')}
             >
               {ledgerGroupOptions.map((group) => <MenuItem key={group.value} value={group.value}>{group.label}</MenuItem>)}
+            </TextField>
+            <TextField
+              select
+              size="small"
+              label={tr('budgetHead')}
+              value={form.budgetHeadId as string ?? ''}
+              onChange={(e) => setForm({ ...form, budgetHeadId: e.target.value })}
+              fullWidth
+              helperText={tr('budgetHeadHelp')}
+            >
+              <MenuItem value="">{tr('budgetHeadNone')}</MenuItem>
+              {budgetHeadOptions.map((head) => <MenuItem key={head.id} value={head.id}>{head.slNo}. {head.particulars}</MenuItem>)}
             </TextField>
             {!editing && (
               <TextField

@@ -7,20 +7,33 @@ import rateLimit from 'express-rate-limit';
 import routes from './routes';
 import { errorMiddleware } from './middleware/error';
 import { requestLogger } from './middleware/requestLogger';
+import { perfMiddleware } from './services/perf/perfMonitor';
 import { prisma } from './config/prisma';
 import { logger } from './utils/logger';
 import { INTERNAL_HEADER, INTERNAL_SECRET } from './services/assistant/internalApi';
 import { SECRET_HEADER as TASKHUB_HEADER, isValidTaskHubSecret } from './services/taskhub.service';
 import { storageModuleContext } from './services/storage/drive-context';
+import { recordedLine } from './utils/recordedWording';
+import { maskBankNumbers } from './utils/maskBankNumbers';
 
 const app = express();
+app.set('json replacer', maskBankNumbers);
+
+// Finalized document lines go out with the wording they were approved with.
+app.set('json replacer', (_key: string, value: unknown) => recordedLine(value));
 
 app.use(helmet());
-app.use(cors({ origin: '*' }));
+// Behind Railway's proxy every request arrives from the proxy's address unless this is set, so the
+// rate limiter below counted the whole company as ONE client (500 requests per 15 min in total).
+app.set('trust proxy', 1);
+app.use(cors({ origin: '*', exposedHeaders: ['x-refreshed-token'] }));
 // gzip the JSON replies (lists, search results): several times smaller on mobile data.
 app.use(compression());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+// Per-request query count / db time (Server-Timing header, /api/perf).
+app.use(perfMiddleware);
 
 // Structured request logging — one JSON line per request.
 app.use(requestLogger);
@@ -37,6 +50,8 @@ const apiLimiter = rateLimit({
   skip: (req) =>
     req.headers[INTERNAL_HEADER] === INTERNAL_SECRET ||
     req.path === '/assistant/transcribe' ||
+    // Photo batches (up to 500 files) are many requests by design; they are still authenticated.
+    (req.method === 'POST' && /^\/(progress-photos|photos)\/upload\/?$/.test(req.path)) ||
     isValidTaskHubSecret(req.headers[TASKHUB_HEADER]),
 });
 app.use('/api', apiLimiter);

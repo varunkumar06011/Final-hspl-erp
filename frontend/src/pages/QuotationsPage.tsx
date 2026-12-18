@@ -1,4 +1,4 @@
-import { billableQuantity } from '@hospital-erp/shared';
+import { findLine, billableQuantity } from '@hospital-erp/shared';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useTheme } from '@mui/material/styles';
@@ -71,6 +71,7 @@ import FilePicker from '../components/FilePicker';
 import { useToast } from '../components/ToastProvider';
 import { AccountTree as CombinedIcon } from '@mui/icons-material';
 import { useCreateReview } from '../components/CreateReview';
+import ItemNameEdit from '../components/ItemNameEdit';
 
 interface QuotationItem {
   id?: string;
@@ -1043,11 +1044,11 @@ export default function QuotationsPage() {
                             </Box>
                             <Box component="tbody">
                               {row.items.map((item, i) => {
-                                const requested = row.mpr?.items.find((mi) => mi.materialName.trim().toLowerCase() === item.materialName.trim().toLowerCase());
+                                const requested = findLine(row.mpr?.items ?? [], item);
                                 const qtyDiff = requested ? num(item.quantity) - Number(requested.quantity) : 0;
                                 return (
                                 <Box key={i} component="tr" sx={{ borderBottom: '1px solid', borderColor: 'action.hover', '&:last-child': { borderBottom: 'none' } }}>
-                                  <Box component="td" sx={{ py: 0.25, px: 0.5, fontWeight: 600, fontSize: '0.8rem' }}>{item.materialName}</Box>
+                                  <Box component="td" sx={{ py: 0.25, px: 0.5, fontWeight: 600, fontSize: '0.8rem' }}>{item.materialName}<ItemNameEdit itemId={item.itemId} specification={item.specification} /></Box>
                                   {row.mpr && (
                                     <Box component="td" sx={{ py: 0.25, px: 0.5, textAlign: 'right', fontSize: '0.8rem', whiteSpace: 'nowrap', color: !requested ? 'text.disabled' : qtyDiff !== 0 ? 'warning.main' : 'success.main' }}>
                                       {requested ? `${requested.quantity}${requested.unit ? ` ${requested.unit}` : ''}${qtyDiff !== 0 ? ` (${qtyDiff > 0 ? '+' : ''}${round2(qtyDiff)})` : ''}` : '—'}

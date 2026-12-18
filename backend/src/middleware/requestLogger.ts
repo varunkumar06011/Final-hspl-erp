@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../utils/logger';
+import { currentRequestPerf } from '../services/perf/perfMonitor';
 
 /**
  * Request logging middleware. Emits one structured log line per request with
@@ -13,6 +14,7 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
   }
 
   const start = Date.now();
+  const perf = currentRequestPerf();
 
   res.on('finish', () => {
     const durationMs = Date.now() - start;
@@ -23,6 +25,10 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
       status: res.statusCode,
       durationMs,
     };
+    if (perf) {
+      fields.queries = perf.queries;
+      fields.dbMs = Math.round(perf.dbMs);
+    }
 
     // Attach the authenticated user id when available (set by authMiddleware).
     const userId = (req as { user?: { id?: string } }).user?.id;

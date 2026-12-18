@@ -15,6 +15,7 @@ import {
   costCenterReportSchema,
 } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
+import { sumLedgerEntries, NO_SUM } from '../utils/ledgerSums';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
 import { validateMiddleware } from '../middleware/validate';
@@ -247,15 +248,11 @@ router.get(
       const customGroupMap = await buildCustomGroupMap(projectId);
 
       // For each ledger, compute balance as of asOfDate
+      const sums = await sumLedgerEntries(ledgers.map((l) => l.id), { lte: asOfDate });
       const rows = await Promise.all(
         ledgers.map(async (l) => {
-          const entries = await prisma.ledgerEntry.aggregate({
-            where: {
-              ledgerId: l.id,
-              voucherDate: { lte: asOfDate },
-            },
-            _sum: { debit: true, credit: true },
-          });
+          const s = sums.get(l.id) ?? NO_SUM;
+          const entries = { _sum: { debit: s.debit, credit: s.credit } };
           // Balance = opening + (debit - credit)
           // For debit-nature: positive = debit balance; negative = credit balance
           // For credit-nature: negative = credit balance; positive = debit balance
@@ -328,15 +325,11 @@ router.get(
       const expenseGroups = [LedgerGroup.DIRECT_EXPENSE, LedgerGroup.INDIRECT_EXPENSE, LedgerGroup.PURCHASE];
       const incomeGroups = [LedgerGroup.DIRECT_INCOME, LedgerGroup.INDIRECT_INCOME, LedgerGroup.SALES];
 
+      const sums = await sumLedgerEntries(ledgers.map((l) => l.id), { gte: startDate, lte: endDate });
       const rows = await Promise.all(
         ledgers.map(async (l) => {
-          const entries = await prisma.ledgerEntry.aggregate({
-            where: {
-              ledgerId: l.id,
-              voucherDate: { gte: startDate, lte: endDate },
-            },
-            _sum: { debit: true, credit: true },
-          });
+          const s = sums.get(l.id) ?? NO_SUM;
+          const entries = { _sum: { debit: s.debit, credit: s.credit } };
           const balance = Number(l.openingBalance) + (Number(entries._sum.debit) - Number(entries._sum.credit));
           const resolvedGroup = resolveGroup(l.group, customGroupMap);
           return {
@@ -419,15 +412,11 @@ router.get(
       // Only balance-sheet groups (resolve custom groups to parent for classification)
       const bsLedgers = ledgers.filter((l) => isBalanceSheetGroup(resolveGroup(l.group, customGroupMap) as LedgerGroup));
 
+      const sums = await sumLedgerEntries(bsLedgers.map((l) => l.id), { lte: asOfDate });
       const rows = await Promise.all(
         bsLedgers.map(async (l) => {
-          const entries = await prisma.ledgerEntry.aggregate({
-            where: {
-              ledgerId: l.id,
-              voucherDate: { lte: asOfDate },
-            },
-            _sum: { debit: true, credit: true },
-          });
+          const s = sums.get(l.id) ?? NO_SUM;
+          const entries = { _sum: { debit: s.debit, credit: s.credit } };
           const balance = Number(l.openingBalance) + (Number(entries._sum.debit) - Number(entries._sum.credit));
           const resolvedGroup = resolveGroup(l.group, customGroupMap);
           const isDebit = isDebitNatureGroup(resolvedGroup as LedgerGroup);
@@ -537,17 +526,23 @@ router.get(
         orderBy: { slNo: 'asc' },
       });
 
-      // For each budget head, sum the ledger entries tagged to it
+      // One grouped query for every head's totals (was one aggregate per head)
+      const headSums = await prisma.ledgerEntry.groupBy({
+        by: ['budgetHeadId'],
+        where: {
+          budgetHeadId: { in: budgetHeads.map((b) => b.id) },
+          ...(Object.keys(dateFilter).length > 0 ? { voucherDate: dateFilter } : {}),
+        },
+        _sum: { debit: true, credit: true },
+      });
+      const headSumMap = new Map(headSums.map((g) => [g.budgetHeadId, g._sum]));
       const report = await Promise.all(
         budgetHeads.map(async (bh) => {
           const where: any = {
             budgetHeadId: bh.id,
             ...(Object.keys(dateFilter).length > 0 ? { voucherDate: dateFilter } : {}),
           };
-          const entries = await prisma.ledgerEntry.aggregate({
-            where,
-            _sum: { debit: true, credit: true },
-          });
+          const entries = { _sum: headSumMap.get(bh.id) ?? { debit: null, credit: null } };
           // Also get the individual entries for detail view
           const detailEntries = await prisma.ledgerEntry.findMany({
             where: { ...where, ...(budgetHeadId ? { budgetHeadId: String(budgetHeadId) } : {}) },

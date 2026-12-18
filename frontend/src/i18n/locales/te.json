@@ -3,6 +3,8 @@
     "label": "భాష"
   },
   "enums": {
+    "UNPAID": "చెల్లించలేదు",
+    "VOUCHERS": "వోచర్లు",
     "PLANNED": "ప్రణాళికలో",
     "ACTIVE": "క్రియాశీలం",
     "ON_HOLD": "నిలిపివేయబడింది",
@@ -230,6 +232,7 @@
     "digitallySigned": "డిజిటల్ సంతకం చేయబడింది"
   },
   "common": {
+    "more": "మరిన్ని",
     "logout": "లాగ్ అవుట్",
     "refresh": "రిఫ్రెష్",
     "search": "శోధన (Ctrl+K)",
@@ -313,6 +316,7 @@
     "Inventory": "ఇన్వెంటరీ (నిల్వలు)",
     "Assets": "ఆస్తులు",
     "Attendance": "హాజరు",
+    "Construction Progress": "నిర్మాణ పురోగతి",
     "Site Photos": "సైట్ ఫోటోలు",
     "Issues": "సమస్యలు",
     "Inspections": "తనిఖీలు",
@@ -331,6 +335,7 @@
     "Module Access": "మాడ్యూల్ యాక్సెస్",
     "Miko Assistant": "మికో అసిస్టెంట్",
     "My Work": "నా పని",
+    "Pending": "పెండింగ్",
     "Possible Duplicates": "సాధ్యమైన డూప్లికేట్లు",
     "Add Inventory": "ఇన్వెంటరీ నమోదు"
   },
@@ -571,6 +576,7 @@
   },
   "newMaterialHint": "కొత్త మెటీరియల్. దీనికి కొత్త కోడ్ వస్తుంది.",
   "optimistic": {
-    "notSaved": "సేవ్ కాలేదు: {{error}} మీ మార్పు రద్దు చేయబడింది."
+    "notSaved": "సేవ్ కాలేదు: {{error}} మీ మార్పు రద్దు చేయబడింది.",
+    "retry": "మళ్లీ ప్రయత్నించండి"
   }
 }

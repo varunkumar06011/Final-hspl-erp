@@ -484,6 +484,15 @@ vi.mock('../src/socket', () => ({
   initSocketServer: vi.fn(),
 }));
 
+// Duplicate bill rules have their own tests; here every bill is new.
+vi.mock('../src/services/bill-registry.service', async (original) => ({
+  ...(await original<typeof import('../src/services/bill-registry.service')>()),
+  digestFiles: vi.fn(async () => ({ fileHashes: [], textHashes: [] })),
+  precheckBill: vi.fn(async () => {}),
+  registerBill: vi.fn(async () => ({ identity: { status: 'CLEAR' }, match: null })),
+  assertBillProcessable: vi.fn(async () => {}),
+  assertRequestBillsProcessable: vi.fn(async () => {}),
+}));
 vi.mock('../src/services/storage.service', () => ({
   getStorageService: () => ({
     upload: vi.fn(async (buffer: Buffer, fileName: string) => ({

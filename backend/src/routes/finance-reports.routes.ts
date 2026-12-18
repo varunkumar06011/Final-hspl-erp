@@ -5,6 +5,8 @@ import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middl
 import { rbacMiddleware } from '../middleware/rbac';
 import PDFDocument from 'pdfkit';
 
+import { invoicePaidThroughVouchers } from '../services/voucher-settlement.service';
+
 const router = Router();
 router.use(authMiddleware);
 
@@ -362,9 +364,11 @@ router.get(
       // avoids the N+1 of fetching per-account inside the map below.
       const bankAccountIds = accounts.map((a) => a.id);
       const allBankTxns = bankAccountIds.length
-        ? await prisma.bankTransaction.findMany({
+        ? await prisma.bankTransaction.groupBy({
+            by: ['bankAccountId', 'type'],
             where: { bankAccountId: { in: bankAccountIds }, status: 'POSTED' },
-            select: { bankAccountId: true, type: true, amount: true },
+            _sum: { amount: true },
+            _count: { _all: true },
           })
         : [];
 
@@ -377,10 +381,10 @@ router.get(
           const accTxns = allBankTxns.filter((t) => t.bankAccountId === acc.id);
           const deposits = accTxns
             .filter((t) => ['DEPOSIT', 'TRANSFER_IN', 'REVERSAL_IN'].includes(t.type))
-            .reduce((s, t) => s + Number(t.amount), 0);
+            .reduce((s, t) => s + Number(t._sum.amount ?? 0), 0);
           const withdrawals = accTxns
             .filter((t) => !['DEPOSIT', 'TRANSFER_IN', 'REVERSAL_IN'].includes(t.type))
-            .reduce((s, t) => s + Number(t.amount), 0);
+            .reduce((s, t) => s + Number(t._sum.amount ?? 0), 0);
           const expectedBalance = Number(acc.openingBalance) + deposits - withdrawals;
           const systemBalance = Number(acc.currentBalance);
           const discrepancy = systemBalance - expectedBalance;
@@ -396,7 +400,7 @@ router.get(
             discrepancy,
             isReconciled: Math.abs(discrepancy) < 0.01,
             isActive: acc.isActive,
-            transactionCount: accTxns.length,
+            transactionCount: accTxns.reduce((n, t) => n + t._count._all, 0),
             recentTransactions: acc.transactions.map((t) => ({
               type: t.type,
               amount: Number(t.amount),
@@ -455,9 +459,11 @@ router.get(
       // avoids the N+1 of fetching per-account inside the map below.
       const cashAccountIds = accounts.map((a) => a.id);
       const allCashTxns = cashAccountIds.length
-        ? await prisma.cashTransaction.findMany({
+        ? await prisma.cashTransaction.groupBy({
+            by: ['cashAccountId', 'type'],
             where: { cashAccountId: { in: cashAccountIds }, status: 'POSTED' },
-            select: { cashAccountId: true, type: true, amount: true },
+            _sum: { amount: true },
+            _count: { _all: true },
           })
         : [];
 
@@ -466,10 +472,10 @@ router.get(
           const accTxns = allCashTxns.filter((t) => t.cashAccountId === acc.id);
           const inflows = accTxns
             .filter((t) => ['IN', 'TRANSFER_IN', 'REVERSAL_IN'].includes(t.type))
-            .reduce((s, t) => s + Number(t.amount), 0);
+            .reduce((s, t) => s + Number(t._sum.amount ?? 0), 0);
           const outflows = accTxns
             .filter((t) => !['IN', 'TRANSFER_IN', 'REVERSAL_IN'].includes(t.type))
-            .reduce((s, t) => s + Number(t.amount), 0);
+            .reduce((s, t) => s + Number(t._sum.amount ?? 0), 0);
           const expectedBalance = Number(acc.openingBalance) + inflows - outflows;
           const systemBalance = Number(acc.currentBalance);
           const discrepancy = systemBalance - expectedBalance;
@@ -483,7 +489,7 @@ router.get(
             discrepancy,
             isReconciled: Math.abs(discrepancy) < 0.01,
             isActive: acc.isActive,
-            transactionCount: accTxns.length,
+            transactionCount: accTxns.reduce((n, t) => n + t._count._all, 0),
             recentTransactions: acc.transactions.map((t) => ({
               type: t.type,
               amount: Number(t.amount),
@@ -549,6 +555,9 @@ router.get(
         orderBy: { name: 'asc' },
       });
 
+      // Payments made against the invoices' purchase vouchers.
+      const viaVouchers = await invoicePaidThroughVouchers(vendors.flatMap((v) => v.invoices.map((i) => i.id)));
+
       const now = new Date();
       const report = vendors.map((vendor) => {
         let totalInvoiced = 0;
@@ -568,10 +577,9 @@ router.get(
         for (const inv of vendor.invoices) {
           const invTotal = Number(inv.totalAmount);
           // Paid = sum of all payment amounts across all payment requests for this invoice
-          const paid = inv.paymentRequests.reduce(
-            (s, pr) => s + pr.payments.reduce((ps, p) => ps + Number(p.amount), 0),
-            0,
-          );
+          const paid =
+            inv.paymentRequests.reduce((s, pr) => s + pr.payments.reduce((ps, p) => ps + Number(p.amount), 0), 0) +
+            (viaVouchers.get(inv.id) ?? 0);
           const outstanding = invTotal - paid;
           const ageMs = now.getTime() - new Date(inv.date).getTime();
           const ageDays = Math.floor(ageMs / (1000 * 60 * 60 * 24));

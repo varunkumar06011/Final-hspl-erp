@@ -30,6 +30,7 @@ import { useAuthStore } from '../stores/authStore';
 import { useTimedReveal } from '../hooks/useTimedReveal';
 import RateTrackerWidget from '../components/RateTrackerWidget';
 import { AP, AdminPaletteVars } from '../config/adminPalette';
+import ResponsiveDialog from '../components/ResponsiveDialog';
 import { VoucherPreviewDialog, usePrefetchVoucher } from '../components/VoucherPrint';
 import AllPendingTasksDialog from '../components/AllPendingTasksDialog';
 import ActivityLogRow, { type ActivityItem } from '../components/ActivityLogRow';
@@ -245,13 +246,13 @@ export default function DenseAdminDashboard() {
     // Poll frequently so approvals made on another device/section clear the
     // "Action Required" card quickly, and always refetch when the app window
     // regains focus (e.g. switching back from the POS/quotations section).
-    refetchInterval: 10000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: 'always',
   });
   const { data: trend } = useQuery<TrendData>({
     queryKey: ['/dashboard', 'admin-outflow-trend', 30],
     queryFn: async () => (await api.get('/dashboard/admin-outflow-trend', { params: { days: 30 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   });
   const [expenditureOpen, setExpenditureOpen] = useState(false);
   const [inwardOpen, setInwardOpen] = useState(false);
@@ -299,7 +300,7 @@ export default function DenseAdminDashboard() {
   const { data: inwardFeed, isLoading: inwardFeedLoading } = useQuery<InwardDetailData>({
     queryKey: ['/dashboard', 'admin-inflow-detail', 'feed'],
     queryFn: async () => (await api.get('/dashboard/admin-inflow-detail', { params: { limit: 100 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   });
   const inwardFeedRows = (inwardFeed?.transactions ?? []).filter((t) => t.accountType === 'BANK' && ['DEPOSIT', 'MANUAL_DEPOSIT', 'REVERSAL_OUT'].includes(t.type));
   const { data: shortAdvanceDetails, isLoading: shortAdvanceDetailsLoading } = useQuery<ShortAdvanceDetailData>({
@@ -320,7 +321,7 @@ export default function DenseAdminDashboard() {
       });
       return res.data;
     },
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   });
   const workTasks = workTasksData?.data ?? [];
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -802,7 +803,7 @@ export default function DenseAdminDashboard() {
         <DialogActions><Button onClick={() => setReversalAlert([])} variant="contained" size="small">{t('gotIt')}</Button></DialogActions>
       </Dialog>
 
-      <Dialog open={inwardOpen} onClose={() => setInwardOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: D.card, color: D.text, border: `1px solid ${D.cardBorder}` } }}>
+      <ResponsiveDialog hideCloseButton open={inwardOpen} onClose={() => setInwardOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: D.card, color: D.text, border: `1px solid ${D.cardBorder}` } }}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
           <Box><Typography sx={{ fontWeight: 800 }}>{t('inwardDetails')}</Typography><Typography variant="caption" sx={{ color: D.textDim }}>{t('bankReceiptsOnly')}</Typography></Box>
           <Button aria-label={t('closeInward')} onClick={() => setInwardOpen(false)} sx={{ minWidth: 36, p: 0.5 }}><CloseIcon fontSize="small" /></Button>
@@ -818,16 +819,16 @@ export default function DenseAdminDashboard() {
           })()}
         </DialogContent>
         <DialogActions><Button onClick={() => setInwardOpen(false)}>{t('close')}</Button></DialogActions>
-      </Dialog>
+      </ResponsiveDialog>
 
       {/* Balance — composition breakdown of the available balance figure */}
-      <Dialog open={balanceOpen} onClose={() => setBalanceOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { bgcolor: D.card, color: D.text, border: `1px solid ${D.cardBorder}` } }}>
+      <ResponsiveDialog hideCloseButton open={balanceOpen} onClose={() => setBalanceOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { bgcolor: D.card, color: D.text, border: `1px solid ${D.cardBorder}` } }}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
           <Box><Typography sx={{ fontWeight: 800 }}>{t('balanceBreakdown')}</Typography><Typography variant="caption" sx={{ color: D.textDim }}>{t('howComposed')}</Typography></Box>
           <Button aria-label={t('closeBalance')} onClick={() => setBalanceOpen(false)} sx={{ minWidth: 36, p: 0.5 }}><CloseIcon fontSize="small" /></Button>
         </DialogTitle>
         <DialogContent dividers sx={{ p: 0, borderColor: D.cardBorder }}>
-          <Table size="small" sx={{ '& td': { color: D.text, borderColor: D.cardBorder }, '& th': { color: D.textDim, borderColor: D.cardBorder } }}>
+          <Box sx={{ overflowX: "auto" }}><Table size="small" sx={{ '& td': { color: D.text, borderColor: D.cardBorder }, '& th': { color: D.textDim, borderColor: D.cardBorder } }}>
             <TableBody>
               {[
                 { label: t('rowInwardBank'), value: data?.pureBankInward ?? 0, sign: '+', color: 'success.main' },
@@ -855,12 +856,12 @@ export default function DenseAdminDashboard() {
                 <TableCell align="right" sx={{ py: 0.6, px: 1.6, fontSize: '0.7rem', color: D.textDim, fontFamily: NUM_FONT }}>{formatCurrency(data?.cashBalance ?? 0)}</TableCell>
               </TableRow>
             </TableBody>
-          </Table>
+          </Table></Box>
         </DialogContent>
         <DialogActions><Button onClick={() => setBalanceOpen(false)}>{t('close')}</Button></DialogActions>
-      </Dialog>
+      </ResponsiveDialog>
 
-      <Dialog open={expenditureOpen} onClose={() => setExpenditureOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: D.card, color: D.text, border: `1px solid ${D.cardBorder}` } }}>
+      <ResponsiveDialog hideCloseButton open={expenditureOpen} onClose={() => setExpenditureOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: D.card, color: D.text, border: `1px solid ${D.cardBorder}` } }}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
           <Box><Typography sx={{ fontWeight: 800 }}>{t('expenditureDetails')}</Typography><Typography variant="caption" sx={{ color: D.textDim }}>{expDateStart || expDateEnd ? `${expDateStart ? formatDate(expDateStart) : t('start')} → ${expDateEnd ? formatDate(expDateEnd) : t('end')}` : t('allPostedExp')}</Typography></Box>
           <Button aria-label={t('closeExpenditure')} onClick={() => setExpenditureOpen(false)} sx={{ minWidth: 36, p: 0.5 }}><CloseIcon fontSize="small" /></Button>
@@ -881,9 +882,9 @@ export default function DenseAdminDashboard() {
           )}
         </DialogContent>
         <DialogActions><Button onClick={() => setExpenditureOpen(false)}>{t('close')}</Button></DialogActions>
-      </Dialog>
+      </ResponsiveDialog>
 
-      <Dialog open={shortAdvanceOpen} onClose={() => setShortAdvanceOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: D.card, color: D.text, border: `1px solid ${D.cardBorder}` } }}>
+      <ResponsiveDialog hideCloseButton open={shortAdvanceOpen} onClose={() => setShortAdvanceOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: D.card, color: D.text, border: `1px solid ${D.cardBorder}` } }}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
           <Box><Typography sx={{ fontWeight: 800 }}>{t('shortAdvanceDetails')}</Typography><Typography variant="caption" sx={{ color: D.textDim }}>{t('stillToRepayLine', { v: formatCurrency(data?.outstandingLoans ?? 0) })}</Typography></Box>
           <Button aria-label={t('closeShortAdvance')} onClick={() => setShortAdvanceOpen(false)} sx={{ minWidth: 36, p: 0.5 }}><CloseIcon fontSize="small" /></Button>
@@ -904,7 +905,7 @@ export default function DenseAdminDashboard() {
           )}
         </DialogContent>
         <DialogActions><Button onClick={() => setShortAdvanceOpen(false)}>{t('close')}</Button></DialogActions>
-      </Dialog>
+      </ResponsiveDialog>
 
       {/* All Pending Tasks — tabbed popup covering every pending approval item,
           each with View + Approve/Reject (with confirmation) inline. */}
@@ -998,7 +999,7 @@ function RecentActivityPanel() {
   const { data, isLoading } = useQuery<{ data: ActivityItem[] }>({
     queryKey: ['activity-log', 'recent'],
     queryFn: async () => (await api.get('/activity-log', { params: { pageSize: 7 } })).data,
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   });
   const rows = data?.data ?? [];
   return (

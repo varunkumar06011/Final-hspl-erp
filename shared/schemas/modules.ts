@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import {
+import { VendorBankAccountType,
   VendorStatus,
   VendorType,
   QuotationStatus,
@@ -85,6 +85,85 @@ const pagination = z.object({
 });
 
 // ═══ Vendors ═══
+// Vendor bank details captured on a request paid by bank transfer. They are saved on the
+// vendor too (new vendor: created with them; existing vendor: updated).
+export const mprAccountDetailsSchema = z.object({
+  accountHolderName: z.string().trim().max(150).optional(),
+  bankName: z.string().trim().max(100).optional(),
+  accountNumber: z
+    .string()
+    .trim()
+    .regex(/^[0-9]{6,20}$/, 'Account number must be 6 to 20 digits')
+    .refine((v) => !/^0+$/.test(v), 'Account number cannot be all zeros'),
+  ifscCode: z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase())
+    .refine((v) => IFSC_PATTERN.test(v), 'IFSC must be 11 characters, e.g. SBIN0001234'),
+});
+
+// ═══ Vendor bank accounts (a vendor can hold several; one is primary) ═══
+export const vendorBankAccountBodySchema = mprAccountDetailsSchema.extend({
+  branchName: z.string().trim().max(100).optional(),
+  accountType: z.nativeEnum(VendorBankAccountType).optional(),
+  confirmAccountNumber: z.string().trim().optional(),
+  makePrimary: z.boolean().optional(),
+});
+
+const confirmMismatch = 'Account number and confirmation do not match';
+
+// One entry of the vendor form's "Bank Account Details" section: no id = a new account.
+const vendorFormBankAccountSchema = vendorBankAccountBodySchema
+  .extend({ id: uuid.optional() })
+  .superRefine((a, ctx) => {
+    const given = a.confirmAccountNumber !== undefined && a.confirmAccountNumber !== '';
+    if ((!a.id || given) && a.confirmAccountNumber !== a.accountNumber) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['confirmAccountNumber'], message: confirmMismatch });
+    }
+    if (!a.id && !a.accountHolderName) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['accountHolderName'], message: 'Account holder name is required' });
+    }
+    if (!a.id && !a.bankName) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['bankName'], message: 'Bank name is required' });
+    }
+  });
+
+const vendorFormBankAccountsSchema = z
+  .array(vendorFormBankAccountSchema)
+  .max(20)
+  .superRefine((list, ctx) => {
+    const keys = list.map((a) => `${a.accountNumber}|${a.ifscCode}`);
+    if (new Set(keys).size !== keys.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'The same bank account is listed twice' });
+    }
+    if (list.filter((a) => a.makePrimary).length > 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Only one bank account can be primary' });
+    }
+  });
+
+export const createVendorBankAccountSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: vendorBankAccountBodySchema.refine((a) => a.confirmAccountNumber === a.accountNumber, {
+    path: ['confirmAccountNumber'],
+    message: confirmMismatch,
+  }),
+});
+export const updateVendorBankAccountSchema = z.object({
+  params: z.object({ id: uuid, accountId: uuid }),
+  body: vendorBankAccountBodySchema.partial(),
+});
+export const verifyVendorBankAccountSchema = z.object({
+  params: z.object({ id: uuid, accountId: uuid }),
+  // updatedAt of the account the approver looked at: a later change must be reviewed again.
+  body: z.object({ approve: z.boolean(), updatedAt: z.string().min(1) }),
+});
+
+// The vendor bank account a bank-transfer payment goes to, and the payer's confirmation of it.
+const payeeFields = {
+  vendorBankAccountId: uuid.optional(),
+  payeeConfirmed: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
+};
+
 const vendorMaterial = z.object({
   id: uuid.optional(),
   name: z.string().min(1).max(200),
@@ -113,11 +192,13 @@ export const createVendorSchema = z.object({
     status: z.nativeEnum(VendorStatus).default(VendorStatus.ACTIVE), // workflow status — keep enum
     rating: z.coerce.number().int().min(0).max(5).default(0),
     materials: z.array(vendorMaterial).optional(),
+    bankAccounts: vendorFormBankAccountsSchema.optional(),
   }),
 });
 export const updateVendorSchema = z.object({
   params: z.object({ id: uuid }),
-  body: createVendorSchema.shape.body.partial(),
+  // Accounts left out of bankAccounts are kept; only the listed ids are removed.
+  body: createVendorSchema.shape.body.partial().extend({ removedBankAccountIds: z.array(uuid).max(20).optional() }),
 });
 export const listVendorsSchema = z.object({
   query: pagination.extend({
@@ -427,6 +508,8 @@ export const createInvoiceSchema = z
       vendorId: uuid,
       poId: uuid.optional(),
       invoiceNumber: z.string().trim().max(50).optional(),
+      // The date printed on the bill (defaults to today).
+      date: dateStr.optional(),
       amount: positiveMoney,
       taxAmount: money.default(0),
       cgstAmount: money.optional(),
@@ -486,6 +569,7 @@ export const listInvoicesSchema = z.object({
 // ═══ Payment Requests ═══
 export const createPaymentRequestSchema = z.object({
   body: z.object({
+    ...payeeFields,
     invoiceId: uuid,
     vendorId: uuid,
     requestNumber: nonEmptyText(50),
@@ -508,6 +592,7 @@ export const createExpenseSchema = z.object({
 });
 export const createAdvancePaymentSchema = z.object({
   body: z.object({
+    ...payeeFields,
     poId: uuid,
     vendorId: uuid,
     requestNumber: nonEmptyText(50),
@@ -555,6 +640,7 @@ export const recordPaymentSchema = z.object({
     reference: z.string().max(100).optional(),
     bankAccountId: uuid.optional(),
     cashAccountId: uuid.optional(),
+    ...payeeFields,
   }),
   // ── E11: Require at least one ledger account (bank or cash) ──
   // Without this, a payment can be recorded without touching any account,
@@ -565,10 +651,41 @@ export const recordPaymentSchema = z.object({
 );
 // Link an already-posted voucher to an approved payment request — used when
 // the payment was recorded on the Vouchers page outside the request flow.
+// One payment against several payable vouchers of a vendor.
+const voucherAllocations = z
+  .array(z.object({ voucherId: uuid, amount: z.coerce.number().positive().max(1e12) }))
+  .min(1)
+  .max(100)
+  .refine((rows) => new Set(rows.map((r) => r.voucherId)).size === rows.length, 'The same voucher is selected twice');
+const voucherPaymentBody = {
+  allocations: voucherAllocations,
+  /** The amount the payer sees; refused if it does not equal the allocations. */
+  amount: z.coerce.number().positive(),
+  paymentMode: z.enum(['BANK_TRANSFER', 'CHEQUE', 'CASH', 'UPI', 'DD']),
+  chequeNumber: z.string().trim().max(50).optional().nullable(),
+  notes: z.string().max(500).optional().nullable(),
+  vendorBankAccountId: uuid.optional(),
+  payeeConfirmed: z.boolean().optional(),
+};
+export const createVoucherPaymentSchema = z.object({
+  body: z.object({ vendorId: uuid, ...voucherPaymentBody }),
+});
+export const updateVoucherPaymentSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: z.object(voucherPaymentBody),
+});
 export const linkPaymentVoucherSchema = z.object({
   params: z.object({ id: uuid }),
   body: z.object({
     journalVoucherId: uuid,
+  }),
+});
+// Several posted vouchers that together settle ONE approved payment request
+// (the same PO paid in instalments).
+export const linkPaymentVouchersSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: z.object({
+    journalVoucherIds: z.array(uuid).min(2).max(50),
   }),
 });
 // One posted PAYMENT voucher that settles several approved payment requests
@@ -1040,8 +1157,21 @@ export const createPhotoSchema = z.object({
     tag: z.nativeEnum(PhotoTag).default(PhotoTag.DURING),
   }),
 });
+/** Correcting a photo after upload: its words and the day the work was done. */
+export const updatePhotoSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: z.object({
+    caption: nonEmptyText(500),
+    takenAt: dateStr.optional(),
+  }),
+});
+// Construction Progress photos: the words are optional (they are filed under a stage instead).
+export const updateProgressPhotoSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: z.object({ caption: z.string().trim().max(500).optional(), takenAt: dateStr.optional() }),
+});
 export const listPhotosSchema = z.object({
-  query: pagination.extend({ phaseId: uuid.optional(), tag: z.nativeEnum(PhotoTag).optional() }),
+  query: pagination.extend({ phaseId: uuid.optional(), tag: z.nativeEnum(PhotoTag).optional(), stageId: uuid.optional(), itemId: uuid.optional(), unsorted: z.enum(['true']).optional() }),
 });
 
 // ═══ Issues ═══
@@ -1621,6 +1751,7 @@ export const createLedgerSchema = z.object({
     group: z.string().min(1, 'Group is required').max(100),
     openingBalance: money.default(0),
     isActive: z.boolean().default(true),
+    budgetHeadId: uuid.nullable().optional(),
   }),
 });
 export const updateLedgerSchema = z.object({
@@ -1629,6 +1760,7 @@ export const updateLedgerSchema = z.object({
     name: nonEmptyText(200).optional(),
     group: z.string().min(1).max(100).optional(),
     isActive: z.boolean().optional(),
+    budgetHeadId: uuid.nullable().optional(),
   }),
 });
 export const listLedgersSchema = z.object({
@@ -1666,10 +1798,14 @@ export const createVoucherSchema = z
       entries: z.array(ledgerEntryInput).min(2, 'At least 2 entries required (one debit, one credit)'),
       // For PURCHASE vouchers created from an invoice
       sourceInvoiceId: uuid.optional(),
+      // The vendor's bill number, for a hand-made purchase / journal voucher
+      billNumber: z.string().trim().max(50).optional(),
       // For PAYMENT vouchers: which invoices are being settled (bill-wise accounting)
       billSettlements: z.array(billSettlementInput).optional(),
       // For PAYMENT vouchers created from an approved payment request ("Post to Ledgers")
       paymentRequestId: uuid.optional(),
+      // For PAYMENT vouchers paying a vendor from a bank ledger
+      ...payeeFields,
       // Tally-style: cheque details for bank payments/receipts
       chequeNumber: z.string().max(50).optional(),
       chequeDate: dateStr.optional(),
@@ -1728,12 +1864,16 @@ export const listVouchersSchema = z.object({
   query: pagination.extend({
     search: z.string().optional(),
     voucherType: z.nativeEnum(VoucherType).optional(),
+    // comma-separated list, e.g. PAYMENT,JOURNAL
+    voucherTypes: z.string().regex(/^[A-Z_]+(,[A-Z_]+)*$/).optional(),
     status: z.string().optional(),
     date: dateStr.optional(),
     startDate: dateStr.optional(),
     endDate: dateStr.optional(),
     minAmount: z.coerce.number().optional(),
     maxAmount: z.coerce.number().optional(),
+    // 'true' = only vouchers not yet linked to a payment or a payment sheet entry (any voucher type)
+    unlinked: z.enum(['true', 'false']).optional(),
   }),
 });
 
@@ -1856,32 +1996,6 @@ const mprItemInput = z.object({
   remarks: z.string().trim().max(500).optional(),
 });
 
-// Vendor bank details captured on a request paid by bank transfer. They are saved on the
-// vendor too (new vendor: created with them; existing vendor: updated).
-export const mprAccountDetailsSchema = z.object({
-  accountHolderName: z.string().trim().max(150).optional(),
-  bankName: z.string().trim().max(100).optional(),
-  accountNumber: z.string().trim().regex(/^[0-9]{6,20}$/, 'Account number must be 6 to 20 digits'),
-  ifscCode: z
-    .string()
-    .trim()
-    .transform((v) => v.toUpperCase())
-    .refine((v) => IFSC_PATTERN.test(v), 'IFSC must be 11 characters, e.g. SBIN0001234'),
-});
-
-// ═══ Vendor bank accounts (a vendor can hold several; one is primary) ═══
-export const vendorBankAccountBodySchema = mprAccountDetailsSchema.extend({
-  makePrimary: z.boolean().optional(),
-});
-export const createVendorBankAccountSchema = z.object({
-  params: z.object({ id: uuid }),
-  body: vendorBankAccountBodySchema,
-});
-export const updateVendorBankAccountSchema = z.object({
-  params: z.object({ id: uuid, accountId: uuid }),
-  body: vendorBankAccountBodySchema.partial(),
-});
-
 export const createMPRSchema = z.object({
   body: z.object({
     requestType: z.enum(['MATERIAL', 'SERVICE']).default('MATERIAL'),
@@ -1949,6 +2063,26 @@ export const updateMPRSchema = z.object({
   }),
 });
 
+// "Save as draft" (saveAsDraft: true): the same fields, but nothing has to be filled in yet.
+// A line still needs its name. POST /:id/submit checks that the draft is complete.
+const mprDraftItemInput = mprItemInput.extend({ quantity: qty.default(0) });
+
+export const createMPRDraftSchema = z.object({
+  body: createMPRSchema.shape.body.extend({
+    saveAsDraft: z.literal(true),
+    items: z.array(mprDraftItemInput).default([]),
+    paymentMethod: z.nativeEnum(MPRPaymentMethod).optional(),
+  }),
+});
+
+export const updateMPRDraftSchema = z.object({
+  params: z.object({ id: uuid }),
+  body: updateMPRSchema.shape.body.extend({
+    saveAsDraft: z.literal(true),
+    items: z.array(mprDraftItemInput).optional(),
+  }),
+});
+
 // Change only the payment type (and bank details) of a request, without re-approval.
 export const changeMPRPaymentMethodSchema = z.object({
   params: z.object({ id: uuid }),
@@ -1986,6 +2120,8 @@ export const createSiteBillSchema = z.object({
     paymentMode: z.nativeEnum(SiteBillPaymentMode),
     description: z.string().trim().max(1000).optional(),
     voucherNumber: z.string().trim().max(100).optional(),
+    // The number printed on the shop's bill, used for duplicate detection.
+    billNumber: z.string().trim().max(50).optional(),
     paidById: uuid.optional(),
     budgetHeadId: uuid.optional(),
     items: z.preprocess(

@@ -47,9 +47,19 @@ export interface Voucher {
   signatureData?: string | null;
   entries: VoucherEntry[];
   billSettlements?: BillSettlement[];
+  /** Payable vouchers only: how much of the vendor's amount is paid. */
+  settlement?: { status: string; total: number; paid: number; outstanding: number };
+  /** Payments made against this voucher. */
+  paidBy?: { id: string; amount: number; payment: { id: string; paymentCode: string; status: string } }[];
+  /** Payment requests this voucher recorded. */
+  records?: { id: string; paymentCode: string }[];
 }
 
 export type PrintableVoucher = Voucher & { createdByUser?: { name: string } | null };
+
+type PaymentRef = { id: string; paymentCode: string; status: string };
+type ApiAllocation = { id: string; amount: number | string; paymentRequest: PaymentRef };
+type ApiRecord = { paymentRequest?: PaymentRef | null };
 
 export const mapVoucher = (v: any): Voucher => ({
   id: v.id,
@@ -80,6 +90,9 @@ export const mapVoucher = (v: any): Voucher => ({
     amount: Number(bs.amount),
     voucher: bs.journalVoucher ?? { id: '', jvNumber: '', voucherType: '', date: '', status: '' },
   })),
+  settlement: v.settlement,
+  paidBy: ((v.paymentAllocations ?? []) as ApiAllocation[]).map((a) => ({ id: a.id, amount: Number(a.amount), payment: a.paymentRequest })),
+  records: [...new Map(((v.payments ?? []) as ApiRecord[]).flatMap((p) => (p.paymentRequest ? [[p.paymentRequest.id, p.paymentRequest] as const] : []))).values()],
 });
 
 const VOUCHER_PRINT_CSS = `

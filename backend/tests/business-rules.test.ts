@@ -303,6 +303,14 @@ vi.mock('../src/services/storage.service', () => ({
     deleteFile: vi.fn(async () => {}),
   }),
 }));
+// Duplicate bill rules have their own tests; here every bill is new.
+vi.mock('../src/services/bill-registry.service', async (original) => ({
+  ...(await original<typeof import('../src/services/bill-registry.service')>()),
+  digestFiles: vi.fn(async () => ({ fileHashes: [], textHashes: [] })),
+  precheckBill: vi.fn(async () => {}),
+  registerBill: vi.fn(async () => ({ identity: { status: 'CLEAR' }, match: null })),
+  assertBillProcessable: vi.fn(async () => {}),
+}));
 vi.mock('../src/services/audit.service', () => ({ logAudit: vi.fn(async () => {}) }));
 vi.mock('../src/services/push.service', () => ({
   notifyAllHeads: vi.fn(async () => {}),

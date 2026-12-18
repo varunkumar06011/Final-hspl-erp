@@ -21,7 +21,7 @@ import { useNavigate, Navigate, Link as RouterLink } from 'react-router-dom';
 import { isConfigured, getFirebase, type FirebaseHandles } from '../config/firebase';
 import api, { extractErrorMessage } from '../config/api';
 import { useAuthStore } from '../stores/authStore';
-import loginBg from '../login screen.png';
+import loginBg from '../assets/login-doctor-entrance.webp';
 import { useTranslation } from 'react-i18next';
 import LanguageToggle from '../components/LanguageToggle';
 import type { PublicProject } from '@hospital-erp/shared';
@@ -476,17 +476,21 @@ export default function LoginPage() {
         // Dark navy fallback
         backgroundColor: '#0a1929',
         // Premium dark gradient — deep navy to blue (over the background image)
-        // Mobile: uniform dark overlay so the centered card stays readable while the full image shows
-        // Desktop: lighter on the left so the image/face stays clear; darker on the right behind the card
+        // Phones and tablets: photo across the top, fading to navy behind the card
+        // Desktop: clear on the left, shaded behind the card and under the footer links
         backgroundImage: {
-          xs: `linear-gradient(180deg, rgba(10, 25, 41, 0.75) 0%, rgba(10, 25, 41, 0.82) 100%), url(${loginBg})`,
-          md: `linear-gradient(90deg, rgba(10, 25, 41, 0.25) 0%, rgba(10, 25, 41, 0.45) 45%, rgba(10, 25, 41, 0.82) 70%, rgba(10, 25, 41, 0.92) 100%), url(${loginBg})`,
+          xs: `linear-gradient(180deg, rgba(10, 25, 41, 0.35) 0, rgba(10, 25, 41, 0) 90px, rgba(10, 25, 41, 0.1) 45vh, #0a1929 74.5vh), url(${loginBg})`,
+          md: `linear-gradient(0deg, rgba(10, 25, 41, 0.6) 0%, rgba(10, 25, 41, 0) 20%), linear-gradient(90deg, rgba(10, 25, 41, 0) 0%, rgba(10, 25, 41, 0.1) 50%, rgba(10, 25, 41, 0.5) 70%, rgba(10, 25, 41, 0.7) 100%), url(${loginBg})`,
         },
-        backgroundSize: 'cover',
-        backgroundPosition: { xs: 'center', md: 'left center' },
+        // Desktop photo is a little wider than the screen so it can sit further left without a gap
+        backgroundSize: { xs: '100% 100%, auto 75vh', md: '100% 100%, 100% 100%, max(118vw, 178vh) auto' },
+        // The doctor stands left of centre: keep them in frame on narrow screens
+        backgroundPosition: { xs: 'left top, 42% top', md: 'left top, left top, -14vw center' },
         backgroundRepeat: 'no-repeat',
         px: { xs: 1.5, sm: 2 },
-        py: { xs: 2, md: 2 },
+        // Below md the card starts under the doctor's face; the page scrolls to the rest
+        pt: { xs: '31vh', md: 2 },
+        pb: 2,
         pr: { md: 6 },
         position: 'relative',
         overflowX: 'hidden',
@@ -533,6 +537,9 @@ export default function LoginPage() {
         sx={{
           maxWidth: { xs: '100%', sm: 560 },
           width: '100%',
+          // Tablet and up: the whole card at 80%. Not lower, or inputs drop under
+          // 16px and iOS zooms the page on focus. Phones are already compact.
+          zoom: { sm: 0.8 },
           // Column layout on mobile: auto margins centre the card when it fits
           // and let it top-align + scroll when it overflows the viewport
           my: { xs: 'auto', md: 0 },

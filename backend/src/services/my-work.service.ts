@@ -9,10 +9,12 @@ import {
   QUOTATION_FINALIZER_ROLES,
   GoodsReceiptStatus,
   POPaymentType,
+  PaymentStatus,
   UserRole,
 } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { EXCLUDE_PART_POS } from './part-po.service';
+import { getInvoicePaymentSummary } from './invoice-payment.service';
 
 // ═══════════════════════════════════════════════════════════
 // "My Work" — one list per person of what needs them and what they started.
@@ -23,9 +25,20 @@ import { EXCLUDE_PART_POS } from './part-po.service';
 // decide quickly. Records are always filtered by the caller's project.
 // ═══════════════════════════════════════════════════════════
 
-export type WorkKind = 'MPR' | 'QUOTATION' | 'PO' | 'INVOICE' | 'GRN';
+export type WorkKind = 'MPR' | 'QUOTATION' | 'PO' | 'INVOICE' | 'GRN' | 'PAYMENT' | 'BILL_REVIEW';
 /** RECEIVE: goods of an approved PO still to arrive at site; INSPECT / POST_STOCK: a goods receipt still to be checked / put into stock. */
-export type WorkAction = 'APPROVE' | 'FINALIZE' | 'REVIEW' | 'SUBMIT' | 'FIX' | 'RECEIVE' | 'INSPECT' | 'POST_STOCK';
+export type WorkAction =
+  | 'APPROVE' | 'FINALIZE' | 'REVIEW' | 'SUBMIT' | 'FIX'
+  | 'RECEIVE' | 'INSPECT' | 'POST_STOCK'
+  | 'ADD_BILL' | 'REQUEST_PAYMENT' | 'PAY' | 'REVIEW_BILL' | 'WAIT';
+
+/** One step of the Accountant's card for a purchase: add bill, request payment, pay. */
+export interface WorkStep {
+  key: 'ADD_BILL' | 'REQUEST_PAYMENT' | 'PAY';
+  state: 'done' | 'current' | 'todo' | 'waiting';
+  /** What a waiting step is waiting for. */
+  wait?: 'BILL_APPROVAL' | 'DUPLICATE_REVIEW' | 'REQUEST_APPROVAL';
+}
 
 export interface WorkFlag {
   code: 'OVER_ESTIMATE' | 'NO_BUDGET_HEAD' | 'NEW_VENDOR' | 'URGENT' | 'NEEDED_SOON' | 'WAITING_LONG' | 'PAID_IN_ADVANCE';
@@ -59,10 +72,13 @@ export interface WorkItem {
   /** Page that opens this record. */
   path: string;
   flags: WorkFlag[];
+  steps?: WorkStep[];
 }
 
 export interface MyWork {
   needsAction: WorkItem[];
+  /** Started work with nothing for the viewer to do right now. Shown under "needs action", not counted. */
+  inProgress: WorkItem[];
   drafts: WorkItem[];
   sentBack: WorkItem[];
   waiting: WorkItem[];
@@ -515,10 +531,219 @@ export async function getMyWork(projectId: string, viewer: Viewer): Promise<MyWo
     });
   }
 
+  const inProgress: WorkItem[] = [];
+  if (viewer.role === UserRole.ACCOUNTANT) {
+    const work = await accountantWork(projectId);
+    needsAction.push(...work.todo);
+    inProgress.push(...work.waiting);
+  }
+  if (viewer.role === UserRole.ACCOUNTS_HEAD) needsAction.push(...(await accountsHeadWork(projectId)));
+
   return {
-    needsAction: needsAction.sort(byOldest),
+    // The Accountant reads today's work first; everyone else sees what has waited longest.
+    needsAction: needsAction.sort(viewer.role === UserRole.ACCOUNTANT ? byNewest : byOldest),
+    inProgress: inProgress.sort(byNewest),
     drafts: drafts.sort(byNewest),
     sentBack: sentBack.sort(byNewest),
     waiting: waiting.sort(byOldest),
   };
+}
+
+const plainItem = { paymentTerms: null, requirements: null, waitingOn: [] as string[] };
+
+/**
+ * The Accountant's My Work starts here: a purchase ordered (or a stand-alone bill or payment
+ * request entered) before this day is left out of it. Those records stay on their own pages.
+ */
+const ACCOUNTANT_WORK_FROM = new Date('2026-12-15T00:00:00+05:30');
+const since = { gte: ACCOUNTANT_WORK_FROM };
+const billSince = {
+  OR: [{ poId: null, createdAt: since }, { purchaseOrder: { createdAt: since } }],
+};
+const requestSince = {
+  OR: [
+    { poId: { not: null }, purchaseOrder: { createdAt: since } },
+    { poId: null, invoiceId: { not: null }, invoice: billSince },
+    { poId: null, invoiceId: null, createdAt: since },
+  ],
+};
+
+const STEP_KEYS = ['ADD_BILL', 'REQUEST_PAYMENT', 'PAY'] as const;
+
+/** The three steps with everything before `at` done; `wait` marks `at` as waiting on someone else. */
+function stepsAt(at: WorkStep['key'], wait?: WorkStep['wait']): WorkStep[] {
+  const i = STEP_KEYS.indexOf(at);
+  return STEP_KEYS.map((key, n) => {
+    if (n < i) return { key, state: 'done' };
+    if (n > i) return { key, state: 'todo' };
+    return wait ? { key, state: 'waiting', wait } : { key, state: 'current' };
+  });
+}
+
+/**
+ * The Accountant's work: one card per purchase, from "material is in stock" until it is paid
+ * (add bill, request payment, pay). A card waiting on someone else comes back in `waiting`.
+ */
+async function accountantWork(projectId: string): Promise<{ todo: WorkItem[]; waiting: WorkItem[] }> {
+  const openRequest = { deletedAt: null, status: { in: [PaymentStatus.PENDING, PaymentStatus.APPROVED] } };
+  const [unbilled, bills, requests, held] = await Promise.all([
+    prisma.purchaseOrder.findMany({
+      where: {
+        projectId,
+        deletedAt: null,
+        createdAt: since,
+        isSiteBillBatch: false, // billed at site already
+        NOT: { isContract: true, grandTotal: 0 },
+        AND: [EXCLUDE_PART_POS],
+        status: { in: [POStatus.APPROVED, POStatus.PARTIALLY_DELIVERED, POStatus.DELIVERED] },
+        goodsReceipts: { some: { deletedAt: null, status: GoodsReceiptStatus.POSTED } },
+        invoices: { none: { deletedAt: null, verificationStatus: { not: InvoiceVerificationStatus.REJECTED } } },
+      },
+      orderBy: { updatedAt: 'asc' },
+      take: PER_TYPE_LIMIT,
+      include: {
+        vendor: { select: { name: true } },
+        createdByUser: { select: { name: true } },
+        items: { select: LINE_SELECT },
+        mpr: { select: { description: true } },
+      },
+    }),
+    prisma.vendorInvoice.findMany({
+      where: {
+        projectId,
+        deletedAt: null,
+        verificationStatus: { in: [InvoiceVerificationStatus.PENDING, InvoiceVerificationStatus.VERIFIED] },
+        paymentStatus: { not: PaymentStatus.PAID },
+        ...billSince,
+      },
+      orderBy: { updatedAt: 'asc' },
+      take: PER_TYPE_LIMIT,
+      include: {
+        vendor: { select: { name: true } },
+        createdByUser: { select: { name: true } },
+        purchaseOrder: { select: { poNumber: true, mpr: { select: { description: true } } } },
+        paymentRequests: { where: openRequest, select: { id: true, status: true } },
+      },
+    }),
+    prisma.paymentRequest.findMany({
+      where: { projectId, deletedAt: null, status: PaymentStatus.APPROVED, payments: { none: {} }, ...requestSince },
+      orderBy: { createdAt: 'asc' },
+      take: PER_TYPE_LIMIT,
+      include: {
+        vendor: { select: { name: true } },
+        createdByUser: { select: { name: true } },
+      },
+    }),
+    prisma.billIdentity.findMany({
+      where: { projectId, sourceType: 'VENDOR_INVOICE', status: { in: ['REVIEW', 'CONFIRMED'] } },
+      select: { sourceId: true },
+    }),
+  ]);
+
+  const todo: WorkItem[] = unbilled.map((p) => ({
+    ...plainItem,
+    kind: 'PO',
+    id: p.id,
+    number: p.poNumber,
+    party: p.vendor?.name ?? null,
+    amount: Number(p.grandTotal) || null,
+    summary: summarizeLines(p.items),
+    why: clean(p.mpr?.description) ?? clean(p.notes),
+    status: p.status,
+    action: 'ADD_BILL',
+    requestedBy: p.createdByUser?.name ?? null,
+    waitingSince: p.updatedAt.toISOString(),
+    path: '/invoices',
+    flags: buildFlags({ waitingSince: p.updatedAt }),
+    steps: stepsAt('ADD_BILL'),
+  }));
+  const waiting: WorkItem[] = [];
+
+  const heldIds = new Set(held.map((h) => h.sourceId));
+  const onABill = new Set<string>();
+  const needsOutstanding: { inv: (typeof bills)[number]; card: WorkItem }[] = [];
+  for (const inv of bills) {
+    const card: WorkItem = {
+      ...plainItem,
+      kind: inv.purchaseOrder ? 'PO' : 'INVOICE',
+      id: inv.id,
+      number: inv.purchaseOrder?.poNumber ?? inv.invoiceCode,
+      party: inv.vendor?.name ?? null,
+      amount: Number(inv.totalAmount) || null,
+      summary: inv.purchaseOrder ? inv.invoiceCode : null,
+      why: clean(inv.purchaseOrder?.mpr?.description) ?? clean(inv.notes),
+      status: inv.verificationStatus,
+      action: 'WAIT',
+      requestedBy: inv.createdByUser?.name ?? null,
+      waitingSince: inv.updatedAt.toISOString(),
+      path: `/invoices?id=${inv.id}`,
+      flags: buildFlags({ waitingSince: inv.updatedAt }),
+    };
+    const ready = inv.paymentRequests.find((r) => r.status === PaymentStatus.APPROVED);
+    inv.paymentRequests.forEach((r) => onABill.add(r.id));
+    if (heldIds.has(inv.id)) waiting.push({ ...card, steps: stepsAt('REQUEST_PAYMENT', 'DUPLICATE_REVIEW') });
+    else if (ready) todo.push({ ...card, action: 'PAY', path: `/payments?id=${ready.id}`, steps: stepsAt('PAY') });
+    else if (inv.paymentRequests.length > 0) waiting.push({ ...card, steps: stepsAt('PAY', 'REQUEST_APPROVAL') });
+    else if (inv.verificationStatus === InvoiceVerificationStatus.PENDING) waiting.push({ ...card, steps: stepsAt('REQUEST_PAYMENT', 'BILL_APPROVAL') });
+    else needsOutstanding.push({ inv, card });
+  }
+
+  // An approved bill already covered by an advance on its order has nothing left to request.
+  for (let i = 0; i < needsOutstanding.length; i += 5) {
+    const batch = needsOutstanding.slice(i, i + 5);
+    const summaries = await Promise.all(batch.map(({ inv }) => getInvoicePaymentSummary(inv.id)));
+    batch.forEach(({ card }, n) => {
+      const outstanding = summaries[n].outstanding;
+      if (outstanding <= 1) return;
+      todo.push({ ...card, amount: outstanding, action: 'REQUEST_PAYMENT', path: '/payments', steps: stepsAt('REQUEST_PAYMENT') });
+    });
+  }
+
+  // Requests with no bill behind them (advances, expenses): the only step is paying.
+  for (const pr of requests) {
+    if (onABill.has(pr.id) || (pr.invoiceId && heldIds.has(pr.invoiceId))) continue;
+    todo.push({
+      ...plainItem,
+      kind: 'PAYMENT',
+      id: pr.id,
+      number: pr.paymentCode,
+      party: pr.vendor?.name ?? null,
+      amount: Number(pr.amount) || null,
+      summary: null,
+      why: clean(pr.description) ?? clean(pr.notes),
+      status: pr.status,
+      action: 'PAY',
+      requestedBy: pr.createdByUser?.name ?? null,
+      waitingSince: pr.createdAt.toISOString(),
+      path: `/payments?id=${pr.id}`,
+      flags: buildFlags({ waitingSince: pr.createdAt }),
+      steps: [{ key: 'PAY', state: 'current' }],
+    });
+  }
+  return { todo, waiting };
+}
+
+/** The Accounts Head's job: decide on bills held because they look like a bill already entered. */
+async function accountsHeadWork(projectId: string): Promise<WorkItem[]> {
+  const rows = await prisma.billIdentity.findMany({
+    where: { projectId, status: 'REVIEW' },
+    orderBy: { updatedAt: 'asc' },
+    take: PER_TYPE_LIMIT,
+  });
+  return rows.map((b) => ({
+    ...plainItem,
+    kind: 'BILL_REVIEW',
+    id: b.id,
+    number: b.reference,
+    party: b.vendorName,
+    amount: Number(b.amount) || null,
+    summary: b.billNumber,
+    why: clean(b.reason),
+    status: b.status,
+    action: 'REVIEW_BILL',
+    requestedBy: null,
+    waitingSince: b.updatedAt.toISOString(),
+    path: '/duplicate-bills',
+    flags: buildFlags({ waitingSince: b.updatedAt }),
+  }));
 }

@@ -1,4 +1,5 @@
 import { lineLabel } from '@hospital-erp/shared';
+import { recordedLine } from '../utils/recordedWording';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import { getStorageService } from './storage.service';
@@ -245,7 +246,7 @@ export async function streamPurchaseOrderPdf(res: NodeJS.WritableStream, po: any
   };
 
   const drawRow = (i: number, rowH: number, rowFontSize: number, rowTextOffset: number) => {
-    const item = po.items[i];
+    const item = recordedLine(po.items[i]);
     if (i % 2 === 0) doc.rect(left, y, width, rowH).fill(primaryLight);
     doc.rect(left, y, width, rowH).stroke(border);
 
