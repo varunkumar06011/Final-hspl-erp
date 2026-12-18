@@ -688,6 +688,10 @@ export const linkPaymentVouchersSchema = z.object({
     journalVoucherIds: z.array(uuid).min(2).max(50),
   }),
 });
+// Undo a wrong "link voucher": the request goes back to APPROVED, the vouchers stay posted.
+export const unlinkPaymentVouchersSchema = z.object({
+  params: z.object({ id: uuid }),
+});
 // One posted PAYMENT voucher that settles several approved payment requests
 // (e.g. a single transfer covering four POs to the same vendor).
 export const linkPaymentVoucherMultiSchema = z.object({

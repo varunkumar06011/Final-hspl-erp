@@ -43,3 +43,18 @@ export function splitPaidAmount(approved: Array<number | string>, paidTotal: num
   if (parts[largest] <= 0) return null;
   return parts.map((p) => p / 100);
 }
+
+/** A payment row written in the same moment as its voucher came from "Pay" / "post to ledgers". */
+export const POSTED_TOGETHER_SECONDS = 10;
+
+/**
+ * True when the voucher already existed before the payment row was made, i.e. the row is a
+ * "link voucher" link. Those can be unlinked (the voucher stays as it is). A payment that
+ * created its own voucher cannot: cancel that voucher instead.
+ */
+export function isLinkedAfterwards(paymentCreatedAt: Date | string, voucherCreatedAt: Date | string): boolean {
+  const p = new Date(paymentCreatedAt).getTime();
+  const v = new Date(voucherCreatedAt).getTime();
+  if (!Number.isFinite(p) || !Number.isFinite(v)) return false;
+  return p - v > POSTED_TOGETHER_SECONDS * 1000;
+}

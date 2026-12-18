@@ -44,12 +44,13 @@ import {
   Edit as EditIcon,
   WhatsApp as WhatsAppIcon,
   Link as LinkIcon,
+  LinkOff as LinkOffIcon,
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import VoucherPaymentDialog, { type VoucherPaymentDraft } from '../components/payments/VoucherPaymentDialog';
 import { useAuthStore } from '../stores/authStore';
-import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE, PAYMENT_MATCH_TOLERANCE } from '@hospital-erp/shared';
+import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE, PAYMENT_MATCH_TOLERANCE, isLinkedAfterwards } from '@hospital-erp/shared';
 import { enumLabel, formatCurrency, formatIndianNumber, STATUS_COLORS, todayLocalDate } from '../utils/enumOptions';
 import { dateLocale } from '../i18n';
 import api, { extractErrorMessage } from '../config/api';
@@ -99,7 +100,7 @@ interface PaymentRequestRow {
   purchaseOrder: { id: string; poNumber: string; grandTotal: number; paymentType: string; paymentTerms?: string | null; mpr?: { technicalRequirements?: string | null } | null; items?: GistItem[] } | null;
   createdBy: string;
   createdByUser: { id: string; name: string };
-  payments: { id: string; amount: number; mode: string; reference: string | null; date: string; bankAccountId: string | null; cashAccountId: string | null; bankAccount: { id: string; accountName: string } | null; cashAccount: { id: string; name: string } | null; journalVoucherId: string | null; journalVoucher: { jvNumber: string } | null }[];
+  payments: { id: string; amount: number; mode: string; reference: string | null; date: string; bankAccountId: string | null; cashAccountId: string | null; bankAccount: { id: string; accountName: string } | null; cashAccount: { id: string; name: string } | null; journalVoucherId: string | null; journalVoucher: { jvNumber: string; createdAt?: string } | null; createdAt?: string; status?: string }[];
   budgetHeadId: string | null;
   budgetHead: { id: string; particulars: string } | null;
   vendorBankAccountId?: string | null;
@@ -219,6 +220,7 @@ export default function PaymentsPage() {
   // "Link Vouchers": null = closed, 'new', or a saved voucher payment being edited / posted.
   const [voucherPay, setVoucherPay] = useState<'new' | PaymentRequestRow | null>(null);
   const [reverseRow, setReverseRow] = useState<PaymentRequestRow | null>(null);
+  const [unlinkRow, setUnlinkRow] = useState<PaymentRequestRow | null>(null);
   const user = useAuthStore((s) => s.user);
   const canReverse = !!user && hasPermission(user.role as UserRole, Permission.REVERSE_VOUCHER, user.extraPermissions);
   const queryClient = useQueryClient();
@@ -486,6 +488,30 @@ export default function PaymentsPage() {
     },
     onError: (err: unknown) => setError(extractErrorMessage(err)),
   });
+
+  // Undo a wrong "link voucher": the request goes back to Approved, the vouchers stay posted.
+  const unlinkMutation = useMutation({
+    mutationFn: async (row: PaymentRequestRow) => {
+      await api.post(`/payments/${row.id}/unlink-vouchers`);
+      return row.paymentCode;
+    },
+    onSuccess: () => {
+      setUnlinkRow(null);
+      queryClient.invalidateQueries({ queryKey: ['/payments'] });
+      queryClient.invalidateQueries({ queryKey: ['/vouchers'] });
+      queryClient.invalidateQueries({ queryKey: ['/invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
+      setSuccessMsg(tr('unlinkDone'));
+      setTimeout(() => setSuccessMsg(''), 3000);
+    },
+    onError: (err: unknown) => { setUnlinkRow(null); setError(extractErrorMessage(err)); },
+  });
+  // Only a link made to an already-posted voucher can be undone; a payment that made its own voucher is cancelled via that voucher.
+  const canUnlink = (row: PaymentRequestRow) =>
+    row.type !== VOUCHER_PAYMENT_TYPE &&
+    row.status === PaymentStatus.PAID &&
+    row.payments.length > 0 &&
+    row.payments.every((p) => !!p.createdAt && !!p.journalVoucher?.createdAt && isLinkedAfterwards(p.createdAt, p.journalVoucher.createdAt));
 
   // Reversing = cancelling the voucher that recorded it; the server reopens the linked vouchers.
   const reverseMutation = useMutation({
@@ -902,6 +928,12 @@ export default function PaymentsPage() {
                                 ) : null,
                               )}
                             </Box>
+                          )}
+                          {canUnlink(row) && (
+                            <Button size="small" color="warning" variant="outlined" startIcon={<LinkOffIcon />}
+                              onClick={() => { setError(''); setUnlinkRow(row); }}>
+                              {tr('unlinkVoucher')}
+                            </Button>
                           )}
                           {row.type === VOUCHER_PAYMENT_TYPE && row.status === PaymentStatus.PAID && canReverse && row.payments[0]?.journalVoucherId && (
                             <Button size="small" color="error" variant="outlined" onClick={() => { setError(''); setReverseRow(row); }}>
@@ -1649,6 +1681,24 @@ export default function PaymentsPage() {
       )}
 
       {justPaid.length > 0 && <PaymentConfirmDialog paymentIds={justPaid} onClose={() => setJustPaid([])} />}
+
+      <ResponsiveDialog open={unlinkRow !== null} onClose={() => setUnlinkRow(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{tr('unlinkTitle', { code: unlinkRow?.paymentCode })}</DialogTitle>
+        <DialogContent>
+          <Typography>
+            {tr('unlinkNote', {
+              v: formatCurrency(Number(unlinkRow?.amount ?? 0)),
+              vouchers: [...new Set((unlinkRow?.payments ?? []).map((p) => p.journalVoucher?.jvNumber).filter(Boolean))].join(', '),
+            })}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUnlinkRow(null)}>{tr('cancel')}</Button>
+          <Button color="warning" variant="contained" disabled={unlinkMutation.isPending} onClick={() => unlinkRow && unlinkMutation.mutate(unlinkRow)}>
+            {unlinkMutation.isPending ? <CircularProgress size={20} /> : tr('unlinkVoucher')}
+          </Button>
+        </DialogActions>
+      </ResponsiveDialog>
 
       <ResponsiveDialog open={reverseRow !== null} onClose={() => setReverseRow(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{tr('vpReverseTitle', { code: reverseRow?.paymentCode })}</DialogTitle>
