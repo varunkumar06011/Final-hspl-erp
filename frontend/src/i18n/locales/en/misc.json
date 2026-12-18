@@ -24,7 +24,6 @@
     "offlineMsg": "Please check your internet connection and try again.",
     "genericTitle": "Something Went Wrong",
     "genericMsg": "An unexpected error occurred. Please try again.",
-    "reload": "Reload",
     "goHome": "Go Home",
     "stillOffline": "Still offline. The page will load automatically once your connection is back."
   },
@@ -42,5 +41,8 @@
     "hoursAgo": "{{n}}h ago",
     "minutesAgo": "{{n}}m ago",
     "justNow": "just now"
+  },
+  "busy": {
+    "message": "The server is busy. Your data is kept on screen and will refresh in {{seconds}}s."
   }
 }

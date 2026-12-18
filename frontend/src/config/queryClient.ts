@@ -5,7 +5,8 @@ import { QueryClient } from '@tanstack/react-query';
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      // One retry, but never for 429: the API client already waits the time the server asked for.
+      retry: (count, error) => (error as { response?: { status?: number } })?.response?.status !== 429 && count < 1,
       refetchOnWindowFocus: false,
       // Cache data for 30s before considering it stale. Without this every
       // navigation re-fetches even when the data hasn't changed.

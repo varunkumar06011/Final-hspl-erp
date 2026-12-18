@@ -4,7 +4,8 @@ import cors from 'cors';
 import compression from 'compression';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { rateLimitIdentity } from './middleware/rateLimitKey';
+import { rateLimitIdentity, type RateIdentity } from './middleware/rateLimitKey';
+import { noteRequest, noteBlocked, topPaths, normalizePath } from './services/rate-limit-stats';
 import routes from './routes';
 import { errorMiddleware } from './middleware/error';
 import { requestLogger } from './middleware/requestLogger';
@@ -39,13 +40,32 @@ app.use(perfMiddleware);
 // Structured request logging — one JSON line per request.
 app.use(requestLogger);
 
+// Who each request counts against is worked out once (signature check, no database) and kept on res.locals.
+app.use('/api', (req, res, next) => {
+  const id = rateLimitIdentity(req);
+  res.locals.rl = id;
+  noteRequest(id.who, req.method, req.path);
+  next();
+});
+
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  // A signed-in person counts on their own (USER_LIMIT); anonymous traffic counts by address (IP_LIMIT).
-  limit: (req) => rateLimitIdentity(req).limit,
-  keyGenerator: (req) => rateLimitIdentity(req).key,
+  // Signed-in people count on their own (generous), anonymous traffic by address (strict): see rateLimitKey.ts.
+  limit: (_req, res) => (res.locals.rl as RateIdentity).limit,
+  keyGenerator: (_req, res) => (res.locals.rl as RateIdentity).key,
   standardHeaders: true,
   legacyHeaders: false,
+  // Say who was refused and what they had been hitting, so the cause is in the log next time.
+  handler: (req, res) => {
+    const id = res.locals.rl as RateIdentity;
+    const resetAt = (req as unknown as { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
+    const resetMs = resetAt ? resetAt.getTime() - Date.now() : 60_000;
+    const retryAfter = Math.max(1, Math.ceil(resetMs / 1000));
+    noteBlocked(id.who, req.method, req.path, id.limit);
+    logger.warn({ event: 'rate_limited', who: id.who, method: req.method, path: normalizePath(req.path), limit: id.limit, retryAfterSec: retryAfter, top: topPaths(id.who) });
+    res.setHeader('Retry-After', String(retryAfter));
+    res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.', code: 'RATE_LIMITED', retryAfter });
+  },
   // The AI assistant calls this server's own API on the user's behalf; those
   // loopback calls carry a per-process secret and must not eat the user's quota.
   // Voice transcription sends live previews while the user speaks; it has its own per-user budget.

@@ -39,6 +39,7 @@ function AccountsHomeRedirect({ children }: { children: React.ReactNode }) {
 }
 import ErrorScreen, { preloadErrorAnimation } from './components/ErrorScreen';
 import OfflineBanner from './components/OfflineBanner';
+import BusyBanner from './components/BusyBanner';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import ErrorBoundary from './components/ErrorBoundary';
 import LoginPage from './pages/LoginPage';
@@ -208,6 +209,7 @@ export default function App() {
           <Router>
             <RouteErrorBoundary>
               <OfflineBanner />
+              <BusyBanner />
               {!online ? (
                 <ErrorScreen variant="offline" />
               ) : (
