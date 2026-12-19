@@ -69,5 +69,40 @@
     "NEEDED_SOON": "Needed very soon",
     "WAITING_LONG": "Waiting {{value}} days",
     "PAID_IN_ADVANCE": "Already paid: make sure the goods arrive"
+  },
+  "universal": {
+    "tab": "Universal Pending",
+    "approvals": "Pending Approvals",
+    "payments": "Pending Payments",
+    "search": "Search number, vendor, description…",
+    "reference": "Reference",
+    "module": "Module",
+    "description": "Description",
+    "vendor": "Vendor",
+    "amount": "Amount",
+    "status": "Status",
+    "action": "Pending action",
+    "emptyApprovals": "No approvals are waiting for you.",
+    "emptyPayments": "No payments are pending.",
+    "unpaid": "Unpaid",
+    "modules": {
+      "MPR": "Material Requests",
+      "SITE_BILL": "Site Bills",
+      "QUOTATION": "Quotations",
+      "PO": "Purchase Orders",
+      "INVOICE": "Invoices",
+      "PAYMENT": "Payments",
+      "VOUCHER": "Accounting Vouchers",
+      "BUDGET_REVISION": "Budget Heads"
+    },
+    "actions": {
+      "APPROVE": "Approve",
+      "FINALIZE": "Finalize",
+      "REVIEW": "Review",
+      "RECORD_PAYMENT": "Record payment",
+      "REQUEST_PAYMENT": "Raise payment",
+      "ADD_INVOICE": "Add invoice / pay",
+      "CREATE_SITE_PO": "Create reimbursement PO"
+    }
   }
 }

@@ -32,6 +32,7 @@ import api, { extractErrorMessage } from '../config/api';
 import ResponsiveDialog from '../components/ResponsiveDialog';
 import { useToast } from '../components/ToastProvider';
 import PurchaseTexts from '../components/PurchaseTexts';
+import UniversalPending from '../components/UniversalPending';
 import { useUrlState } from '../hooks/useUrlState';
 import { formatCurrency, roleLabel } from '../utils/enumOptions';
 
@@ -253,7 +254,8 @@ export function WorkList({ pendingOnly = false }: { pendingOnly?: boolean }) {
     refetchOnWindowFocus: 'always',
   });
 
-  const active: TabKey = !pendingOnly && (TABS as string[]).includes(tab) ? (tab as TabKey) : 'needsAction';
+  const universal = !pendingOnly && tab === 'universalPending';
+  const active: TabKey = !pendingOnly && !universal && (TABS as string[]).includes(tab) ? (tab as TabKey) : 'needsAction';
   const source = useMemo(() => {
     // Cards waiting on someone else stay in view, under the ones that can be done now.
     const items = [...(data?.[active] ?? []), ...(active === 'needsAction' ? data?.inProgress ?? [] : [])];
@@ -289,12 +291,15 @@ export function WorkList({ pendingOnly = false }: { pendingOnly?: boolean }) {
         </Tooltip>
       </Box>
 
-      {!pendingOnly && <Tabs value={active} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1 }}>
-        {TABS.map((k) => (
-          <Tab key={k} value={k} label={`${t(`tab.${k}`)}${data ? ` (${data[k].length})` : ''}`} />
-        ))}
+      {!pendingOnly && <Tabs value={universal ? 'universalPending' : active} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1 }}>
+        {TABS.flatMap((k) => [
+          <Tab key={k} value={k} label={`${t(`tab.${k}`)}${data ? ` (${data[k].length})` : ''}`} />,
+          // Universal Pending sits second, so it is in view without scrolling the tabs.
+          ...(k === 'needsAction' ? [<Tab key="universalPending" value="universalPending" label={t('universal.tab')} />] : []),
+        ])}
       </Tabs>}
 
+      {universal ? <UniversalPending /> : (<>
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 1.5 }}>
         <TextField
           size="small"
@@ -335,6 +340,7 @@ export function WorkList({ pendingOnly = false }: { pendingOnly?: boolean }) {
           ))}
         </Box>
       )}
+      </>)}
     </Box>
   );
 }
