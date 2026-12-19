@@ -1,0 +1,24 @@
+{
+  "title": "All Pending",
+  "subtitle": "Everything still waiting, who it is with and for how long",
+  "search": "Search number, vendor, item or role",
+  "all": "All",
+  "longOnly": "3+ days",
+  "empty": "Nothing is pending",
+  "noMatch": "No match",
+  "loadError": "Could not load pending items",
+  "open": "Open",
+  "with": "With {{who}}",
+  "days_one": "{{count}} day",
+  "days_other": "{{count}} days",
+  "stage": {
+    "REQUEST_APPROVAL": "Request approval",
+    "QUOTATION": "Quotation to finalize",
+    "PO_APPROVAL": "PO approval",
+    "DELIVERY": "Goods to receive",
+    "RECEIPT": "Receipt to check",
+    "INVOICE_APPROVAL": "Invoice approval",
+    "PAYMENT_APPROVAL": "Payment approval",
+    "PAYMENT": "To pay"
+  }
+}

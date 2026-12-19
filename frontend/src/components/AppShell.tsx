@@ -227,6 +227,14 @@ function navItemsFor(user: UserResponse | null, payroll: boolean): NavItem[] {
     items.splice(items.findIndex((i) => i.path === '/my-work') + 1, 0, { label: 'Pending', icon: <PendingIcon />, path: '/pending', section: '' });
   }
 
+  // All Pending sits under My Work (and the Supervisor's Pending).
+  const allAt = items.findIndex((i) => i.path === '/all-pending');
+  if (allAt >= 0) {
+    const [all] = items.splice(allAt, 1);
+    const after = items.findIndex((i) => i.path === '/pending');
+    items.splice((after >= 0 ? after : items.findIndex((i) => i.path === '/my-work')) + 1, 0, { ...all, icon: <PendingIcon /> });
+  }
+
   if (canManageModuleAccess(user)) {
     const usersAt = items.findIndex((i) => i.path === '/users');
     items.splice(usersAt >= 0 ? usersAt + 1 : items.length, 0, MODULE_ACCESS_ITEM);

@@ -33,7 +33,7 @@ const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/payroll', '/photos', 
 const DOCUMENT_ROOTS = ['/documents', '/document-library'];
 
 /** Shown on top of everything: refreshed after any change. */
-const ALWAYS_ROOTS = ['/dashboard', '/my-work', 'activity-log', '/audit-logs', '/notifications'];
+const ALWAYS_ROOTS = ['/dashboard', '/my-work', '/pending', 'activity-log', '/audit-logs', '/notifications'];
 
 const COMMERCE_MODELS = new Set([
   'Vendor', 'VendorBankAccount', 'VendorMaterial', 'Quotation', 'QuotationItem', 'PurchaseOrder', 'POItem',
