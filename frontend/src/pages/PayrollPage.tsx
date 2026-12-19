@@ -108,12 +108,6 @@ export default function PayrollPage() {
     onSettled: refresh,
   });
 
-  const setCounted = useMutation({
-    mutationFn: async (v: { id: string; counted: boolean }) => api.put(`/payroll/requests/${v.id}/counted`, { counted: v.counted }),
-    onError: (e) => setError(extractErrorMessage(e)),
-    onSettled: refresh,
-  });
-
   if (loading) return <CircularProgress />;
   if (!allowed) return <Navigate to="/" replace />;
 
@@ -219,12 +213,6 @@ export default function PayrollPage() {
                           <Typography key={e.requestId} variant="body2" sx={{ py: 0.25 }}>
                             {t(e.kind === 'SALARY' ? 'kindSalary' : 'kindAdvance')} · {formatDate(e.date)}{e.number ? ` · ${e.number}` : ''} · {formatCurrency(e.amount)} · {e.manual ? t('byHand') : t('paidAmount', { amount: formatCurrency(e.paid) })}
                             {e.skipped && ` · ${t('notCounted')}`}
-                            {!e.manual && (
-                              <Button size="small" disabled={setCounted.isPending}
-                                onClick={() => (e.skipped || window.confirm(t('confirmSkip', { number: e.number }))) && setCounted.mutate({ id: e.requestId, counted: e.skipped })}>
-                                {t(e.skipped ? 'countAgain' : 'dontCount')}
-                              </Button>
-                            )}
                             {e.manual && (
                               <IconButton size="small" aria-label={t('removeAdvance')} disabled={removeAdvance.isPending}
                                 onClick={() => window.confirm(t('confirmRemove', { amount: formatCurrency(e.amount) })) && removeAdvance.mutate(e.requestId)}>

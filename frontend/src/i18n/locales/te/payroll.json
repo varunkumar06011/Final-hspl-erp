@@ -36,8 +36,5 @@
   "byHand": "చేతితో రాసినది",
   "removeAdvance": "అడ్వాన్స్ తీసేయండి",
   "confirmRemove": "{{amount}} అడ్వాన్స్ తీసేయాలా?",
-  "notCounted": "లెక్కలో లేదు",
-  "dontCount": "లెక్కించవద్దు",
-  "countAgain": "మళ్ళీ లెక్కించండి",
-  "confirmSkip": "{{number}} ను పేరోల్ నుండి తీసేయాలా? PO, పేమెంట్ అలాగే ఉంటాయి."
+  "notCounted": "లెక్కలో లేదు"
 }

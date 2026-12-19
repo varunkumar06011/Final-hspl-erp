@@ -36,8 +36,5 @@
   "byHand": "entered by hand",
   "removeAdvance": "Remove advance",
   "confirmRemove": "Remove the advance of {{amount}}?",
-  "notCounted": "not counted",
-  "dontCount": "Don't count",
-  "countAgain": "Count again",
-  "confirmSkip": "Leave {{number}} out of Payroll? The PO and payment stay as they are."
+  "notCounted": "not counted"
 }
