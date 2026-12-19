@@ -251,3 +251,7 @@ When a session here finishes a feature, fix, schema change, new endpoint, new en
 - Never put secret values in Notion (keys, passwords, tokens, connection strings, .env values). Variable names are fine.
 
 If Notion tools aren't available in the session, skip this; a nightly job also syncs recent commits.
+
+## Payroll
+
+Fixed monthly salaries and what was paid against them (`/payroll`, `GET /api/payroll?month=YYYY-MM`, `shared/payroll.ts`, `services/payroll.service.ts`, `tests/payroll.test.ts`). Hospital project (`VGH`) only; Admins, super admins and the Accountant only. No tables of its own: people are `Staff` rows with a base salary (attendance is ignored), and money goes through the normal chain, a request against the Non-vendor with the same name, then PO and payment. A request line saying "Salary" (not "advance") is salary, anything else an advance; the month is the one the request was raised in (IST). Read-only: it changes nothing in the procurement flow and only warns when more than the salary is raised.

@@ -1,0 +1,56 @@
+import { describe, it, expect } from 'vitest';
+import { canViewPayroll, payrollKind, payrollNameKey, payrollSums } from '@hospital-erp/shared';
+import { monthRange } from '../src/services/payroll.service';
+
+describe('payroll rules', () => {
+  it('only admins, super admins and the accountant see it', () => {
+    expect(['ADMIN', 'ADMIN_2', 'ADMIN_3', 'ACCOUNTANT'].every((r) => canViewPayroll(r))).toBe(true);
+    expect(['PROJECT_HEAD', 'SUPERVISOR', 'SITE_SUPERVISOR', 'ACCOUNTS_HEAD'].some((r) => canViewPayroll(r))).toBe(false);
+    expect(canViewPayroll('SUPERVISOR', ['*'])).toBe(true);
+  });
+
+  it('tells salary from advance by the request line', () => {
+    expect(payrollKind(['Salary December'])).toBe('SALARY');
+    expect(payrollKind(['Salary advance'])).toBe('ADVANCE');
+    expect(payrollKind(['Advance'])).toBe('ADVANCE');
+    expect(payrollKind(['cash'])).toBe('ADVANCE');
+  });
+
+  it('matches names ignoring case, dots and spaces', () => {
+    expect(payrollNameKey(' K.  Ravi ')).toBe(payrollNameKey('k ravi'));
+  });
+
+  it('shows a blank status when nothing is raised', () => {
+    expect(payrollSums(20000, [])).toMatchObject({ advancePaid: 0, balance: 20000, status: '', over: 0 });
+  });
+
+  it('counts only paid money as taken; the rest is in process', () => {
+    const s = payrollSums(20000, [
+      { kind: 'ADVANCE', amount: 5000, paid: 5000 },
+      { kind: 'ADVANCE', amount: 3000, paid: 0 },
+    ]);
+    expect(s).toMatchObject({ advancePaid: 5000, balance: 15000, inProcess: 3000, status: 'IN_PROCESS', over: 0 });
+  });
+
+  it('is Paid once advance and salary cover the salary', () => {
+    const s = payrollSums(20000, [
+      { kind: 'ADVANCE', amount: 5000, paid: 5000 },
+      { kind: 'SALARY', amount: 15000, paid: 15000 },
+    ]);
+    expect(s).toMatchObject({ advancePaid: 5000, salaryPaid: 15000, balance: 0, status: 'PAID' });
+  });
+
+  it('warns when more than the salary is raised', () => {
+    const s = payrollSums(20000, [
+      { kind: 'ADVANCE', amount: 15000, paid: 15000 },
+      { kind: 'ADVANCE', amount: 8000, paid: 0 },
+    ]);
+    expect(s.over).toBe(3000);
+  });
+
+  it('takes the month in India time', () => {
+    const { from, to } = monthRange('2026-12');
+    expect(from.toISOString()).toBe('2026-11-30T18:30:00.000Z');
+    expect(to.toISOString()).toBe('2026-12-31T18:30:00.000Z');
+  });
+});

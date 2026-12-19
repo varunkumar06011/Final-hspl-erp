@@ -28,7 +28,7 @@ const COMMERCE_ROOTS = [
 ];
 
 /** Site work. Linked to purchases only through tasks that reference quotations / POs. */
-const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/photos', '/inspections', '/issues', '/activities'];
+const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/payroll', '/photos', '/inspections', '/issues', '/activities'];
 
 const DOCUMENT_ROOTS = ['/documents', '/document-library'];
 

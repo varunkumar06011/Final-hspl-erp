@@ -58,6 +58,7 @@ import { APP_MODULES, UserRole, isAdminRole, moduleForPath, type UserResponse } 
 import { canManageModuleAccess, canUseModule } from '../utils/moduleAccess';
 import { useSessionProfile } from '../hooks/useSessionProfile';
 import { useDataSync } from '../hooks/useDataSync';
+import { usePayrollAccess } from '../hooks/usePayrollAccess';
 import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
 import { DuplicateBillGuard } from './DuplicateBill';
 import ApprovalPopup from './ApprovalPopup';
@@ -145,6 +146,7 @@ const ADMIN_NAV_ITEMS = [
   { label: 'Expenditure', icon: <VouchersIcon />, path: '/expenditure', section: 'Accounting' },
   { label: 'Bank & Cash', icon: <BankIcon />, path: '/bank-accounts', section: 'Accounting' },
   { label: 'Payments', icon: <PaymentIcon />, path: '/payments', section: 'Accounting' },
+  { label: 'Payroll', icon: <PeopleIcon />, path: '/payroll', section: 'Accounting' },
   { label: 'Vouchers', icon: <VouchersIcon />, path: '/vouchers', section: 'Accounting' },
   { label: 'GST Records', icon: <ReceiptIcon />, path: '/gst-records', section: 'Accounting' },
   { label: 'Chart of Accounts', icon: <LedgersIcon />, path: '/ledgers', section: 'Accounting' },
@@ -201,7 +203,7 @@ const ICON_BY_PATH = new Map<string, React.ReactElement>(
  * set on the Module Access page); a module switched on that the layout lacks is
  * added to its section.
  */
-function navItemsFor(user: UserResponse | null): NavItem[] {
+function navItemsFor(user: UserResponse | null, payroll: boolean): NavItem[] {
   if (!user) return [];
   const layout: NavItem[] =
     isAdminRole(user.role) || user.role === UserRole.ACCOUNTANT ? ADMIN_NAV_ITEMS : NAV_ITEMS;
@@ -229,7 +231,8 @@ function navItemsFor(user: UserResponse | null): NavItem[] {
     const usersAt = items.findIndex((i) => i.path === '/users');
     items.splice(usersAt >= 0 ? usersAt + 1 : items.length, 0, MODULE_ACCESS_ITEM);
   }
-  return items;
+  // Admins and the Accountant, in the hospital project only.
+  return payroll ? items : items.filter((i) => i.path !== '/payroll');
 }
 
 const ROLE_COLORS: Record<string, string> = {
@@ -346,6 +349,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     document.documentElement.toggleAttribute('data-no-edit', editLocked);
     return () => document.documentElement.removeAttribute('data-no-edit');
   }, [editLocked]);
+  const { allowed: payroll } = usePayrollAccess();
   const chatOn = canUseModule(user, 'chat');
   const assistantOn = !!assistantStatus?.enabled && canUseModule(user, 'assistant');
 
@@ -545,7 +549,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <Box sx={{ overflow: 'auto' }}>
         <List>
           {(() => {
-            const items = navItemsFor(user);
+            const items = navItemsFor(user, payroll);
             const groups: { section: string; items: NavItem[] }[] = [];
             for (const item of items) {
               const last = groups[groups.length - 1];

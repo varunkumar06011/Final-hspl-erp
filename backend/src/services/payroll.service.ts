@@ -1,0 +1,127 @@
+// Reads one month of payroll. Read-only: requests, POs and payments are made
+// and approved through their own modules.
+import { MPRStatus, POStatus, PaymentStatus, VendorType, payrollKind, payrollNameKey, payrollSums } from '@hospital-erp/shared';
+import { prisma } from '../config/prisma';
+import { allocationsAsPayments } from './voucher-settlement.service';
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const DEAD_PO: string[] = [POStatus.REJECTED, POStatus.CANCELLED, POStatus.DELETED];
+
+/** "2026-12" -> that month in India time, as UTC instants [from, to). */
+export function monthRange(month: string): { from: Date; to: Date } {
+  const [y, m] = month.split('-').map(Number);
+  return {
+    from: new Date(Date.UTC(y, m - 1, 1) - IST_OFFSET_MS),
+    to: new Date(Date.UTC(y, m, 1) - IST_OFFSET_MS),
+  };
+}
+
+export async function getPayroll(projectId: string, month: string) {
+  const { from, to } = monthRange(month);
+  const [staff, payees] = await Promise.all([
+    prisma.staff.findMany({
+      where: { projectId, deletedAt: null, active: true, baseSalary: { gt: 0 } },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.vendor.findMany({
+      where: { projectId, deletedAt: null, vendorType: VendorType.NON_VENDOR },
+      select: { id: true, name: true },
+    }),
+  ]);
+
+  const names = new Set(staff.map((s) => payrollNameKey(s.name)));
+  const mine = payees.filter((v) => names.has(payrollNameKey(v.name)));
+
+  const requests = mine.length
+    ? await prisma.materialPurchaseRequest.findMany({
+        where: {
+          projectId,
+          deletedAt: null,
+          isSiteBill: false,
+          vendorId: { in: mine.map((v) => v.id) },
+          status: { notIn: [MPRStatus.DRAFT, MPRStatus.REJECTED, MPRStatus.CANCELLED] },
+          createdAt: { gte: from, lt: to },
+        },
+        select: {
+          id: true,
+          mprNumber: true,
+          vendorId: true,
+          createdAt: true,
+          estimatedSubtotal: true,
+          items: { select: { materialName: true } },
+          purchaseOrders: {
+            where: { deletedAt: null },
+            select: { id: true, poNumber: true, status: true, grandTotal: true, netPayable: true },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      })
+    : [];
+
+  const poIds = requests.flatMap((r) => r.purchaseOrders.map((p) => p.id));
+  const invoices = poIds.length
+    ? await prisma.vendorInvoice.findMany({
+        where: { projectId, deletedAt: null, poId: { in: poIds } },
+        select: { id: true, poId: true },
+      })
+    : [];
+  const invoicePo = new Map(invoices.map((i) => [i.id, i.poId]));
+  const payments = poIds.length
+    ? await prisma.paymentRequest.findMany({
+        where: {
+          projectId,
+          deletedAt: null,
+          OR: [{ poId: { in: poIds } }, { invoiceId: { in: invoices.map((i) => i.id) } }],
+        },
+        select: { poId: true, invoiceId: true, amount: true, status: true },
+      })
+    : [];
+  const viaVouchers = poIds.length
+    ? await allocationsAsPayments(projectId, { poIds, invoiceIds: invoices.map((i) => i.id) })
+    : [];
+
+  const paidByPo = new Map<string, number>();
+  for (const p of [...payments, ...viaVouchers]) {
+    if (p.status !== PaymentStatus.PAID) continue;
+    const poId = p.poId ?? (p.invoiceId ? invoicePo.get(p.invoiceId) : null);
+    if (poId) paidByPo.set(poId, (paidByPo.get(poId) ?? 0) + Number(p.amount));
+  }
+
+  const entries = requests.flatMap((r) => {
+    const live = r.purchaseOrders.filter((p) => !DEAD_PO.includes(p.status));
+    // Its only PO was rejected or cancelled: nothing is on the way any more.
+    if (r.purchaseOrders.length > 0 && live.length === 0) return [];
+    const amount = live.length
+      ? live.reduce((s, p) => s + (Number(p.netPayable ?? 0) || Number(p.grandTotal)), 0)
+      : Number(r.estimatedSubtotal);
+    return [
+      {
+        vendorId: r.vendorId as string,
+        requestId: r.id,
+        number: live[0]?.poNumber ?? r.mprNumber,
+        date: r.createdAt,
+        kind: payrollKind(r.items.map((i) => i.materialName)),
+        amount,
+        paid: live.reduce((s, p) => s + (paidByPo.get(p.id) ?? 0), 0),
+      },
+    ];
+  });
+
+  const rows = staff.map((s) => {
+    const key = payrollNameKey(s.name);
+    const ids = mine.filter((v) => payrollNameKey(v.name) === key).map((v) => v.id);
+    const own = entries.filter((e) => ids.includes(e.vendorId));
+    const salary = Number(s.baseSalary);
+    return {
+      id: s.id,
+      name: s.name,
+      role: s.role,
+      salary,
+      hasPayee: ids.length > 0,
+      ...payrollSums(salary, own),
+      entries: own.map(({ vendorId: _vendorId, ...e }) => e),
+    };
+  });
+
+  return { month, data: rows };
+}

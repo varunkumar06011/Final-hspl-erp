@@ -85,6 +85,7 @@ const IssuesPage = lazyWithRetry(() => import('./pages/IssuesPage'));
 const InspectionsPage = lazyWithRetry(() => import('./pages/InspectionsPage'));
 const DocumentsPage = lazyWithRetry(() => import('./pages/DocumentsPage'));
 const LabourPage = lazyWithRetry(() => import('./pages/LabourPage'));
+const PayrollPage = lazyWithRetry(() => import('./pages/PayrollPage'));
 const SettingsPage = lazyWithRetry(() => import('./pages/SettingsPage'));
 const UsersPage = lazyWithRetry(() => import('./pages/UsersPage'));
 const DuplicatesPage = lazyWithRetry(() => import('./pages/DuplicatesPage'));
@@ -151,6 +152,7 @@ const ROUTES = [
   { path: '/assets', element: <AssetsPage /> },
   { path: '/assets/:itemId', element: <AssetDetailPage /> },
   { path: '/labour', element: <LabourPage /> },
+  { path: '/payroll', element: <PayrollPage /> },
   { path: '/construction-progress', element: <ConstructionProgressPage /> },
   { path: '/photos', element: <PhotosPage /> },
   { path: '/issues', element: <IssuesPage /> },
