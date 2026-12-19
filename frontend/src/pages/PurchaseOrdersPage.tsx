@@ -1,6 +1,6 @@
 import { billableQuantity } from '@hospital-erp/shared';
 ﻿import { useState, useMemo, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTheme } from '@mui/material/styles';
 import {
   Box,
@@ -645,6 +645,20 @@ export default function PurchaseOrdersPage() {
   }, [deductions]);
 
   const netPayable = grandTotal - totalDeductions;
+
+  // Payroll's "Raise PO": opens the usual Create PO form with that person picked.
+  const [linkParams, setLinkParams] = useSearchParams();
+  const payrollPayee = linkParams.get('payrollPayee');
+  useEffect(() => {
+    if (!payrollPayee) return;
+    resetForm();
+    setSelectedVendorId(payrollPayee);
+    setCreateOpen(true);
+    const rest = new URLSearchParams(linkParams);
+    rest.delete('payrollPayee');
+    setLinkParams(rest, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payrollPayee]);
 
   function resetForm() {
     setSelectedVendorId('');

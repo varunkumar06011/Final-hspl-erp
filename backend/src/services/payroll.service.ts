@@ -1,6 +1,9 @@
 // Reads one month of payroll. Read-only: requests, POs and payments are made
 // and approved through their own modules.
-import { MPRStatus, POStatus, PaymentStatus, VendorType, payrollKind, payrollNameKey, payrollSums } from '@hospital-erp/shared';
+import {
+  AuditAction, MPRStatus, PAYROLL_ADVANCE_ENTITY, POStatus, PaymentStatus, VendorType,
+  payrollKind, payrollNameKey, payrollSums,
+} from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { allocationsAsPayments } from './voucher-settlement.service';
 
@@ -14,6 +17,34 @@ export function monthRange(month: string): { from: Date; to: Date } {
     from: new Date(Date.UTC(y, m - 1, 1) - IST_OFFSET_MS),
     to: new Date(Date.UTC(y, m, 1) - IST_OFFSET_MS),
   };
+}
+
+export interface ManualAdvance {
+  id: string;
+  staffId: string;
+  amount: number;
+  date: Date;
+  note: string;
+}
+
+/**
+ * Advances typed into Payroll. They live in the append-only audit log (there is no
+ * table for them): a CREATE row is the advance, a DELETE row cancels it.
+ */
+export async function manualAdvances(projectId: string, month: string, staffIds: string[]): Promise<ManualAdvance[]> {
+  if (staffIds.length === 0) return [];
+  const logs = await prisma.auditLog.findMany({
+    where: { projectId, entityType: PAYROLL_ADVANCE_ENTITY, entityId: { in: staffIds } },
+    orderBy: { timestamp: 'asc' },
+  });
+  const cancelled = new Set(
+    logs.filter((l) => l.action === AuditAction.DELETE).map((l) => (l.oldValue as { advanceId?: string } | null)?.advanceId),
+  );
+  return logs.flatMap((l) => {
+    const v = l.newValue as { month?: string; amount?: number; note?: string } | null;
+    if (l.action !== AuditAction.CREATE || cancelled.has(l.id) || v?.month !== month) return [];
+    return [{ id: l.id, staffId: l.entityId, amount: Number(v.amount), date: l.timestamp, note: v.note ?? '' }];
+  });
 }
 
 export async function getPayroll(projectId: string, month: string) {
@@ -107,10 +138,15 @@ export async function getPayroll(projectId: string, month: string) {
     ];
   });
 
+  const manual = await manualAdvances(projectId, month, staff.map((s) => s.id));
+
   const rows = staff.map((s) => {
     const key = payrollNameKey(s.name);
     const ids = mine.filter((v) => payrollNameKey(v.name) === key).map((v) => v.id);
     const own = entries.filter((e) => ids.includes(e.vendorId));
+    const typed = manual
+      .filter((m) => m.staffId === s.id)
+      .map((m) => ({ requestId: m.id, number: m.note, date: m.date, kind: 'ADVANCE' as const, amount: m.amount, paid: m.amount, manual: true }));
     const salary = Number(s.baseSalary);
     return {
       id: s.id,
@@ -118,8 +154,9 @@ export async function getPayroll(projectId: string, month: string) {
       role: s.role,
       salary,
       hasPayee: ids.length > 0,
-      ...payrollSums(salary, own),
-      entries: own.map(({ vendorId: _vendorId, ...e }) => e),
+      payeeId: ids[0] ?? null,
+      ...payrollSums(salary, [...own, ...typed]),
+      entries: [...own.map(({ vendorId: _vendorId, ...e }) => ({ ...e, manual: false })), ...typed],
     };
   });
 

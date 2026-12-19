@@ -1,6 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { canViewPayroll, payrollKind, payrollNameKey, payrollSums } from '@hospital-erp/shared';
-import { monthRange } from '../src/services/payroll.service';
+import { manualAdvances, monthRange } from '../src/services/payroll.service';
+import { prisma } from '../src/config/prisma';
+
+vi.mock('../src/config/prisma', () => ({ prisma: { auditLog: { findMany: vi.fn() } } }));
 
 describe('payroll rules', () => {
   it('only admins, super admins and the accountant see it', () => {
@@ -52,5 +55,22 @@ describe('payroll rules', () => {
     const { from, to } = monthRange('2026-12');
     expect(from.toISOString()).toBe('2026-11-30T18:30:00.000Z');
     expect(to.toISOString()).toBe('2026-12-31T18:30:00.000Z');
+  });
+});
+
+describe('advances typed by hand', () => {
+  const row = (id: string, action: string, newValue: unknown, oldValue: unknown = null) => ({
+    id, action, newValue, oldValue, entityId: 'staff1', timestamp: new Date('2026-12-05T06:00:00Z'),
+  });
+
+  it('keeps this month only and drops removed ones', async () => {
+    vi.mocked(prisma.auditLog.findMany).mockResolvedValue([
+      row('a', 'CREATE', { month: '2026-12', amount: 5000 }),
+      row('b', 'CREATE', { month: '2026-12', amount: 2000, note: 'cash' }),
+      row('c', 'CREATE', { month: '2027-01', amount: 900 }),
+      row('d', 'DELETE', null, { advanceId: 'a' }),
+    ] as never);
+    const list = await manualAdvances('p1', '2026-12', ['staff1']);
+    expect(list.map((x) => [x.id, x.amount, x.note])).toEqual([['b', 2000, 'cash']]);
   });
 });

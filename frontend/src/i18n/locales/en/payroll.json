@@ -3,7 +3,7 @@
   "month": "Month",
   "addPerson": "Add person",
   "editPerson": "Edit person",
-  "howTo": "To pay: raise a request against the Non-vendor with the person's name, with the item \"Advance\" or \"Salary\". It then follows the usual approval, PO and payment steps.",
+  "howTo": "Add advance: type an advance already given (no PO). Create PO: opens the usual Create Purchase Order form with the person picked; the normal PO steps follow.",
   "person": "Person",
   "salary": "Salary",
   "advanceTaken": "Advance taken",
@@ -25,5 +25,15 @@
   "save": "Save",
   "cancel": "Cancel",
   "errName": "Enter a name",
-  "errSalary": "Salary must be more than zero"
+  "errSalary": "Salary must be more than zero",
+  "addAdvance": "Add advance",
+  "raisePo": "Create PO",
+  "amount": "Amount",
+  "note": "Note (optional)",
+  "leftAmount": "Left to take: {{amount}}",
+  "errAmount": "Enter an amount above zero",
+  "errTooMuch": "Only {{amount}} is left of this salary",
+  "byHand": "entered by hand",
+  "removeAdvance": "Remove advance",
+  "confirmRemove": "Remove the advance of {{amount}}?"
 }
