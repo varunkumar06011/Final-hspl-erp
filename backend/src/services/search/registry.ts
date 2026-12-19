@@ -88,6 +88,7 @@ export const REGISTRY: Record<string, EntityRegistration> = {
  */
 export const EXCLUDED_MODELS: Record<string, string> = {
   BillIdentity: 'duplicate-detection keys; the bills themselves are searchable',
+  EditAccessRequest: 'short-lived approval requests; they live in My Work, not in search',
   DuplicateAttempt: 'refused attempts; shown on the Duplicate Bill Review page',
   IdempotencyKey: 'request replay cache with raw response bodies',
   User: 'shared across projects; managed from the Users page',

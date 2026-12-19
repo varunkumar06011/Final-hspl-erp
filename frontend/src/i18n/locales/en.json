@@ -306,6 +306,8 @@
     "Budget Heads": "Budget Heads",
     "Owner Account": "Owner Account",
     "Accounting Vouchers": "Accounting Vouchers",
+    "Payroll": "Payroll",
+
     "Payments": "Payments",
     "Expenditure": "Expenditure",
     "Sales (Invoices)": "Sales (Invoices)",
@@ -335,6 +337,8 @@
     "Module Access": "Module Access",
     "Miko Assistant": "Miko Assistant",
     "My Work": "My Work",
+    "All Pending": "All Pending",
+    "Pending": "Pending",
     "Possible Duplicates": "Possible Duplicates",
     "Add Inventory": "Add Inventory"
   },

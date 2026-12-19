@@ -23,17 +23,17 @@ const COMMERCE_ROOTS = [
   '/combined-records', '/vouchers', '/journal-vouchers', '/ledgers', '/bank-accounts',
   '/cash-accounts', '/owner-accounts', '/budget-heads', '/budget-revisions', '/finance-reports',
   '/transaction-register', '/inventory', '/stock-entries', '/assets', '/catalog', '/proof-numbers',
-  '/related-records', '/contracts', 'part-balance', 'contract-summary', 'pending-items', 'stalled',
+  '/related-records', '/edit-access', '/contracts', 'part-balance', 'contract-summary', 'pending-items', 'stalled',
   '/stalled', '/duplicates', '/gst-records', '/accounting-reports', '/payment-reports',
 ];
 
 /** Site work. Linked to purchases only through tasks that reference quotations / POs. */
-const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/photos', '/inspections', '/issues', '/activities'];
+const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/payroll', '/photos', '/inspections', '/issues', '/activities'];
 
 const DOCUMENT_ROOTS = ['/documents', '/document-library'];
 
 /** Shown on top of everything: refreshed after any change. */
-const ALWAYS_ROOTS = ['/dashboard', '/my-work', 'activity-log', '/audit-logs', '/notifications'];
+const ALWAYS_ROOTS = ['/dashboard', '/my-work', '/pending', 'activity-log', '/audit-logs', '/notifications'];
 
 const COMMERCE_MODELS = new Set([
   'Vendor', 'VendorBankAccount', 'VendorMaterial', 'Quotation', 'QuotationItem', 'PurchaseOrder', 'POItem',
@@ -43,7 +43,7 @@ const COMMERCE_MODELS = new Set([
   'AssetMovement', 'AssetScan', 'AssetMaintenance', 'Contract', 'ContractMilestone', 'BudgetHead',
   'BudgetRevision', 'BankAccount', 'BankTransaction', 'CashAccount', 'CashTransaction', 'OwnerAccount',
   'JournalVoucher', 'JournalEntry', 'Ledger', 'LedgerCustomGroup', 'LedgerEntry', 'BillSettlement',
-  'MaterialPurchaseRequest', 'MaterialPurchaseRequestItem', 'CatalogItem', 'CatalogItemSpec', 'DuplicateFlag',
+  'MaterialPurchaseRequest', 'MaterialPurchaseRequestItem', 'EditAccessRequest', 'CatalogItem', 'CatalogItemSpec', 'DuplicateFlag',
   'Project', 'DropdownOption',
 ]);
 const SITE_MODELS = new Set(['Phase', 'Activity', 'SitePhoto', 'Issue', 'WorkTask', 'WorkTaskQuotation', 'Inspection', 'Staff', 'StaffAttendance']);

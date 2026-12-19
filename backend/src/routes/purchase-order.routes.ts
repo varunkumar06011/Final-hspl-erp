@@ -9,6 +9,8 @@ import { rbacMiddleware } from '../middleware/rbac';
 import { validateMiddleware } from '../middleware/validate';
 import { catalogLinesMiddleware } from '../middleware/catalogLines';
 import { logAudit } from '../services/audit.service';
+import { notifyAdminsOfFlag } from '../services/duplicate.service';
+import { checkEditAccess, isPoLocked } from '../services/edit-access.service';
 import * as approvalService from '../services/approval.service';
 import { HEAD_THEN_ADMIN_POLICY, headThenAdminSteps } from '../services/approval.service';
 import { notifyApprovers } from '../services/push.service';
@@ -556,9 +558,11 @@ router.post(
         return;
       }
 
-      // Warn before a second PO is raised for work that already has one (same vendor, same
-      // material, recent). The person must confirm; the answer shows what was already paid.
-      if (!req.body.confirmDuplicate) {
+      // Flag (never block) a second PO raised for work that already has one (same vendor, same
+      // material, recent). The PO is still created; the response carries `duplicateWarning` and
+      // the admins are told, with what was already paid.
+      let duplicateFlag: { message: string; matches: Array<Record<string, unknown>> } | null = null;
+      {
         const since = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
         const itemIds = quotation.items.map((i) => i.itemId).filter((v): v is string => !!v);
         const names = quotation.items.map((i) => i.materialName);
@@ -586,20 +590,17 @@ router.post(
             })
           : [];
         if (similar.length > 0) {
-          res.status(409).json({
-            code: 'POSSIBLE_DUPLICATE',
-            error: 'A similar PO for this vendor already exists. Check it before raising another.',
-            matches: similar.map((p) => ({
-              id: p.id,
-              poNumber: p.poNumber,
-              date: p.date,
-              status: p.status,
-              grandTotal: Number(p.grandTotal),
-              paid: paidRows.filter((r) => (r.poId ?? r.invoice?.poId) === p.id).reduce((sum, r) => sum + Number(r.amount), 0),
-              materials: p.items.map((i) => i.materialName),
-            })),
-          });
-          return;
+          const matches = similar.map((p) => ({
+            id: p.id,
+            poNumber: p.poNumber,
+            date: p.date,
+            status: p.status,
+            grandTotal: Number(p.grandTotal),
+            paid: paidRows.filter((r) => (r.poId ?? r.invoice?.poId) === p.id).reduce((sum, r) => sum + Number(r.amount), 0),
+            materials: p.items.map((i) => i.materialName),
+          }));
+          const list = matches.map((m) => `${m.poNumber} (₹${m.grandTotal.toLocaleString('en-IN')}, paid ₹${m.paid.toLocaleString('en-IN')})`).join(', ');
+          duplicateFlag = { message: `A similar PO for this vendor already exists: ${list}.`, matches };
         }
       }
 
@@ -742,7 +743,11 @@ router.post(
         include: poInclude,
       });
 
-      res.status(201).json(result);
+      if (duplicateFlag) {
+        void notifyAdminsOfFlag(projectId, req.user!.id, 'Possible duplicate PO', `${poNumber}: ${duplicateFlag.message} Please reconcile.`);
+      }
+
+      res.status(201).json({ ...result, duplicateWarning: duplicateFlag ? [duplicateFlag] : undefined });
     } catch (error) {
       next(error);
     }
@@ -2181,7 +2186,18 @@ router.post(
       // Admins, Project Head and Head of Construction edit it in place: no new approval round.
       // Anyone else (e.g. a Supervisor) can edit too, but the PO then goes for approval again
       // at whatever stage it is in. A rejected PO is always re-submitted.
-      const keepStanding = editsStandWithoutReapproval(req.user!) && po.status !== POStatus.REJECTED;
+      // A Supervisor needs an approved edit-access request once a head has approved the PO; that
+      // edit then stands like an admin's (no new approval round).
+      const headApproved =
+        po.status === POStatus.PENDING_APPROVAL && po.approvalWorkflowId
+          ? (await prisma.approvalStep.count({ where: { workflowId: po.approvalWorkflowId, status: 'APPROVED' } })) > 0
+          : false;
+      const access = await checkEditAccess(req.user!, 'PURCHASE_ORDER', po.id, isPoLocked(po.status, headApproved));
+      if (!access.ok) {
+        res.status(403).json({ error: access.message, code: access.code });
+        return;
+      }
+      const keepStanding = (editsStandWithoutReapproval(req.user!) || access.viaGrant) && po.status !== POStatus.REJECTED;
       const { paymentTerms, deliveryDate, items: newItems, deductions, notes, referredBy } = req.body;
       // The budget head is optional: omitted keeps the PO's current one (which may be none).
       const budgetHeadId: string | null = req.body.budgetHeadId ?? po.budgetHeadId ?? null;
@@ -2360,7 +2376,7 @@ router.post(
         entityId: po.id,
         projectId,
         oldValue,
-        newValue: { paymentTerms, deliveryDate, budgetHeadId, items: newItems, notes, totalAmount, gstAmount, grandTotal },
+        newValue: { paymentTerms, deliveryDate, budgetHeadId, items: newItems, notes, totalAmount, gstAmount, grandTotal, ...(access.ok && access.requestId ? { editAccessRequestId: access.requestId } : {}) },
       });
 
       // The edit flows into its quotation, the request and the other quotations / POs of that
@@ -2479,6 +2495,11 @@ router.post(
       if (rejectIfStale(req, res, 'purchase order', po.updatedAt)) return;
       if (po.status !== POStatus.PARTIALLY_DELIVERED) {
         res.status(400).json({ error: 'Only partially delivered POs can be edited' });
+        return;
+      }
+      const access = await checkEditAccess(req.user!, 'PURCHASE_ORDER', po.id, true);
+      if (!access.ok) {
+        res.status(403).json({ error: access.message, code: access.code });
         return;
       }
       if (po.parentPoId) {

@@ -50,6 +50,7 @@ import {
   AccountTree as CombinedRecordsIcon,
   ReceiptLong as SiteBillsIcon,
   AssignmentTurnedIn as MyWorkIcon,
+  PendingActions as PendingIcon,
   ExpandMore as ExpandMoreIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '../stores/authStore';
@@ -57,6 +58,7 @@ import { APP_MODULES, UserRole, isAdminRole, moduleForPath, type UserResponse } 
 import { canManageModuleAccess, canUseModule } from '../utils/moduleAccess';
 import { useSessionProfile } from '../hooks/useSessionProfile';
 import { useDataSync } from '../hooks/useDataSync';
+import { usePayrollAccess } from '../hooks/usePayrollAccess';
 import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
 import { DuplicateBillGuard } from './DuplicateBill';
 import ApprovalPopup from './ApprovalPopup';
@@ -144,6 +146,7 @@ const ADMIN_NAV_ITEMS = [
   { label: 'Expenditure', icon: <VouchersIcon />, path: '/expenditure', section: 'Accounting' },
   { label: 'Bank & Cash', icon: <BankIcon />, path: '/bank-accounts', section: 'Accounting' },
   { label: 'Payments', icon: <PaymentIcon />, path: '/payments', section: 'Accounting' },
+  { label: 'Payroll', icon: <PeopleIcon />, path: '/payroll', section: 'Accounting' },
   { label: 'Vouchers', icon: <VouchersIcon />, path: '/vouchers', section: 'Accounting' },
   { label: 'GST Records', icon: <ReceiptIcon />, path: '/gst-records', section: 'Accounting' },
   { label: 'Chart of Accounts', icon: <LedgersIcon />, path: '/ledgers', section: 'Accounting' },
@@ -200,7 +203,7 @@ const ICON_BY_PATH = new Map<string, React.ReactElement>(
  * set on the Module Access page); a module switched on that the layout lacks is
  * added to its section.
  */
-function navItemsFor(user: UserResponse | null): NavItem[] {
+function navItemsFor(user: UserResponse | null, payroll: boolean): NavItem[] {
   if (!user) return [];
   const layout: NavItem[] =
     isAdminRole(user.role) || user.role === UserRole.ACCOUNTANT ? ADMIN_NAV_ITEMS : NAV_ITEMS;
@@ -219,11 +222,25 @@ function navItemsFor(user: UserResponse | null): NavItem[] {
     items.splice(at, 0, item);
   }
 
+  // Supervisors also get their goods work on its own page, right under My Work.
+  if (user.role === UserRole.SUPERVISOR && canUseModule(user, 'myWork')) {
+    items.splice(items.findIndex((i) => i.path === '/my-work') + 1, 0, { label: 'Pending', icon: <PendingIcon />, path: '/pending', section: '' });
+  }
+
+  // All Pending sits under My Work (and the Supervisor's Pending).
+  const allAt = items.findIndex((i) => i.path === '/all-pending');
+  if (allAt >= 0) {
+    const [all] = items.splice(allAt, 1);
+    const after = items.findIndex((i) => i.path === '/pending');
+    items.splice((after >= 0 ? after : items.findIndex((i) => i.path === '/my-work')) + 1, 0, { ...all, icon: <PendingIcon /> });
+  }
+
   if (canManageModuleAccess(user)) {
     const usersAt = items.findIndex((i) => i.path === '/users');
     items.splice(usersAt >= 0 ? usersAt + 1 : items.length, 0, MODULE_ACCESS_ITEM);
   }
-  return items;
+  // Admins and the Accountant, in the hospital project only.
+  return payroll ? items : items.filter((i) => i.path !== '/payroll');
 }
 
 const ROLE_COLORS: Record<string, string> = {
@@ -340,6 +357,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     document.documentElement.toggleAttribute('data-no-edit', editLocked);
     return () => document.documentElement.removeAttribute('data-no-edit');
   }, [editLocked]);
+  const { allowed: payroll } = usePayrollAccess();
   const chatOn = canUseModule(user, 'chat');
   const assistantOn = !!assistantStatus?.enabled && canUseModule(user, 'assistant');
 
@@ -353,12 +371,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   });
 
   // Things waiting on this user, shown next to "My Work" in the sidebar.
-  const { data: myWorkCount = 0 } = useQuery<number>({
+  const { data: workCounts } = useQuery<{ all: number; pending: number }>({
     queryKey: ['/my-work', 'count'],
-    queryFn: async () => (await api.get('/my-work')).data?.needsAction?.length ?? 0,
+    queryFn: async () => {
+      const items: { action: string }[] = (await api.get('/my-work')).data?.needsAction ?? [];
+      return { all: items.length, pending: items.filter((i) => ['RECEIVE', 'INSPECT', 'POST_STOCK'].includes(i.action)).length };
+    },
     enabled: !!user && canUseModule(user, 'myWork'),
     refetchInterval: 60000,
   });
+  const myWorkCount = workCounts?.all ?? 0;
+  const pendingCount = workCounts?.pending ?? 0;
 
   // Unread comments / mentions / replies, shown next to "Comments" in the sidebar.
   const { data: unreadComments = 0 } = useQuery<number>({
@@ -534,7 +557,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <Box sx={{ overflow: 'auto' }}>
         <List>
           {(() => {
-            const items = navItemsFor(user);
+            const items = navItemsFor(user, payroll);
             const groups: { section: string; items: NavItem[] }[] = [];
             for (const item of items) {
               const last = groups[groups.length - 1];
@@ -564,6 +587,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   <ListItemText primary={t(`nav.${item.label}`, item.label)} primaryTypographyProps={{ fontSize: 14 }} />
                   {item.path === '/my-work' && myWorkCount > 0 && (
                     <Chip label={myWorkCount > 99 ? '99+' : myWorkCount} size="small" color="warning" sx={{ height: 20, fontWeight: 700 }} />
+                  )}
+                  {item.path === '/pending' && pendingCount > 0 && (
+                    <Chip label={pendingCount > 99 ? '99+' : pendingCount} size="small" color="warning" sx={{ height: 20, fontWeight: 700 }} />
                   )}
                   {item.path === '/chat' && unreadChat > 0 && (
                     <Chip label={unreadChat > 99 ? '99+' : unreadChat} size="small" color="error" sx={{ height: 20, fontWeight: 700 }} />

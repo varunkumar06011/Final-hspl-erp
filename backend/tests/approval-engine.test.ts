@@ -7,8 +7,19 @@ vi.mock('../src/config/prisma', () => {
   let idCounter = 0;
   const genId = () => `id-${++idCounter}`;
 
-  return {
-    prisma: {
+  // Runs the callback like a real transaction: a throw undoes the step and workflow writes.
+  const $transaction = vi.fn(async (fn: any) => {
+    const saved = [steps, workflows].map((map) => [...map.values()].map((row) => [row, { ...row }]));
+    try {
+      return await fn(prisma);
+    } catch (err) {
+      for (const [row, before] of saved.flat()) Object.assign(row, before);
+      throw err;
+    }
+  });
+
+  const prisma: any = {
+      $transaction,
       approvalWorkflow: {
         create: vi.fn(async ({ data }: any) => {
           const wfId = genId();
@@ -90,6 +101,7 @@ vi.mock('../src/config/prisma', () => {
       },
       // Entity models used by findEntityCreator for segregation-of-duties checks
       quotation: {
+        update: vi.fn(async () => ({})),
         findUnique: vi.fn(({ where }: any) => {
           const entities: Record<string, any> = {
             'entity-1': { id: 'entity-1', createdBy: 'creator-1', projectId: 'project-1' },
@@ -104,6 +116,7 @@ vi.mock('../src/config/prisma', () => {
         }),
       },
       purchaseOrder: {
+        update: vi.fn(async () => ({})),
         findUnique: vi.fn(({ where }: any) => {
           const entities: Record<string, any> = {
             'entity-1': { id: 'entity-1', createdBy: 'creator-1', projectId: 'project-1' },
@@ -118,6 +131,7 @@ vi.mock('../src/config/prisma', () => {
         }),
       },
       vendorInvoice: {
+        update: vi.fn(async () => ({})),
         findUnique: vi.fn(({ where }: any) => {
           const entities: Record<string, any> = {
             'entity-1': { id: 'entity-1', createdBy: 'creator-1', projectId: 'project-1' },
@@ -132,6 +146,7 @@ vi.mock('../src/config/prisma', () => {
         }),
       },
       paymentRequest: {
+        update: vi.fn(async () => ({})),
         findUnique: vi.fn(({ where }: any) => {
           const entities: Record<string, any> = {
             'entity-1': { id: 'entity-1', createdBy: 'creator-1', projectId: 'project-1' },
@@ -145,8 +160,9 @@ vi.mock('../src/config/prisma', () => {
           return entities[where.id] ?? null;
         }),
       },
-    },
   };
+
+  return { prisma };
 });
 
 import { initiate, approve, reject, getState } from '../src/services/approval.service';
@@ -296,5 +312,22 @@ describe('Approval Engine Tests', () => {
     const step1 = wf.steps[0]; // PROJECT_HEAD step
     const result = await approve(step1.id, 'user-1', 'Approved by non-creator');
     expect(result.isFullyApproved).toBe(false); // needs 2 approvals
+  });
+});
+
+describe('a decision that cannot be saved in full', () => {
+  it('leaves the admin step pending so the same admin can approve again', async () => {
+    const { prisma } = await import('../src/config/prisma');
+    const workflow = await initiate({ entityType: 'PURCHASE_ORDER', entityId: 'entity-1', projectId: 'project-1' });
+    const head = workflow.steps.find((s: any) => s.approverRole === UserRole.HEAD_OF_CONSTRUCTION)!;
+    const admin = workflow.steps.find((s: any) => s.approverRole === UserRole.ADMIN)!;
+    await approve(head.id, 'user-2');
+
+    vi.mocked(prisma.purchaseOrder.update).mockRejectedValueOnce(new Error('Transaction timed out'));
+    await expect(approve(admin.id, 'user-3')).rejects.toThrow('Transaction timed out');
+    expect((await prisma.approvalStep.findUnique({ where: { id: admin.id } }))!.status).toBe(ApprovalStepStatus.PENDING);
+
+    const retry = await approve(admin.id, 'user-3');
+    expect(retry.isFullyApproved).toBe(true);
   });
 });

@@ -68,6 +68,20 @@ api.interceptors.response.use(
       }
     }
 
+    // Too many requests (429): wait as long as the server says (a short, jittered wait), then try the
+    // request again, at most twice, and tell the person with a banner. The screen shows what it already
+    // has instead of going empty, and the retries do not arrive all at once.
+    if (error.response?.status === 429 && error.config) {
+      const cfg = error.config as typeof error.config & { __rateTries?: number };
+      const asked = Number(error.response.headers?.['retry-after']) || Number((error.response.data as { retryAfter?: number } | undefined)?.retryAfter) || 10;
+      useNetworkStore.getState().setBusyUntil(Date.now() + Math.min(asked, 60) * 1000);
+      if ((cfg.__rateTries ?? 0) < 2 && asked <= 60) {
+        cfg.__rateTries = (cfg.__rateTries ?? 0) + 1;
+        await new Promise((resolve) => setTimeout(resolve, (asked + Math.random() * 4) * 1000));
+        return api.request(cfg);
+      }
+    }
+
     // A 401 with a stored token means the token is expired/invalid — every
     // request will keep failing, so staying "logged in" just hangs the app on
     // dead data. Clear it and send the user to login once.

@@ -1,0 +1,19 @@
+{
+  "title": "All Pending",
+  "subtitle": "Requests and POs to approve, and payments to make",
+  "search": "Search number, vendor, item or role",
+  "all": "All",
+  "longOnly": "3+ days",
+  "empty": "Nothing is pending",
+  "noMatch": "No match",
+  "loadError": "Could not load pending items",
+  "open": "Open",
+  "with": "With {{who}}",
+  "days_one": "{{count}} day",
+  "days_other": "{{count}} days",
+  "stage": {
+    "REQUEST_APPROVAL": "Request approval",
+    "PO_APPROVAL": "PO approval",
+    "PAYMENT": "To pay"
+  }
+}

@@ -36,6 +36,8 @@ import { MPRStatus, MPRRequestType, MPRPaymentMethod, UserRole, isAdminRole, isF
 import { formatDate, STATUS_COLORS, QTY_UNIT_OPTIONS, SERVICE_UNIT_OPTIONS, SERVICE_CATEGORY_OPTIONS, enumLabel, unitLabel, serviceCategoryLabel } from '../utils/enumOptions';
 import { useTranslation } from 'react-i18next';
 import api, { extractErrorMessage } from '../config/api';
+import EditAccessGate from '../components/EditAccessGate';
+import { useEditAccess } from '../hooks/useEditAccess';
 import { MprDuplicateAlert, SavedMprDuplicate, useFormMprDuplicates, type MprDuplicateResult } from '../components/MprDuplicateAlert';
 import { patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optimistic';
 import { useAuthStore } from '../stores/authStore';
@@ -477,6 +479,7 @@ export default function MaterialPurchaseRequestsPage() {
 
   // "Entered twice" verdict: live while typing, and once more from the server right after saving.
   const [savedDup, setSavedDup] = useState<MprDuplicateResult | null>(null);
+  const { must: mustAskToEdit } = useEditAccess();
   const { data: formDup } = useFormMprDuplicates({
     enabled: createOpen,
     vendorId: vendorMode === 'existing' ? selectedVendorId || null : null,
@@ -1227,12 +1230,18 @@ export default function MaterialPurchaseRequestsPage() {
                             <Button size="small" startIcon={<CombinedIcon />} onClick={() => navigate(`/combined-records?type=mpr&id=${row.id}`)}>{t('openCombined')}</Button>
                           )}
                           {(row.status === MPRStatus.DRAFT || row.status === MPRStatus.SUBMITTED || row.status === MPRStatus.APPROVED || row.status === MPRStatus.QUOTATIONS_RECEIVED) && (
-                            // data-edit-keep: Supervisors may edit requests (the edit goes back to the heads)
-                            <span data-edit-keep="" style={{ display: 'contents' }}>
+                            // A Supervisor edits freely until a head approves; after that they request edit access
+                            // (EditAccessGate) and an approved edit stands without a new approval round.
+                            <EditAccessGate
+                              entityType="MATERIAL_PURCHASE_REQUEST"
+                              entityId={row.id}
+                              entityNumber={row.mprNumber}
+                              locked={row.status === MPRStatus.APPROVED || row.status === MPRStatus.QUOTATIONS_RECEIVED}
+                            >
                               <Button size="small" startIcon={<EditIcon />} onClick={() => openEdit(row)}>
-                                {row.status === MPRStatus.DRAFT ? t('edit') : row.status === MPRStatus.QUOTATIONS_RECEIVED ? t('editReviseQuotation') : t('editReRaise')}
+                                {row.status === MPRStatus.DRAFT || (mustAskToEdit && row.status === MPRStatus.APPROVED) ? t('edit') : row.status === MPRStatus.QUOTATIONS_RECEIVED ? t('editReviseQuotation') : t('editReRaise')}
                               </Button>
-                            </span>
+                            </EditAccessGate>
                           )}
                           {row.status === MPRStatus.QUOTATIONS_RECEIVED && !isNonVendor && (
                             <Button size="small" startIcon={<QuotationIcon />} onClick={() => raiseQuotation(row, false)}>{t('raiseAnother')}</Button>

@@ -5,6 +5,11 @@ import path from 'path';
 export default defineConfig({
   plugins: [react()],
   build: {
+    // Vite's default target (Chrome 87+) leaves newer syntax (?. ?? etc.) in
+    // the bundle; an older Chrome/WebView then fails to parse it and the app
+    // sits on the loading spinner forever. Compile down so Chrome 64+ runs it.
+    target: ['es2019', 'chrome64', 'safari12', 'edge79', 'firefox67'],
+    cssTarget: 'chrome64',
     rollupOptions: {
       output: {
         // Split stable vendor code into its own long-lived chunks. Vendor

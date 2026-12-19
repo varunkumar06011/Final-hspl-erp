@@ -26,15 +26,32 @@
     "sentBack": "Nothing was sent back to you.",
     "drafts": "You have no drafts."
   },
+  "pending": {
+    "title": "Pending",
+    "subtitle": "Material still to receive, inspect or add to stock.",
+    "empty": "Nothing is pending."
+  },
   "kind": {
+    "BILL_REVIEW": "Possible duplicate bill",
     "MPR": "Request",
     "QUOTATION": "Quotation",
     "PO": "Purchase order",
     "INVOICE": "Invoice",
     "PAYMENT": "Payment",
-    "GRN": "Goods receipt"
+    "GRN": "Goods receipt",
+    "EDIT_ACCESS": "Edit access request"
+  },
+  "wait": {
+    "BILL_APPROVAL": "Waiting for bill approval",
+    "DUPLICATE_REVIEW": "Waiting for duplicate bill check",
+    "REQUEST_APPROVAL": "Waiting for request approval"
   },
   "act": {
+    "WAIT": "Open",
+    "ADD_BILL": "Add bill",
+    "REQUEST_PAYMENT": "Request payment",
+    "PAY": "Pay",
+    "REVIEW_BILL": "Review bill",
     "APPROVE": "Review & approve",
     "FINALIZE": "Review & finalize",
     "REVIEW": "Open",

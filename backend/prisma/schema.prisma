@@ -2541,3 +2541,29 @@ model IdempotencyKey {
   @@index([createdAt])
   @@map("idempotency_keys")
 }
+
+// ═══════════════════════════════════════════════════════════
+// Edit access: a Supervisor asks an admin to edit a head-approved material request / PO.
+// APPROVED + expiresAt in the future = the requester may edit that record, no new approval round.
+// ═══════════════════════════════════════════════════════════
+model EditAccessRequest {
+  id            String    @id @default(uuid()) @db.Uuid
+  projectId     String    @db.Uuid
+  entityType    String // MATERIAL_PURCHASE_REQUEST | PURCHASE_ORDER
+  entityId      String    @db.Uuid
+  entityNumber  String
+  requestedById String    @db.Uuid
+  reason        String
+  status        String    @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED
+  decidedById   String?   @db.Uuid
+  decidedAt     DateTime?
+  decisionNote  String?
+  expiresAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([projectId, status])
+  @@index([entityType, entityId, status])
+  @@index([requestedById, status])
+  @@map("edit_access_requests")
+}

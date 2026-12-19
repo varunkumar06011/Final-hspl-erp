@@ -306,6 +306,8 @@
     "Budget Heads": "బడ్జెట్ శీర్షికలు",
     "Owner Account": "యజమాని ఖాతా",
     "Accounting Vouchers": "అకౌంటింగ్ వోచర్లు",
+    "Payroll": "జీతాలు",
+
     "Payments": "చెల్లింపులు",
     "Expenditure": "వ్యయం",
     "Sales (Invoices)": "అమ్మకాలు (ఇన్వాయిస్‌లు)",
@@ -335,6 +337,8 @@
     "Module Access": "మాడ్యూల్ యాక్సెస్",
     "Miko Assistant": "మికో అసిస్టెంట్",
     "My Work": "నా పని",
+    "All Pending": "అన్ని పెండింగ్‌లు",
+    "Pending": "పెండింగ్",
     "Possible Duplicates": "సాధ్యమైన డూప్లికేట్లు",
     "Add Inventory": "ఇన్వెంటరీ నమోదు"
   },

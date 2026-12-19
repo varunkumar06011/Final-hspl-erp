@@ -179,6 +179,15 @@ export function computePaymentStatus(c: Pick<ChainShape, 'pos' | 'payments'>): R
   return paidPaise > 0 ? 'PARTIAL' : 'UNPAID';
 }
 
+/**
+ * List position of a record, lowest first: 0 = still open (payment pending, unpaid,
+ * partially paid, or nothing payable yet, so a new request is here), 1 = paid,
+ * completed, rejected or cancelled.
+ */
+export function listPriority(r: { current: string; paymentStatus: RecordPaymentStatus | null }): 0 | 1 {
+  return r.current === 'DONE' || r.current === 'CLOSED' || r.paymentStatus === 'PAID' ? 1 : 0;
+}
+
 // ───────────────────────── search ─────────────────────────
 
 /** Lower-case letters and digits only, leading zeros of every number dropped: "VGH-PO060" -> "vghpo60". */
@@ -288,7 +297,7 @@ function nextDecision(
   return po ? { kind: 'po', id: po.id, label: po.poNumber } : null;
 }
 
-/** Every record of the project (lightweight), newest activity first. */
+/** Every record of the project (lightweight): by listPriority, then newest activity first. */
 export async function listCombinedRecords(projectId: string, viewer: Viewer, query: CombinedListQuery) {
   const fin = hasPermission(viewer.role, Permission.VIEW_FINANCIALS, viewer.extraPermissions);
   const base = { projectId, deletedAt: null };
@@ -509,7 +518,8 @@ export async function listCombinedRecords(projectId: string, viewer: Viewer, que
 
   const stage = query.stage && query.stage !== 'all' ? query.stage : null;
   const filtered = stage ? searched.filter((r) => r.current === stage) : searched;
-  filtered.sort((a, b) => (b.lastActivity?.getTime() ?? 0) - (a.lastActivity?.getTime() ?? 0));
+  // sorted before the page is cut, so pending records are never left on later pages
+  filtered.sort((a, b) => listPriority(a) - listPriority(b) || (b.lastActivity?.getTime() ?? 0) - (a.lastActivity?.getTime() ?? 0));
 
   const page = Math.max(1, query.page ?? 1);
   const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 25));
