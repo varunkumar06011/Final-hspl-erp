@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { findApprovableStep as sharedFindApprovableStep, canOverrideApprovals, APPROVER_ROLES, ApprovalStatus, ApprovalStepStatus, UserRole, APPROVAL_CONFIG, AuditAction, isAdminRole, isApproverRole, isFirstLevelApproverRole } from '@hospital-erp/shared';
 import { notifyAllHeads, notifyApprovers, notifyUser, NotificationPayload } from './push.service';
@@ -143,16 +144,12 @@ async function syncEntityStatusTx(
   }
   if (!newStatus) return;
 
-  try {
-    await (tx as any)[modelName].update({
-      where: { id: entityId },
-      data: { status: newStatus },
-    });
-  } catch (err) {
-    // Non-fatal: the reconciliation in the list/get endpoints will fix it
-    // on the next read. Don't fail the entire approval.
-    console.error(`[Approval] Failed to sync ${entityType} ${entityId} status to ${newStatus}:`, err);
-  }
+  // No try/catch: if the record cannot be updated, the whole decision rolls back
+  // and can be tried again, instead of leaving an approved workflow on a pending record.
+  await (tx as any)[modelName].update({
+    where: { id: entityId },
+    data: { status: newStatus },
+  });
 }
 
 // Field holding the human-readable number of each approvable record.
@@ -307,6 +304,29 @@ export async function initiate({
   return workflow;
 }
 
+// The hosted database can be slow; Prisma's 5 s default is too tight for a decision.
+const DECISION_TX_OPTIONS = { maxWait: 10_000, timeout: 20_000 };
+
+/**
+ * Locks the workflow row (so two approvers deciding at once take turns) and returns it
+ * with its steps, after checking the step is still waiting. Call first inside the transaction.
+ */
+async function lockWorkflow(tx: Prisma.TransactionClient, workflowId: string, stepId: string) {
+  await tx.approvalWorkflow.update({ where: { id: workflowId }, data: { updatedAt: new Date() } });
+  const workflow = await tx.approvalWorkflow.findUnique({
+    where: { id: workflowId },
+    include: { steps: { orderBy: { stepNumber: 'asc' } } },
+  });
+  if (!workflow) {
+    throw new Error('Workflow not found');
+  }
+  const current = workflow.steps.find((s) => s.id === stepId);
+  if (!current || current.status !== ApprovalStepStatus.PENDING) {
+    throw new Error(`Step already ${current?.status.toLowerCase() ?? 'removed'}`);
+  }
+  return workflow;
+}
+
 /** Route-level check: may this user decide any approval step (super admin / granted override)? */
 export function canOverride(user: { role: string; extraPermissions?: string[] | null }): boolean {
   return canOverrideApprovals(user.role, user.extraPermissions);
@@ -395,15 +415,91 @@ export async function approve(
     comments = [overrideNote(step, user.name, 'Approved'), comments?.trim()].filter(Boolean).join(' — ');
   }
 
-  const updatedStep = await prisma.approvalStep.update({
-    where: { id: stepId },
-    data: {
-      status: ApprovalStepStatus.APPROVED,
-      approverUserId: userId,
-      decidedAt: new Date(),
-      comments,
-    },
-  });
+  // The step, the workflow and the record's status are saved together or not at all.
+  const outcome = await prisma.$transaction(async (tx) => {
+    const workflow = await lockWorkflow(tx, step.workflowId, stepId);
+    if (workflow.status === ApprovalStatus.REJECTED || (workflow.status === ApprovalStatus.APPROVED && !opts.allowAfterFinal)) {
+      throw new Error(`Workflow is already ${workflow.status.toLowerCase()}`);
+    }
+
+    const updatedStep = await tx.approvalStep.update({
+      where: { id: stepId },
+      data: {
+        status: ApprovalStepStatus.APPROVED,
+        approverUserId: userId,
+        decidedAt: new Date(),
+        comments,
+      },
+    });
+    const steps = workflow.steps.map((s) =>
+      s.id === stepId ? { ...s, status: ApprovalStepStatus.APPROVED, approverUserId: userId } : s,
+    );
+    const decided = { ...workflow, steps };
+
+    // Late approval on an already-approved workflow: just record the step.
+    if (workflow.status === ApprovalStatus.APPROVED) {
+      return { kind: 'late' as const, workflow: decided, updatedStep };
+    }
+
+    const approvedSteps = steps.filter((s) => s.status === ApprovalStepStatus.APPROVED);
+
+    // For single-approver policies (e.g. ADMIN_SINGLE_APPROVER), the policy
+    // itself is the gate — no minimum count needed. For multi-approver
+    // policies, require both the count AND the policy to be satisfied.
+    const isSingleApproverPolicy = workflow.approvalPolicy === 'ADMIN_SINGLE_APPROVER'
+      || workflow.approvalPolicy === 'PO_SINGLE_APPROVER';
+    const countSatisfied = isSingleApproverPolicy || workflow.approvalPolicy === HEAD_THEN_ADMIN_POLICY
+      ? approvedSteps.length >= 1
+      : approvedSteps.length >= workflow.minApprovers;
+
+    const policySatisfied = isMprWorkflow(workflow)
+      ? hasHeadApproval(steps)
+      : countSatisfied && satisfiesApprovalPolicy(workflow.approvalPolicy, steps, workflow.minApprovers);
+
+    if (policySatisfied) {
+      await tx.approvalWorkflow.update({
+        where: { id: workflow.id },
+        data: { status: ApprovalStatus.APPROVED, currentStep: steps.length },
+      });
+      await syncEntityStatusTx(tx, workflow.entityType, workflow.entityId, ApprovalStatus.APPROVED);
+      return { kind: 'final' as const, workflow: { ...decided, status: ApprovalStatus.APPROVED }, updatedStep };
+    }
+
+    // A super admin's single approval settles the whole request: carry on through the
+    // remaining pending steps (each audited as an override) instead of making them click again.
+    const nextPending = steps.find((s) => s.status === ApprovalStepStatus.PENDING);
+    if (isOverride && nextPending) {
+      return { kind: 'chain' as const, workflow: decided, updatedStep, nextStepId: nextPending.id };
+    }
+
+    // Find the next pending step, but never regress currentStep — if a higher-
+    // numbered step was approved out of order (e.g. step 3 approved while step 2
+    // is still pending), currentStep must stay at 3, not drop back to 2.
+    const nextStep = steps.find(
+      (s) => s.status === ApprovalStepStatus.PENDING && s.stepNumber > workflow.currentStep,
+    );
+
+    let newStatus = workflow.status;
+    let newCurrentStep = workflow.currentStep;
+
+    if (nextStep) {
+      newCurrentStep = nextStep.stepNumber;
+      if (nextStep.stepNumber === 1) {
+        newStatus = ApprovalStatus.APPROVAL_1;
+      } else if (nextStep.stepNumber === 2) {
+        newStatus = ApprovalStatus.APPROVAL_2;
+      }
+    }
+
+    const updatedWorkflow = await tx.approvalWorkflow.update({
+      where: { id: workflow.id },
+      data: { status: newStatus, currentStep: newCurrentStep },
+      include: { steps: { orderBy: { stepNumber: 'asc' } } },
+    });
+    return { kind: 'partial' as const, workflow: updatedWorkflow, updatedStep };
+  }, DECISION_TX_OPTIONS);
+
+  const { workflow, updatedStep } = outcome;
   await recordDecisionComment(step, userId, 'APPROVED', comments);
 
   // ── D20: Write approval decisions to the audit log ──
@@ -422,103 +518,37 @@ export async function approve(
     },
   }).catch((err) => console.error('[Audit] Approval log error:', err));
 
-  const workflow = await prisma.approvalWorkflow.findUnique({
-    where: { id: step.workflowId },
-    include: { steps: { orderBy: { stepNumber: 'asc' } } },
-  });
-
-  if (!workflow) {
-    throw new Error('Workflow not found');
-  }
-
-  // Late approval on an already-approved workflow: just record the step.
-  if (alreadyFinal) {
+  if (outcome.kind === 'late') {
     return { workflow, step: updatedStep, isFullyApproved: false };
   }
 
-  const approvedSteps = workflow.steps.filter(
-    (s: { status: string }) => s.status === ApprovalStepStatus.APPROVED
-  );
-
-  // For single-approver policies (e.g. ADMIN_SINGLE_APPROVER), the policy
-  // itself is the gate — no minimum count needed. For multi-approver
-  // policies, require both the count AND the policy to be satisfied.
-  const isSingleApproverPolicy = workflow.approvalPolicy === 'ADMIN_SINGLE_APPROVER'
-    || workflow.approvalPolicy === 'PO_SINGLE_APPROVER';
-  const countSatisfied = isSingleApproverPolicy || workflow.approvalPolicy === HEAD_THEN_ADMIN_POLICY
-    ? approvedSteps.length >= 1
-    : approvedSteps.length >= workflow.minApprovers;
-
-  const policySatisfied = isMprWorkflow(workflow)
-    ? hasHeadApproval(workflow.steps)
-    : countSatisfied && satisfiesApprovalPolicy(workflow.approvalPolicy, workflow.steps, workflow.minApprovers);
-
-  // A super admin's single approval settles the whole request: carry on through the
-  // remaining pending steps (each audited as an override) instead of making them click again.
-  if (isOverride && !policySatisfied) {
-    const nextPending = workflow.steps.find((s: { status: string }) => s.status === ApprovalStepStatus.PENDING);
-    if (nextPending) return approve(nextPending.id, userId, plainComments, opts);
+  if (outcome.kind === 'chain') {
+    return approve(outcome.nextStepId, userId, plainComments, opts);
   }
 
-  if (policySatisfied) {
-    // Atomically update the workflow status AND the entity status in a
-    // single transaction, so the entity never gets stuck in a stale
-    // "SUBMITTED/PENDING" state when its workflow is already APPROVED.
-    await prisma.$transaction(async (tx) => {
-      await tx.approvalWorkflow.update({
-        where: { id: workflow.id },
-        data: { status: ApprovalStatus.APPROVED, currentStep: workflow.steps.length },
-      });
-      await syncEntityStatusTx(tx, workflow.entityType, workflow.entityId, ApprovalStatus.APPROVED);
-    });
-
-    // Notify creator + all heads that the entity is fully approved
-    const entityInfo = await findEntityCreator(workflow.entityType, workflow.entityId);
-    notifyApprovalResult(
-      workflow.entityType,
-      workflow.entityId,
-      'approved',
-      user.name,
-      true,
-      entityInfo.label,
-      `${ENTITY_URL_MAP[workflow.entityType] ?? '/'}?id=${workflow.entityId}`,
-      entityInfo.projectId || workflow.projectId,
-      entityInfo.createdBy,
-      userId,
-    ).catch((err) => console.error('[Push] Approval notification error:', err));
-
-    return {
-      workflow: { ...workflow, status: ApprovalStatus.APPROVED },
-      step: updatedStep,
-      isFullyApproved: true,
-    };
-  }
-
-  // Find the next pending step, but never regress currentStep — if a higher-
-  // numbered step was approved out of order (e.g. step 3 approved while step 2
-  // is still pending), currentStep must stay at 3, not drop back to 2.
-  const nextStep = workflow.steps.find(
-    (s: { status: string; stepNumber: number }) =>
-      s.status === ApprovalStepStatus.PENDING && s.stepNumber > workflow.currentStep,
-  );
-
-  let newStatus = workflow.status;
-  let newCurrentStep = workflow.currentStep;
-
-  if (nextStep) {
-    newCurrentStep = nextStep.stepNumber;
-    if (nextStep.stepNumber === 1) {
-      newStatus = ApprovalStatus.APPROVAL_1;
-    } else if (nextStep.stepNumber === 2) {
-      newStatus = ApprovalStatus.APPROVAL_2;
+  if (outcome.kind === 'final') {
+    // Notify creator + all heads that the entity is fully approved. The approval is
+    // already saved, so a failure here must not stop the route's follow-up work.
+    try {
+      const entityInfo = await findEntityCreator(workflow.entityType, workflow.entityId);
+      notifyApprovalResult(
+        workflow.entityType,
+        workflow.entityId,
+        'approved',
+        user.name,
+        true,
+        entityInfo.label,
+        `${ENTITY_URL_MAP[workflow.entityType] ?? '/'}?id=${workflow.entityId}`,
+        entityInfo.projectId || workflow.projectId,
+        entityInfo.createdBy,
+        userId,
+      ).catch((err) => console.error('[Push] Approval notification error:', err));
+    } catch (err) {
+      console.error('[Push] Approval notification error:', err);
     }
-  }
 
-  const updatedWorkflow = await prisma.approvalWorkflow.update({
-    where: { id: workflow.id },
-    data: { status: newStatus, currentStep: newCurrentStep },
-    include: { steps: { orderBy: { stepNumber: 'asc' } } },
-  });
+    return { workflow, step: updatedStep, isFullyApproved: true };
+  }
 
   // Notify creator + all heads that a step was approved (not final yet)
   const entityInfo = await findEntityCreator(workflow.entityType, workflow.entityId);
@@ -552,7 +582,7 @@ export async function approve(
   ).catch((err) => console.error('[Push] Step approval notification error:', err));
 
   return {
-    workflow: updatedWorkflow,
+    workflow,
     step: updatedStep,
     isFullyApproved: false,
   };
@@ -605,15 +635,37 @@ export async function reject(stepId: string, userId: string, reason: string) {
     reason = [overrideNote(step, user.name, 'Rejected'), reason?.trim()].filter(Boolean).join(' — ');
   }
 
-  const updatedStep = await prisma.approvalStep.update({
-    where: { id: stepId },
-    data: {
-      status: ApprovalStepStatus.REJECTED,
-      approverUserId: userId,
-      decidedAt: new Date(),
-      comments: reason,
-    },
-  });
+  const { updatedStep, updatedWorkflow, workflow, isFullyRejected } = await prisma.$transaction(async (tx) => {
+    const workflow = await lockWorkflow(tx, step.workflowId, stepId);
+    if (workflow.status === ApprovalStatus.APPROVED || workflow.status === ApprovalStatus.REJECTED) {
+      throw new Error(`Workflow is already ${workflow.status.toLowerCase()}`);
+    }
+
+    const updatedStep = await tx.approvalStep.update({
+      where: { id: stepId },
+      data: {
+        status: ApprovalStepStatus.REJECTED,
+        approverUserId: userId,
+        decidedAt: new Date(),
+        comments: reason,
+      },
+    });
+
+    const rejectedCount = 1 + workflow.steps.filter((s) => s.id !== stepId && s.status === ApprovalStepStatus.REJECTED).length;
+    const isFullyRejected = workflow.approvalPolicy === HEAD_THEN_ADMIN_POLICY || isMprWorkflow(workflow)
+      ? rejectedCount >= 1
+      : rejectedCount >= workflow.minApprovers;
+
+    const updatedWorkflow = await tx.approvalWorkflow.update({
+      where: { id: workflow.id },
+      data: { status: isFullyRejected ? ApprovalStatus.REJECTED : workflow.status },
+      include: { steps: { orderBy: { stepNumber: 'asc' } } },
+    });
+    if (isFullyRejected) {
+      await syncEntityStatusTx(tx, workflow.entityType, workflow.entityId, ApprovalStatus.REJECTED);
+    }
+    return { updatedStep, updatedWorkflow, workflow, isFullyRejected };
+  }, DECISION_TX_OPTIONS);
   await recordDecisionComment(step, userId, 'REJECTED', reason);
 
   // ── D20: Write rejection decisions to the audit log ──
@@ -631,37 +683,6 @@ export async function reject(stepId: string, userId: string, reason: string) {
       ...(isOverride ? { override: true, overriddenRole: step.approverRole } : {}),
     },
   }).catch((err) => console.error('[Audit] Rejection log error:', err));
-
-  const workflow = await prisma.approvalWorkflow.findUnique({
-    where: { id: step.workflowId },
-    include: { steps: { orderBy: { stepNumber: 'asc' } } },
-  });
-  if (!workflow) {
-    throw new Error('Workflow not found');
-  }
-
-  const rejectedCount = workflow.steps.filter(
-    (workflowStep) => workflowStep.status === ApprovalStepStatus.REJECTED
-  ).length;
-  const isFullyRejected = workflow.approvalPolicy === HEAD_THEN_ADMIN_POLICY || isMprWorkflow(workflow)
-    ? rejectedCount >= 1
-    : rejectedCount >= workflow.minApprovers;
-  const newWorkflowStatus = isFullyRejected ? ApprovalStatus.REJECTED : workflow.status;
-
-  // Atomically update the workflow status AND the entity status in a
-  // single transaction, so the entity never gets stuck in a stale state
-  // when its workflow has already been REJECTED.
-  const updatedWorkflow = await prisma.$transaction(async (tx) => {
-    const wf = await tx.approvalWorkflow.update({
-      where: { id: workflow.id },
-      data: { status: newWorkflowStatus },
-      include: { steps: { orderBy: { stepNumber: 'asc' } } },
-    });
-    if (isFullyRejected) {
-      await syncEntityStatusTx(tx, workflow.entityType, workflow.entityId, ApprovalStatus.REJECTED);
-    }
-    return wf;
-  });
 
   // Notify creator + all heads about the rejection
   const entityInfo = await findEntityCreator(workflow.entityType, workflow.entityId);
