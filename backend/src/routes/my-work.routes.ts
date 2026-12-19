@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from 'express';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { getMyWork } from '../services/my-work.service';
+import { getUniversalPending } from '../services/universal-pending.service';
 
 const router = Router();
 
@@ -14,6 +15,24 @@ router.get('/', authMiddleware, async (req: AuthenticatedRequest, res: Response,
       id: user.id,
       role: user.role,
       extraPermissions: user.extraPermissions,
+    });
+    res.json(data);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/my-work/universal-pending — approvals this user can decide and approved
+// amounts still to be paid, across modules. Read-only.
+router.get('/universal-pending', authMiddleware, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const user = req.user!;
+    const data = await getUniversalPending(requireProjectId(req), {
+      id: user.id,
+      role: user.role,
+      extraPermissions: user.extraPermissions,
+      directPermissions: user.directPermissions,
+      moduleAccess: user.moduleAccess,
     });
     res.json(data);
   } catch (error) {

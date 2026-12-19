@@ -20,6 +20,7 @@ import { Refresh as RefreshIcon, Search as SearchIcon } from '@mui/icons-materia
 import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import PurchaseTexts from '../components/PurchaseTexts';
+import UniversalPending from '../components/UniversalPending';
 import { useUrlState } from '../hooks/useUrlState';
 import { formatCurrency, roleLabel } from '../utils/enumOptions';
 
@@ -156,6 +157,7 @@ export default function MyWorkPage() {
     refetchOnWindowFocus: 'always',
   });
 
+  const universal = tab === 'universalPending';
   const active: TabKey = (TABS as string[]).includes(tab) ? (tab as TabKey) : 'needsAction';
 
   const filtered = useMemo(() => {
@@ -184,12 +186,15 @@ export default function MyWorkPage() {
         </Tooltip>
       </Box>
 
-      <Tabs value={active} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1 }}>
-        {TABS.map((k) => (
-          <Tab key={k} value={k} label={`${t(`tab.${k}`)}${data ? ` (${data[k].length})` : ''}`} />
-        ))}
+      <Tabs value={universal ? 'universalPending' : active} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1 }}>
+        {TABS.flatMap((k) => [
+          <Tab key={k} value={k} label={`${t(`tab.${k}`)}${data ? ` (${data[k].length})` : ''}`} />,
+          // Universal Pending sits second, so it is in view without scrolling the tabs.
+          ...(k === 'needsAction' ? [<Tab key="universalPending" value="universalPending" label={t('universal.tab')} />] : []),
+        ])}
       </Tabs>
 
+      {universal ? <UniversalPending /> : (<>
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 1.5 }}>
         <TextField
           size="small"
@@ -230,6 +235,7 @@ export default function MyWorkPage() {
           ))}
         </Box>
       )}
+      </>)}
     </Box>
   );
 }

@@ -153,7 +153,7 @@ interface Viewer {
   extraPermissions?: string[];
 }
 
-function canDecide(workflow: Workflow | null | undefined, viewer: Viewer, stepsDecidedByViewerBlock: boolean): boolean {
+export function canDecide(workflow: Workflow | null | undefined, viewer: Viewer, stepsDecidedByViewerBlock: boolean): boolean {
   if (!workflow) return false;
   if (!isWorkflowOpenToRole(workflow, viewer.role, viewer.extraPermissions)) return false;
   const step = findApprovableStep(workflow.steps, viewer);
