@@ -50,9 +50,9 @@ describe('combined records order', () => {
     add('rejected', 18, { po: false, status: 'REJECTED' });
   });
 
-  const expected = ['new-request', 'pending-old', 'partial', 'unpaid', 'paid-new', 'rejected'];
+  const expected = ['partial', 'unpaid', 'new-request', 'pending-old', 'paid-new', 'rejected'];
 
-  it('pending, then unpaid / partial, then paid and closed; newest first inside each', async () => {
+  it('open payments first, then paid and closed; newest first inside each', async () => {
     expect(await list()).toEqual(expected);
   });
 
@@ -64,11 +64,11 @@ describe('combined records order', () => {
 
   it('moves a record to the bottom once it is fully paid', async () => {
     db.payments.find((p) => p.poId === 'po-pending-old').status = 'PAID';
-    expect(await list()).toEqual(['new-request', 'partial', 'unpaid', 'paid-new', 'rejected', 'pending-old']);
+    expect(await list()).toEqual(['partial', 'unpaid', 'new-request', 'paid-new', 'rejected', 'pending-old']);
   });
 
   it('keeps the order under search and stage filter', async () => {
-    expect(await list({ q: 'V' })).toEqual(['pending-old', 'partial', 'unpaid', 'paid-new']);
+    expect(await list({ q: 'V' })).toEqual(['partial', 'unpaid', 'pending-old', 'paid-new']);
     expect(await list({ stage: 'REQUEST' })).toEqual(['new-request']);
   });
 });

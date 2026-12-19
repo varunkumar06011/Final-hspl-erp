@@ -180,13 +180,12 @@ export function computePaymentStatus(c: Pick<ChainShape, 'pos' | 'payments'>): R
 }
 
 /**
- * List position of a record, lowest first: 0 = pending (a payment request awaiting its
- * voucher, or nothing payable yet, so a new request is here), 1 = unpaid or partially
- * paid, 2 = paid, completed, rejected or cancelled.
+ * List position of a record, lowest first: 0 = still open (payment pending, unpaid,
+ * partially paid, or nothing payable yet, so a new request is here), 1 = paid,
+ * completed, rejected or cancelled.
  */
-export function listPriority(r: { current: string; paymentStatus: RecordPaymentStatus | null }): 0 | 1 | 2 {
-  if (r.current === 'DONE' || r.current === 'CLOSED' || r.paymentStatus === 'PAID') return 2;
-  return r.paymentStatus === 'UNPAID' || r.paymentStatus === 'PARTIAL' ? 1 : 0;
+export function listPriority(r: { current: string; paymentStatus: RecordPaymentStatus | null }): 0 | 1 {
+  return r.current === 'DONE' || r.current === 'CLOSED' || r.paymentStatus === 'PAID' ? 1 : 0;
 }
 
 // ───────────────────────── search ─────────────────────────
