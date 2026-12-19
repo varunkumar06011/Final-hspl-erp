@@ -125,13 +125,15 @@ export async function getPayroll(projectId: string, month: string) {
     const amount = live.length
       ? live.reduce((s, p) => s + (Number(p.netPayable ?? 0) || Number(p.grandTotal)), 0)
       : Number(r.estimatedSubtotal);
+    const kind = payrollKind(r.items.map((i) => i.materialName));
+    if (!kind) return [];
     return [
       {
         vendorId: r.vendorId as string,
         requestId: r.id,
         number: live[0]?.poNumber ?? r.mprNumber,
         date: r.createdAt,
-        kind: payrollKind(r.items.map((i) => i.materialName)),
+        kind,
         amount,
         paid: live.reduce((s, p) => s + (paidByPo.get(p.id) ?? 0), 0),
       },

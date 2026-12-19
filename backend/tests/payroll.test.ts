@@ -16,7 +16,8 @@ describe('payroll rules', () => {
     expect(payrollKind(['Salary December'])).toBe('SALARY');
     expect(payrollKind(['Salary advance'])).toBe('ADVANCE');
     expect(payrollKind(['Advance'])).toBe('ADVANCE');
-    expect(payrollKind(['cash'])).toBe('ADVANCE');
+    expect(payrollKind(['cash'])).toBeNull();
+    expect(payrollKind(['Printer toner'])).toBeNull();
   });
 
   it('matches names ignoring case, dots and spaces', () => {

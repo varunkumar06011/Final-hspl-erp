@@ -27,9 +27,11 @@ export function payrollNameKey(name: string): string {
 
 export type PayrollKind = 'ADVANCE' | 'SALARY';
 
-export function payrollKind(lineNames: readonly string[]): PayrollKind {
+export function payrollKind(lineNames: readonly string[]): PayrollKind | null {
   const text = lineNames.join(' ').toLowerCase();
-  return /salary|జీతం/.test(text) && !/advance|అడ్వాన్స్/.test(text) ? 'SALARY' : 'ADVANCE';
+  if (/advance|అడ్వాన్స్/.test(text)) return 'ADVANCE';
+  // Anything else raised in the person's name (a purchase, a reimbursement) is not payroll.
+  return /salary|జీతం/.test(text) ? 'SALARY' : null;
 }
 
 export interface PayrollEntry {
