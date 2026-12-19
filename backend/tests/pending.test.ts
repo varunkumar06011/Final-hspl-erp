@@ -3,7 +3,7 @@ import { visibleStages } from '../src/services/pending.service';
 
 describe('who sees which pending stage', () => {
   it('shows an admin everything', () => {
-    expect(visibleStages({ role: 'ADMIN' }).size).toBe(8);
+    expect(visibleStages({ role: 'ADMIN' }).size).toBe(3);
   });
 
   it('hides payments and POs from a role without finance access', () => {

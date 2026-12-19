@@ -1,6 +1,6 @@
 {
   "title": "All Pending",
-  "subtitle": "Everything still waiting, who it is with and for how long",
+  "subtitle": "Requests and POs to approve, and payments to make",
   "search": "Search number, vendor, item or role",
   "all": "All",
   "longOnly": "3+ days",
@@ -13,12 +13,7 @@
   "days_other": "{{count}} days",
   "stage": {
     "REQUEST_APPROVAL": "Request approval",
-    "QUOTATION": "Quotation to finalize",
     "PO_APPROVAL": "PO approval",
-    "DELIVERY": "Goods to receive",
-    "RECEIPT": "Receipt to check",
-    "INVOICE_APPROVAL": "Invoice approval",
-    "PAYMENT_APPROVAL": "Payment approval",
     "PAYMENT": "To pay"
   }
 }

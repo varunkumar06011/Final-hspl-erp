@@ -8,10 +8,7 @@ import api from '../config/api';
 import RefreshButton from '../components/RefreshButton';
 import { formatCurrency, formatDate, roleLabel } from '../utils/enumOptions';
 
-const STAGES = [
-  'REQUEST_APPROVAL', 'QUOTATION', 'PO_APPROVAL', 'DELIVERY', 'RECEIPT',
-  'INVOICE_APPROVAL', 'PAYMENT_APPROVAL', 'PAYMENT',
-] as const;
+const STAGES = ['REQUEST_APPROVAL', 'PO_APPROVAL', 'PAYMENT'] as const;
 type Stage = (typeof STAGES)[number];
 
 interface Item {
