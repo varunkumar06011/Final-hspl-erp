@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { canViewPayroll, payrollKind, payrollNameKey, payrollSums } from '@hospital-erp/shared';
-import { manualAdvances, monthRange } from '../src/services/payroll.service';
+import { manualAdvances, monthRange, skippedRequests } from '../src/services/payroll.service';
 import { prisma } from '../src/config/prisma';
 
 vi.mock('../src/config/prisma', () => ({ prisma: { auditLog: { findMany: vi.fn() } } }));
@@ -56,6 +56,14 @@ describe('payroll rules', () => {
     const { from, to } = monthRange('2026-12');
     expect(from.toISOString()).toBe('2026-11-30T18:30:00.000Z');
     expect(to.toISOString()).toBe('2026-12-31T18:30:00.000Z');
+  });
+});
+
+describe('requests left out of payroll', () => {
+  it('follows the latest choice for each request', async () => {
+    const row = (entityId: string, skipped: boolean) => ({ entityId, newValue: { skipped } });
+    vi.mocked(prisma.auditLog.findMany).mockResolvedValue([row('a', true), row('b', true), row('b', false)] as never);
+    expect([...(await skippedRequests('p1', ['a', 'b']))]).toEqual(['a']);
   });
 });
 

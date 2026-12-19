@@ -1,7 +1,7 @@
 // GET /api/payroll?month=YYYY-MM, and advances typed by hand. Admins and the
 // Accountant, hospital project only.
 import { Router, Response, NextFunction } from 'express';
-import { AuditAction, PAYROLL_ADVANCE_ENTITY, PAYROLL_PROJECT_CODE, canViewPayroll } from '@hospital-erp/shared';
+import { AuditAction, PAYROLL_ADVANCE_ENTITY, PAYROLL_PROJECT_CODE, PAYROLL_SKIP_ENTITY, canViewPayroll } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { logAudit } from '../services/audit.service';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
@@ -94,6 +94,37 @@ router.delete('/advances/:id', async (req: AuthenticatedRequest, res: Response, 
       entityId: advance.entityId,
       projectId,
       oldValue: { advanceId: advance.id },
+    });
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// PUT /requests/:id/counted: leave a request out of Payroll, or put it back.
+router.put('/requests/:id/counted', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const projectId = requireProjectId(req);
+    const { counted } = req.body as { counted?: unknown };
+    if (typeof counted !== 'boolean') {
+      res.status(400).json({ error: 'Say whether it is counted' });
+      return;
+    }
+    const request = await prisma.materialPurchaseRequest.findFirst({
+      where: { id: req.params.id, projectId },
+      select: { id: true },
+    });
+    if (!request) {
+      res.status(404).json({ error: 'Request not found' });
+      return;
+    }
+    await logAudit({
+      userId: req.user!.id,
+      action: AuditAction.UPDATE,
+      entityType: PAYROLL_SKIP_ENTITY,
+      entityId: request.id,
+      projectId,
+      newValue: { skipped: !counted },
     });
     res.json({ ok: true });
   } catch (error) {

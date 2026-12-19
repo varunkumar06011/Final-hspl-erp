@@ -1,7 +1,7 @@
 // Reads one month of payroll. Read-only: requests, POs and payments are made
 // and approved through their own modules.
 import {
-  AuditAction, MPRStatus, PAYROLL_ADVANCE_ENTITY, POStatus, PaymentStatus, VendorType,
+  AuditAction, MPRStatus, PAYROLL_ADVANCE_ENTITY, PAYROLL_SKIP_ENTITY, POStatus, PaymentStatus, VendorType,
   payrollKind, payrollNameKey, payrollSums,
 } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
@@ -45,6 +45,17 @@ export async function manualAdvances(projectId: string, month: string, staffIds:
     if (l.action !== AuditAction.CREATE || cancelled.has(l.id) || v?.month !== month) return [];
     return [{ id: l.id, staffId: l.entityId, amount: Number(v.amount), date: l.timestamp, note: v.note ?? '' }];
   });
+}
+
+/** Requests switched off in Payroll; the request, PO and payment themselves stay as they are. */
+export async function skippedRequests(projectId: string, requestIds: string[]): Promise<Set<string>> {
+  if (requestIds.length === 0) return new Set();
+  const logs = await prisma.auditLog.findMany({
+    where: { projectId, entityType: PAYROLL_SKIP_ENTITY, entityId: { in: requestIds } },
+    orderBy: { timestamp: 'asc' },
+  });
+  const latest = new Map(logs.map((l) => [l.entityId, (l.newValue as { skipped?: boolean } | null)?.skipped === true]));
+  return new Set([...latest].filter(([, skipped]) => skipped).map(([id]) => id));
 }
 
 export async function getPayroll(projectId: string, month: string) {
@@ -140,6 +151,7 @@ export async function getPayroll(projectId: string, month: string) {
     ];
   });
 
+  const skipped = await skippedRequests(projectId, entries.map((e) => e.requestId));
   const manual = await manualAdvances(projectId, month, staff.map((s) => s.id));
 
   const rows = staff.map((s) => {
@@ -148,7 +160,7 @@ export async function getPayroll(projectId: string, month: string) {
     const own = entries.filter((e) => ids.includes(e.vendorId));
     const typed = manual
       .filter((m) => m.staffId === s.id)
-      .map((m) => ({ requestId: m.id, number: m.note, date: m.date, kind: 'ADVANCE' as const, amount: m.amount, paid: m.amount, manual: true }));
+      .map((m) => ({ requestId: m.id, number: m.note, date: m.date, kind: 'ADVANCE' as const, amount: m.amount, paid: m.amount, manual: true, skipped: false }));
     const salary = Number(s.baseSalary);
     return {
       id: s.id,
@@ -157,8 +169,11 @@ export async function getPayroll(projectId: string, month: string) {
       salary,
       hasPayee: ids.length > 0,
       payeeId: ids[0] ?? null,
-      ...payrollSums(salary, [...own, ...typed]),
-      entries: [...own.map(({ vendorId: _vendorId, ...e }) => ({ ...e, manual: false })), ...typed],
+      ...payrollSums(salary, [...own.filter((e) => !skipped.has(e.requestId)), ...typed]),
+      entries: [
+        ...own.map(({ vendorId: _vendorId, ...e }) => ({ ...e, manual: false, skipped: skipped.has(e.requestId) })),
+        ...typed,
+      ],
     };
   });
 

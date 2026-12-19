@@ -12,6 +12,9 @@ import { SUPER_ADMIN_GRANT, UserRole, isAdminRole } from './enums.js';
 /** Audit-log record type that holds advances typed into Payroll (given outside a PO). */
 export const PAYROLL_ADVANCE_ENTITY = 'PAYROLL_ADVANCE';
 
+/** Audit-log record type that marks a request as not counted in Payroll (latest row wins). */
+export const PAYROLL_SKIP_ENTITY = 'PAYROLL_SKIP';
+
 /** Payroll exists only in the hospital project. */
 export const PAYROLL_PROJECT_CODE = 'VGH';
 
