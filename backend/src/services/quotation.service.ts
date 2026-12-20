@@ -109,14 +109,19 @@ export async function createQuotation(input: CreateQuotationInput) {
     source,
   } = input;
 
+  // The vendor lookup does not depend on the lines, so it is asked while they are resolved
+  // (each database round trip is slow). The catalog result is still checked first.
+  const vendorLoad = prisma.vendor.findFirst({
+    where: { id: vendorId, projectId, deletedAt: null },
+    include: { materials: true },
+  });
+  vendorLoad.catch(() => undefined); // starts it now; its error is raised below, in the old order
+
   // Every line belongs to a catalog item (+ spec), so the same material is the same line everywhere.
   const items = await resolveCatalogLines(input.items, { userId: createdBy });
 
   // Validate vendor exists and belongs to project
-  const vendor = await prisma.vendor.findFirst({
-    where: { id: vendorId, projectId, deletedAt: null },
-    include: { materials: true },
-  });
+  const vendor = await vendorLoad;
   if (!vendor) {
     throw new Error('Vendor not found');
   }
@@ -126,14 +131,20 @@ export async function createQuotation(input: CreateQuotationInput) {
   const newMaterials = items
     .filter((item) => !vendorMaterialNames.includes(item.materialName.toLowerCase()))
     .map((item) => ({ name: item.materialName, unit: item.unit || null }));
+  // Registering the materials and reading the next quotation number are independent: done together.
+  const [, generatedNumber] = await Promise.all([
+    newMaterials.length > 0
+      ? prisma.vendorMaterial.createMany({
+          data: newMaterials.map((m) => ({
+            vendorId: vendor.id,
+            name: m.name,
+            unit: m.unit,
+          })),
+        })
+      : Promise.resolve(null),
+    providedNumber !== undefined && providedNumber !== null ? Promise.resolve(providedNumber) : generateQuotationNumber(projectId),
+  ]);
   if (newMaterials.length > 0) {
-    await prisma.vendorMaterial.createMany({
-      data: newMaterials.map((m) => ({
-        vendorId: vendor.id,
-        name: m.name,
-        unit: m.unit,
-      })),
-    });
     console.log(
       `[Quotation] Auto-registered ${newMaterials.length} new material(s) for vendor "${vendor.name}"`
     );
@@ -165,7 +176,7 @@ export async function createQuotation(input: CreateQuotationInput) {
   );
   const grandTotal = totalAmount + gstAmount;
 
-  const quotationNumber = providedNumber ?? (await generateQuotationNumber(projectId));
+  const quotationNumber = generatedNumber;
 
   const quotation = await prisma.quotation.create({
     data: {
@@ -190,29 +201,31 @@ export async function createQuotation(input: CreateQuotationInput) {
   // Mark the MPR as having a quotation on file, so the requester can see the
   // request is progressing (vendor-side MPRs go DRAFT → SUBMITTED → APPROVED
   // → QUOTATIONS_RECEIVED → CLOSED).
-  if (mprId) {
-    await prisma.materialPurchaseRequest.updateMany({
-      where: { id: mprId, status: 'APPROVED' },
-      data: { status: 'QUOTATIONS_RECEIVED' },
-    }).catch((err) => console.error('[Quotation] Failed to sync MPR status:', err));
-  }
-
-  await logAudit({
-    userId: createdBy,
-    action: AuditAction.CREATE,
-    entityType: 'QUOTATION',
-    entityId: quotation.id,
-    projectId,
-    newValue: {
-      quotationNumber,
-      vendorId,
-      totalAmount,
-      grandTotal,
-      acknowledged: true,
-      ...(mprId ? { mprId } : {}),
-      ...(source ? { source } : {}),
-    },
-  });
+  // The status sync and the audit entry are independent writes: done together.
+  await Promise.all([
+    mprId
+      ? prisma.materialPurchaseRequest.updateMany({
+          where: { id: mprId, status: 'APPROVED' },
+          data: { status: 'QUOTATIONS_RECEIVED' },
+        }).catch((err) => console.error('[Quotation] Failed to sync MPR status:', err))
+      : Promise.resolve(),
+    logAudit({
+      userId: createdBy,
+      action: AuditAction.CREATE,
+      entityType: 'QUOTATION',
+      entityId: quotation.id,
+      projectId,
+      newValue: {
+        quotationNumber,
+        vendorId,
+        totalAmount,
+        grandTotal,
+        acknowledged: true,
+        ...(mprId ? { mprId } : {}),
+        ...(source ? { source } : {}),
+      },
+    }),
+  ]);
 
   // The heads are told a quotation is waiting to be finalized. The automatic
   // quotation of a just-approved request needs no push: its approver is looking at it.
@@ -256,15 +269,18 @@ export async function createQuotation(input: CreateQuotationInput) {
  * requests, site bills, or a request that already has a quotation.
  */
 export async function createQuotationFromMpr(mprId: string, projectId: string, userId: string) {
-  const mpr = await prisma.materialPurchaseRequest.findFirst({
-    where: { id: mprId, projectId, deletedAt: null },
-    include: { items: true, vendor: { select: { vendorType: true } } },
-  });
+  // Loading the request and counting its quotations are independent reads: asked together.
+  const [mpr, existing] = await Promise.all([
+    prisma.materialPurchaseRequest.findFirst({
+      where: { id: mprId, projectId, deletedAt: null },
+      include: { items: true, vendor: { select: { vendorType: true } } },
+    }),
+    prisma.quotation.count({
+      where: { mprId, deletedAt: null, status: { not: QuotationStatus.DELETED } },
+    }),
+  ]);
   if (!mpr || !mpr.vendorId || mpr.isSiteBill || mpr.items.length === 0) return null;
   if (mpr.vendor?.vendorType === VendorType.NON_VENDOR) return null;
-  const existing = await prisma.quotation.count({
-    where: { mprId, deletedAt: null, status: { not: QuotationStatus.DELETED } },
-  });
   if (existing > 0) return null;
 
   return createQuotation({

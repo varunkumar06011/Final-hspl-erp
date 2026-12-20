@@ -12,14 +12,25 @@ const OPEN_WORKFLOW_STATUSES = [ApprovalStatus.CREATED, ApprovalStatus.VERIFICAT
  * (amount 0, to be filled in); a vendor request gets its first quotation (request's
  * vendor + rates), ready to be finalized. Both skip work that already exists.
  */
-export async function afterMprApproved(mprId: string, projectId: string, userId: string): Promise<void> {
+export async function afterMprApproved(
+  mprId: string,
+  projectId: string,
+  userId: string,
+  /** What the caller already loaded, so it need not be read again (a database round trip). */
+  known: { isSiteBill?: boolean } = {},
+): Promise<void> {
   // A site bill is not a purchase chain of its own: it is bundled into a PO later.
-  const bill = await prisma.materialPurchaseRequest.findUnique({ where: { id: mprId }, select: { isSiteBill: true } });
-  if (bill?.isSiteBill) return;
-  await createNonVendorPoFromMpr(mprId, projectId, userId)
-    .catch((err) => console.error('[MPR] Non-vendor PO auto-create failed (non-fatal):', err));
-  await createQuotationFromMpr(mprId, projectId, userId)
-    .catch((err) => console.error('[MPR] Auto quotation failed (non-fatal):', err));
+  const isSiteBill = known.isSiteBill
+    ?? (await prisma.materialPurchaseRequest.findUnique({ where: { id: mprId }, select: { isSiteBill: true } }))?.isSiteBill;
+  if (isSiteBill) return;
+  // A non-vendor request gets a PO, a vendor request gets a quotation (each returns early for the
+  // other kind), so the two never touch the same records and can be done together.
+  await Promise.all([
+    createNonVendorPoFromMpr(mprId, projectId, userId)
+      .catch((err) => console.error('[MPR] Non-vendor PO auto-create failed (non-fatal):', err)),
+    createQuotationFromMpr(mprId, projectId, userId)
+      .catch((err) => console.error('[MPR] Auto quotation failed (non-fatal):', err)),
+  ]);
 }
 
 /**
