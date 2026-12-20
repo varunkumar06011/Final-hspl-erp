@@ -23,6 +23,11 @@ interface ApprovalActionDialogProps {
   rejectLabel?: string;
   /** Approve only: 'will_sign' = the approver's saved signature is applied (consent shown); 'none' = approving without one. */
   signature?: 'will_sign' | 'none';
+  /**
+   * The dialog closes the moment a decision is sent. If the server refuses it, the page reopens the
+   * dialog with this, so the comment / reason that was typed (and the tick already given) is not lost.
+   */
+  restore?: { notes: string } | null;
 }
 
 export default function ApprovalActionDialog({
@@ -38,6 +43,7 @@ export default function ApprovalActionDialog({
   approveLabel,
   rejectLabel,
   signature,
+  restore,
 }: ApprovalActionDialogProps) {
   const { t } = useTranslation();
   const [notes, setNotes] = useState('');
@@ -51,6 +57,13 @@ export default function ApprovalActionDialog({
       setOverBudgetYes(false);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (open && restore) {
+      setNotes(restore.notes);
+      setAcknowledged(true);
+    }
+  }, [open, restore]);
 
   const isReject = action === 'reject';
   const needsOverBudgetYes = !isReject && !!overBudget;

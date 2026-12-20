@@ -217,6 +217,12 @@ export default function CombinedRecordDialog({ type, id, onClose }: { type: stri
   const editLocked = useEditLock();
   const { openPath, openFile, viewer } = useFileViewer();
   const [action, setAction] = useState<Action | null>(null);
+  // A decision closes its dialog at once; if the server refuses it the dialog comes back with the error and
+  // what was typed (unless another decision was started meanwhile: then a message is shown instead).
+  const actionRef = useRef(action);
+  actionRef.current = action;
+  const [dialogRestore, setDialogRestore] = useState<{ notes: string } | null>(null);
+  const { t: tc } = useTranslation();
   const [actionError, setActionError] = useState('');
   const [overBudget, setOverBudget] = useState<BudgetOverrun | null>(null);
   const [addQuotationOpen, setAddQuotationOpen] = useState(false);
@@ -245,10 +251,17 @@ export default function CombinedRecordDialog({ type, id, onClose }: { type: stri
       const verb = a.action === 'approve' ? 'approve' : 'reject';
       return (await api.post(`${base}/${a.id}/${verb}`, { ...payload, acknowledged: true })).data;
     },
-    onSuccess: (result, { a }) => {
+    onMutate: ({ a, payload }) => {
       setAction(null);
-      setOverBudget(null);
       setActionError('');
+      toast.info(tc('optimistic.saving'));
+      return { a, notes: payload.comments ?? payload.reason ?? '' };
+    },
+    onSuccess: (result, { a }) => {
+      if (actionRef.current === null) {
+        setOverBudget(null);
+        setActionError('');
+      }
       refresh();
       if (a.kind === 'quotation' && a.action === 'approve') {
         toast.success(result?.purchaseOrder ? t('finalizedWithPo', { po: result.purchaseOrder.poNumber }) : t('finalized'));
@@ -258,9 +271,15 @@ export default function CombinedRecordDialog({ type, id, onClose }: { type: stri
         toast.success(a.action === 'approve' ? t('approvedToast') : t('rejectedToast'));
       }
     },
-    onError: (err) => {
-      setOverBudget(budgetOverrunOf(err));
-      setActionError(extractErrorMessage(err));
+    onError: (err, _vars, context) => {
+      if (context && actionRef.current === null) {
+        setOverBudget(budgetOverrunOf(err));
+        setActionError(extractErrorMessage(err));
+        setDialogRestore({ notes: context.notes });
+        setAction(context.a);
+      } else {
+        toast.error(tc('optimistic.notDone', { error: extractErrorMessage(err) }));
+      }
     },
   });
 
@@ -551,8 +570,9 @@ export default function CombinedRecordDialog({ type, id, onClose }: { type: stri
         error={actionError}
         onClearError={() => setActionError('')}
         overBudget={action?.kind === 'po' ? overBudget : null}
-        onClose={() => { setAction(null); setOverBudget(null); setActionError(''); }}
-        onConfirm={(payload) => action && decide.mutate({ a: action, payload })}
+        restore={dialogRestore}
+        onClose={() => { setAction(null); setOverBudget(null); setActionError(''); setDialogRestore(null); }}
+        onConfirm={(payload) => { if (!action) return; setDialogRestore(null); decide.mutate({ a: action, payload }); }}
       />
       {mpr && (
         <AddQuotationDialog

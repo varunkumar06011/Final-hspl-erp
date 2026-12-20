@@ -39,7 +39,8 @@ import api, { extractErrorMessage } from '../config/api';
 import EditAccessGate from '../components/EditAccessGate';
 import { useEditAccess } from '../hooks/useEditAccess';
 import { MprDuplicateAlert, SavedMprDuplicate, useFormMprDuplicates, type MprDuplicateResult } from '../components/MprDuplicateAlert';
-import { patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optimistic';
+import { PENDING, patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optimistic';
+import { useToast } from '../components/ToastProvider';
 import { useAuthStore } from '../stores/authStore';
 import ApprovalStepsDisplay from '../components/ApprovalStepsDisplay';
 import ApprovalActionDialog from '../components/ApprovalActionDialog';
@@ -140,8 +141,39 @@ interface VarianceRow {
   rateVarianceVsQuoted: number;
 }
 
+/** The card shown for a new request from the moment it is sent until the server confirms it. */
+function SavingMprCard({ row, savingLabel, statusLabel }: { row: MPRRow; savingLabel: string; statusLabel: string }) {
+  const items = Array.isArray(row.items) ? row.items : [];
+  return (
+    <Paper
+      {...pendingProps(row)}
+      variant="outlined"
+      sx={{ mb: 1, p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.5, borderColor: 'primary.main', borderStyle: 'dashed' }}
+    >
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <CircularProgress size={14} />
+        <Typography component="span" sx={{ fontWeight: 600 }}>{savingLabel}</Typography>
+        {row.vendor?.name && <Typography component="span" noWrap sx={{ fontSize: '0.9rem' }}>{row.vendor.name}</Typography>}
+        <Typography component="span" variant="caption" color="text.secondary">{formatDate(row.date)}</Typography>
+      </Box>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+        <Chip label={statusLabel} size="small" />
+      </Box>
+      {row.description && <Typography variant="body2">{row.description}</Typography>}
+      {items.length > 0 && (
+        <Typography variant="caption" color="text.secondary" noWrap>
+          {items.slice(0, 2).map((i) => `${i.materialName} × ${i.quantity}${i.unit ? ' ' + i.unit : ''}`).join(', ')}
+          {items.length > 2 ? ` +${items.length - 2}` : ''}
+        </Typography>
+      )}
+    </Paper>
+  );
+}
+
 export default function MaterialPurchaseRequestsPage() {
   const { t } = useTranslation('mpr');
+  const { t: tc } = useTranslation();
+  const toast = useToast();
   const queryClient = useQueryClient();
   // Status changes show on the list at once and are undone if the server refuses.
   const { apply, undo, restore } = useOptimistic();
@@ -155,6 +187,9 @@ export default function MaterialPurchaseRequestsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  // New requests sent and not yet confirmed. Kept here, not in the query cache, because any refetch
+  // (another save, a sync event) would replace the cache and make the request vanish from the screen.
+  const [savingRows, setSavingRows] = useState<MPRRow[]>([]);
   const [editRow, setEditRow] = useState<MPRRow | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -315,6 +350,11 @@ export default function MaterialPurchaseRequestsPage() {
   const varianceItems: VarianceRow[] = varianceData?.items ?? [];
 
   const mprs: MPRRow[] = data?.data ?? [];
+  // Saving cards sit on top of the first page of the list they belong to (no search / status filter in the way).
+  const savingHere = page === 1 && !search && (!statusFilter || statusFilter === MPRStatus.DRAFT)
+    ? savingRows.filter((r) => r.requestType === requestTypeTab)
+    : [];
+  const shownMprs: MPRRow[] = [...savingHere, ...mprs];
 
   // Deep-link from a push notification or global search: ?id=<mprId> scrolls
   // to and briefly highlights the matching card.
@@ -371,6 +411,9 @@ export default function MaterialPurchaseRequestsPage() {
   }
 
   function openCreate() {
+    // The form still holds a request that is being saved; wait until the server has answered
+    // (a refused save reopens it with everything typed).
+    if (createMutation.isPending) { toast.info(tc('optimistic.saving')); return; }
     resetForm();
     setEditRow(null);
     // Default Delivery/Billing address from Settings (Hospital Address →
@@ -382,6 +425,7 @@ export default function MaterialPurchaseRequestsPage() {
   }
 
   function openEdit(row: MPRRow) {
+    if (createMutation.isPending) { toast.info(tc('optimistic.saving')); return; }
     setEditRow(row);
     setRequiredBy(row.requiredBy ? new Date(row.requiredBy).toISOString().slice(0, 10) : '');
     setDepartment(row.department ?? '');
@@ -494,64 +538,118 @@ export default function MaterialPurchaseRequestsPage() {
     setError(message);
     formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }
+  // Everything the request sends is worked out here, when the button is pressed, so the request never reads
+  // the form later (the dialog closes at once and the form may be reset by the next "New MPR").
+  function buildPayload(asDraft?: boolean): Record<string, unknown> {
+    const payload: Record<string, unknown> = {
+      requestType: requestTypeTab,
+      serviceCategory: isServiceTab ? (serviceCategory || undefined) : undefined,
+      servicePeriodStart: isServiceTab ? (servicePeriodStart || undefined) : undefined,
+      servicePeriodEnd: isServiceTab ? (servicePeriodEnd || undefined) : undefined,
+      requiredBy: requiredBy || undefined,
+      department: department || undefined,
+      priority: priority || undefined,
+      description: description || undefined,
+      deliveryAddress: deliveryAddress || undefined,
+      contactPerson: contactPerson || undefined,
+      contactNumber: contactNumber || undefined,
+      // sent as '' when editing so an emptied voucher number is cleared on the server
+      voucherNumber: editRow ? voucherNumber.trim() : voucherNumber.trim() || undefined,
+      billingAddress: billingAddress || undefined,
+      stateCode: stateCode || undefined,
+      requestRaisedById: requestRaisedById || undefined,
+      technicalRequirements: technicalRequirements || undefined,
+      items: (asDraft ? items.filter((i) => i.materialName.trim()) : items).map((i) => ({
+        materialName: i.materialName,
+        materialCode: i.materialCode || undefined,
+        itemId: i.itemId || undefined,
+        specification: i.specification || undefined,
+        quantity: asDraft ? Math.max(Number(i.quantity) || 0, 0) : Number(i.quantity),
+        unit: i.unit || undefined,
+        requiredDate: i.requiredDate || undefined,
+        estimatedRate: Number(i.estimatedRate) > 0 ? Number(i.estimatedRate) : 0,
+        gstRate: Number(i.gstRate) || 0,
+        remarks: i.remarks || undefined,
+      })),
+    };
+    if (vendorMode === 'existing' && selectedVendorId) {
+      payload.vendorId = selectedVendorId;
+    } else if (vendorMode === 'new' && newVendorName.trim()) {
+      payload.newVendor = { name: newVendorName.trim(), phone: newVendorPhone.trim() || undefined, vendorType: newVendorType };
+    }
+    Object.assign(payload, paymentPayload(payment));
+    if (asDraft) {
+      payload.saveAsDraft = true;
+      // Half-typed bank details are left out; the payment type itself is kept.
+      if (paymentErrorKey(payment, true)) {
+        delete payload.accountDetails;
+        delete payload.vendorBankAccountId;
+      }
+    }
+    return payload;
+  }
+
+  /** The name of a vendor already loaded somewhere on screen (best effort, for the "Saving…" row only). */
+  function cachedVendorName(vendorId: string): string | null {
+    for (const [, cached] of queryClient.getQueriesData<unknown>({ queryKey: ['/vendors'] })) {
+      const list = Array.isArray(cached) ? cached : (cached as { data?: unknown } | undefined)?.data;
+      if (!Array.isArray(list)) continue;
+      const hit = (list as { id?: string; name?: string }[]).find((v) => v?.id === vendorId);
+      if (hit?.name) return hit.name;
+    }
+    return null;
+  }
+
+  type CreateVars = { asDraft?: boolean; payload: Record<string, unknown>; editId?: string; pendingRow: Record<string, unknown> | null };
+  function createVars(asDraft?: boolean): CreateVars {
+    const payload = buildPayload(asDraft);
+    const vendorName = vendorMode === 'new' ? newVendorName.trim() || null : selectedVendorId ? cachedVendorName(selectedVendorId) : null;
+    // Only a NEW request gets a "Saving…" card (an edit just dims its own row).
+    const belongsHere = !editRow;
+    const lines = (payload.items as { materialName: string; quantity: number; unit?: string }[]).map((i) => ({ materialName: i.materialName, quantity: i.quantity, unit: i.unit ?? null }));
+    return {
+      asDraft,
+      payload,
+      editId: editRow?.id,
+      pendingRow: belongsHere
+        ? {
+            status: MPRStatus.DRAFT,
+            requestType: requestTypeTab,
+            date: new Date().toISOString(),
+            paymentMethod: (payload.paymentMethod as string | undefined) ?? null,
+            description: (payload.description as string | undefined) ?? null,
+            vendor: vendorName ? { name: vendorName } : null,
+            items: lines,
+          }
+        : null,
+    };
+  }
+
   const createMutation = useMutation({
     // asDraft saves what is there so far: nothing has to be complete until it is submitted.
-    mutationFn: async ({ asDraft }: { asDraft?: boolean }) => {
-      const payload: Record<string, unknown> = {
-        requestType: requestTypeTab,
-        serviceCategory: isServiceTab ? (serviceCategory || undefined) : undefined,
-        servicePeriodStart: isServiceTab ? (servicePeriodStart || undefined) : undefined,
-        servicePeriodEnd: isServiceTab ? (servicePeriodEnd || undefined) : undefined,
-        requiredBy: requiredBy || undefined,
-        department: department || undefined,
-        priority: priority || undefined,
-        description: description || undefined,
-        deliveryAddress: deliveryAddress || undefined,
-        contactPerson: contactPerson || undefined,
-        contactNumber: contactNumber || undefined,
-        // sent as '' when editing so an emptied voucher number is cleared on the server
-        voucherNumber: editRow ? voucherNumber.trim() : voucherNumber.trim() || undefined,
-        billingAddress: billingAddress || undefined,
-        stateCode: stateCode || undefined,
-        requestRaisedById: requestRaisedById || undefined,
-        technicalRequirements: technicalRequirements || undefined,
-        items: (asDraft ? items.filter((i) => i.materialName.trim()) : items).map((i) => ({
-          materialName: i.materialName,
-          materialCode: i.materialCode || undefined,
-          itemId: i.itemId || undefined,
-          specification: i.specification || undefined,
-          quantity: asDraft ? Math.max(Number(i.quantity) || 0, 0) : Number(i.quantity),
-          unit: i.unit || undefined,
-          requiredDate: i.requiredDate || undefined,
-          estimatedRate: Number(i.estimatedRate) > 0 ? Number(i.estimatedRate) : 0,
-          gstRate: Number(i.gstRate) || 0,
-          remarks: i.remarks || undefined,
-        })),
-      };
-      if (vendorMode === 'existing' && selectedVendorId) {
-        payload.vendorId = selectedVendorId;
-      } else if (vendorMode === 'new' && newVendorName.trim()) {
-        payload.newVendor = { name: newVendorName.trim(), phone: newVendorPhone.trim() || undefined, vendorType: newVendorType };
-      }
-      Object.assign(payload, paymentPayload(payment));
-      if (asDraft) {
-        payload.saveAsDraft = true;
-        // Half-typed bank details are left out; the payment type itself is kept.
-        if (paymentErrorKey(payment, true)) {
-          delete payload.accountDetails;
-          delete payload.vendorBankAccountId;
-        }
-      }
-      if (editRow) {
-        const res = await api.put(`/material-purchase-requests/${editRow.id}`, payload);
+    mutationFn: async ({ payload, editId }: CreateVars) => {
+      if (editId) {
+        const res = await api.put(`/material-purchase-requests/${editId}`, payload);
         return res.data;
       }
       const res = await api.post('/material-purchase-requests', payload);
       return res.data;
     },
+    // The dialog closes and the request shows on screen the moment the button is pressed; the save runs behind it.
+    onMutate: async (vars) => {
+      setCreateOpen(false);
+      setError('');
+      let pendingId: string | null = null;
+      if (!vars.editId && vars.pendingRow) {
+        pendingId = `pending-${Date.now()}`;
+        const card = { ...vars.pendingRow, id: pendingId, createdAt: new Date().toISOString(), [PENDING]: true } as unknown as MPRRow;
+        setSavingRows((rows) => [card, ...rows]);
+      }
+      const snapshot = vars.editId ? await apply(['mprs'], patchRow(vars.editId, {})) : undefined;
+      return { snapshot, pendingId };
+    },
     onSuccess: (data: { revision?: { quotationsUpdated: number; pricingPending: boolean; poResubmitted: string[] }; duplicateWarning?: MprDuplicateResult | null } | undefined, options) => {
       if (options.asDraft) setNotice(t('draftSaved'));
-      queryClient.invalidateQueries({ queryKey: ['mprs'] });
       queryClient.invalidateQueries({ queryKey: ['mpr-duplicates'] });
       setSavedDup(data?.duplicateWarning ?? null);
       queryClient.invalidateQueries({ queryKey: ['/vendors'] });
@@ -563,13 +661,24 @@ export default function MaterialPurchaseRequestsPage() {
           ? t('revisionPoResubmitted', { pos: rev.poResubmitted.join(', ') })
           : rev.pricingPending ? t('revisionPricingPending') : t('revisionQuotationsUpdated'));
       }
-      setCreateOpen(false);
       setError('');
       rememberDepartment(department);
       try { localStorage.removeItem(MPR_DRAFT_KEY); } catch { /* ignore */ }
     },
-    onError: (err: unknown) => {
+    // Refused: the screen goes back, and the form comes back with everything typed and the reason on top.
+    onError: (err: unknown, _vars, context) => {
+      restore(context?.snapshot);
+      if (context?.pendingId) setSavingRows((rows) => rows.filter((r) => r.id !== context.pendingId));
+      setCreateOpen(true);
       showFormError(extractErrorMessage(err));
+    },
+    // Either way the server's copy replaces the guess. A "Saving…" card leaves only once the refreshed
+    // list is in, so the request never disappears and then reappears.
+    onSettled: (_data, _err, _vars, context) => {
+      const pendingId = context?.pendingId;
+      void queryClient.invalidateQueries({ queryKey: ['mprs'] }).then(() => {
+        if (pendingId) setSavingRows((rows) => rows.filter((r) => r.id !== pendingId));
+      });
     },
   });
 
@@ -803,7 +912,7 @@ export default function MaterialPurchaseRequestsPage() {
         return;
       }
       setError('');
-      createMutation.mutate({ asDraft: true });
+      createMutation.mutate(createVars(true));
       return;
     }
     if (items.some((i) => !i.materialName.trim() || !Number.isFinite(Number(i.quantity)) || Number(i.quantity) <= 0)) {
@@ -822,8 +931,8 @@ export default function MaterialPurchaseRequestsPage() {
       return;
     }
     setError('');
-    if (editRow) createMutation.mutate({});
-    else review(() => createMutation.mutate({}));
+    if (editRow) createMutation.mutate(createVars(false));
+    else review(() => createMutation.mutate(createVars(false)));
   }
 
   // Payment type of an existing request: anyone until a PO is approved, admins after.
@@ -864,7 +973,14 @@ export default function MaterialPurchaseRequestsPage() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 1 }}>
         <Typography variant="h5" fontWeight={700}>{isServiceTab ? t('titleService') : t('titleMaterial')}</Typography>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>{isServiceTab ? t('newService') : t('newMpr')}</Button>
+        <Button
+          variant="contained"
+          startIcon={createMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <AddIcon />}
+          onClick={openCreate}
+          disabled={createMutation.isPending}
+        >
+          {createMutation.isPending ? tc('optimistic.saving') : isServiceTab ? t('newService') : t('newMpr')}
+        </Button>
       </Box>
 
       <Tabs
@@ -907,7 +1023,7 @@ export default function MaterialPurchaseRequestsPage() {
 
       {isLoading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress size={32} /></Box>
-      ) : mprs.length === 0 ? (
+      ) : shownMprs.length === 0 ? (
         <Paper sx={{ p: 4, textAlign: 'center' }}>
           <Typography variant="body2" color="text.secondary">
             {isServiceTab ? t('emptyService') : t('emptyMaterial')}
@@ -915,7 +1031,11 @@ export default function MaterialPurchaseRequestsPage() {
         </Paper>
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          {mprs.map((row) => {
+          {shownMprs.map((row) => {
+            // A request just sent and not yet confirmed: a small card, never the full row (it has no server data yet).
+            if ((row as unknown as Record<string, unknown>)[PENDING] && String(row.id).startsWith('pending-')) {
+              return <SavingMprCard key={row.id} row={row} savingLabel={tc('optimistic.saving')} statusLabel={t(`status.${row.status}`, enumLabel(row.status))} />;
+            }
             const pendingStep = canApprove(row);
             const isNonVendor = row.vendor?.vendorType === 'NON_VENDOR';
             return (
