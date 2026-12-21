@@ -71,6 +71,9 @@ import CommentsButton from '../components/CommentsButton';
 
 import { useTranslation } from 'react-i18next';
 import { useCreateReview } from '../components/CreateReview';
+import { SavingCard } from '../components/SavingCard';
+import { useToast } from '../components/ToastProvider';
+import { useSavingCards, type SavingCardData } from '../utils/savingCards';
 interface Ledger {
   id: string;
   name: string;
@@ -182,6 +185,10 @@ const VOUCHER_TYPE_COLORS: Record<string, 'success' | 'error' | 'info' | 'warnin
 export default function VouchersPage() {
   const { t: tr } = useTranslation('vouchers2');
   const { t: tv } = useTranslation('vendors');
+  const { t: tc } = useTranslation();
+  const toast = useToast();
+  // Vouchers sent and not yet confirmed (page state, not the query cache: a refetch would make them vanish).
+  const saving = useSavingCards();
   const user = useAuthStore((s) => s.user);
   const canReverseVoucher = !!user && hasPermission(user.role as UserRole, Permission.REVERSE_VOUCHER, user.extraPermissions);
   const [page, setPage] = useState(0);
@@ -344,26 +351,40 @@ export default function VouchersPage() {
   }, []);
 
   const review = useCreateReview();
+  // Everything the save needs is captured when the person confirms (the form closes at once and may be
+  // changed later), so neither the request nor its success handler reads the form afterwards.
+  type CreateVoucherVars = {
+    payload: Record<string, unknown>;
+    proofFile: File | null;
+    linked: typeof linkedPaymentRequest;
+    card: Omit<SavingCardData, 'id'>;
+  };
   const createMutation = useMutation({
-    mutationFn: async (payload: Record<string, unknown>) => {
+    mutationFn: async ({ payload }: CreateVoucherVars) => {
       const response = await api.post('/vouchers', payload);
       return response.data;
     },
-    onSuccess: async (data) => {
+    // The dialog closes and a "Saving…" card shows at once; the posting runs behind it.
+    onMutate: ({ card }) => {
+      setCreateOpen(false);
+      setError('');
+      return { pendingId: saving.add(card) };
+    },
+    onSuccess: async (data, { proofFile, linked }) => {
       // Voucher was created from a payment request — the request is now PAID.
       // Return to the Payments page so the updated status is visible.
       const finishLinked = () => {
-        if (!linkedPaymentRequest) return;
+        if (!linked) return;
         queryClient.invalidateQueries({ queryKey: ['/payments'] });
         setLinkedPaymentRequest(null);
         // The request is now PAID: the Payments page opens the "send confirmation" window for it.
-        navigate('/payments', { state: { justPaid: [linkedPaymentRequest.id] } });
+        navigate('/payments', { state: { justPaid: [linked.id] } });
       };
       // Upload proof attachment if one was selected (non-blocking — voucher is already saved)
-      if (pendingProofFile && data.voucherId) {
+      if (proofFile && data.voucherId) {
         try {
           const formData = new FormData();
-          formData.append('file', pendingProofFile);
+          formData.append('file', proofFile);
           formData.append('entityType', 'VOUCHER');
           formData.append('entityId', data.voucherId);
           formData.append('description', 'Proof attachment for voucher');
@@ -394,7 +415,15 @@ export default function VouchersPage() {
       setTimeout(() => setSuccessMsg(''), 4000);
       finishLinked();
     },
-    onError: (err: unknown) => setError(extractErrorMessage(err)),
+    // Refused: the dialog comes back with everything typed and the reason on top; nothing was posted.
+    onError: (err: unknown, _vars, context) => {
+      saving.remove(context?.pendingId);
+      setCreateOpen(true);
+      setError(extractErrorMessage(err));
+    },
+    onSettled: (_data, _err, _vars, context) => {
+      saving.removeAfter(context?.pendingId, queryClient.invalidateQueries({ queryKey: ['/vouchers'] }));
+    },
   });
 
   const updateMutation = useMutation({
@@ -513,6 +542,8 @@ export default function VouchersPage() {
   };
 
   const openCreate = (type: VoucherType) => {
+    // The form still holds a voucher that is being saved; a refused save reopens it with everything typed.
+    if (createMutation.isPending) { toast.info(tc('optimistic.saving')); return; }
     setSelectedVoucherType(type);
     setEditingVoucherId(null);
     resetForm();
@@ -545,6 +576,8 @@ export default function VouchersPage() {
 
   // Duplicate a voucher — opens create dialog pre-filled with the voucher's data
   const duplicateVoucher = (voucher: Voucher) => {
+    // The form still holds a voucher that is being saved; a refused save reopens it with everything typed.
+    if (createMutation.isPending) { toast.info(tc('optimistic.saving')); return; }
     setEditingVoucherId(null);
     setSelectedVoucherType(voucher.voucherType as VoucherType);
     setPayee(NO_PAYEE);
@@ -597,6 +630,8 @@ export default function VouchersPage() {
 
   // Edit a posted voucher — opens create dialog pre-filled with the voucher's data, keeping ledger IDs
   const editVoucher = (voucher: Voucher) => {
+    // The form still holds a voucher that is being saved; a refused save reopens it with everything typed.
+    if (createMutation.isPending) { toast.info(tc('optimistic.saving')); return; }
     setEditingVoucherId(voucher.id);
     setEditingVoucherOpenedAt((voucher as { updatedAt?: string }).updatedAt);
     setSelectedVoucherType(voucher.voucherType as VoucherType);
@@ -751,7 +786,19 @@ export default function VouchersPage() {
     if (editingVoucherId) {
       updateMutation.mutate({ id: editingVoucherId, data: { ...payload, jvNumber: voucherNumberSuffix }, openedAt: editingVoucherOpenedAt });
     } else {
-      review(() => createMutation.mutate(payload));
+      const entries = (payload.entries as { debit?: number }[] | undefined) ?? [];
+      const amount = entries.reduce((sum, e) => sum + (Number(e.debit) || 0), 0);
+      const vars: CreateVoucherVars = {
+        payload,
+        proofFile: pendingProofFile,
+        linked: linkedPaymentRequest,
+        card: {
+          heading: tr(`vt_${selectedVoucherType}`),
+          chips: voucherDate ? [formatDate(voucherDate)] : [],
+          lines: [String(payload.description ?? ''), formatCurrency(amount)],
+        },
+      };
+      review(() => createMutation.mutate(vars));
     }
   };
 
@@ -915,6 +962,7 @@ export default function VouchersPage() {
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {successMsg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccessMsg('')}>{successMsg}</Alert>}
+      {saving.cards.map((card) => <SavingCard key={card.id} card={card} />)}
 
       {/* Voucher type cards — Tally-style quick entry buttons */}
       <Box sx={{ mb: 3 }}>
@@ -926,6 +974,7 @@ export default function VouchersPage() {
               variant="outlined"
               startIcon={vt.icon}
               onClick={() => openCreate(vt.value)}
+              disabled={createMutation.isPending}
               sx={{ borderColor: `${vt.color}.main`, color: `${vt.color}.main` }}
             >
               {tr(`vt_${vt.value}`)}
