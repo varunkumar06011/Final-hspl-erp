@@ -99,7 +99,7 @@ export function ringUntilStopped(maxMs = 30_000): () => void {
     if (stopped) return;
     void ring();
     try {
-      navigator.vibrate?.([300, 150, 300]);
+      if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.([300, 150, 300]);
     } catch {
       /* not supported */
     }
