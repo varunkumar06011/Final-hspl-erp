@@ -257,7 +257,7 @@ export default function AllPendingPage() {
     () => [
       { id: 'sno', label: t('sno'), width: 56 },
       { id: 'number', label: t('reference'), width: 160, sort: 'number', filter: 'number' },
-      { id: 'module', label: t('module'), width: 150, sort: 'module', filter: 'module' },
+      { id: 'module', label: t('module'), width: 150, sort: 'module' },
       { id: 'description', label: t('description'), width: 240, sort: 'description', filter: 'description' },
       { id: 'vendor', label: t('vendor'), width: 160, sort: 'vendor', filter: 'vendor' },
       { id: 'amount', label: t('amount'), width: 120, sort: 'amount', align: 'right' },
