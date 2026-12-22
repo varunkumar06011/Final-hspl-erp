@@ -86,6 +86,41 @@
       "REQUEST_PAYMENT": "Raise payment",
       "ADD_INVOICE": "Add invoice / pay",
       "CREATE_SITE_PO": "Create reimbursement PO"
-    }
+    },
+    "pendingOn": "Pending On",
+    "requestedBy": "Requested By",
+    "requestedDate": "Requested Date",
+    "pendingSince": "Pending Since",
+    "pendingDays": "Pending Days",
+    "sno": "S.No",
+    "reminder": "Send Reminder",
+    "lastReminder": "Last reminder {{time}}",
+    "unassigned": "Unassigned",
+    "pendingType": "Pending Type",
+    "type": {
+      "APPROVAL": "Approval",
+      "PAYMENT": "Payment"
+    },
+    "statusLabel": {
+      "PENDING_APPROVAL": "Pending Approval",
+      "APPROVED_UNPAID": "Approved but Unpaid",
+      "PARTIALLY_PAID": "Partially Paid"
+    },
+    "dateFrom": "Requested from",
+    "dateTo": "Requested to",
+    "daysAny": "Any duration",
+    "daysMin": "{{n}}+ days",
+    "searchAll": "Search all columns…",
+    "clearAll": "Clear all filters",
+    "all": "All",
+    "filter": "Filter",
+    "summary": "{{count}} pending · {{approvals}} approvals · {{payments}} payments",
+    "totalAmount": "Total amount",
+    "toBePaid": "To be paid",
+    "rowsPerPage": "Rows",
+    "noRows": "No pending records.",
+    "noMatchRows": "No pending records match these filters.",
+    "refresh": "Refresh",
+    "dash": "—"
   }
 }

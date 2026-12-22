@@ -63,7 +63,7 @@ export interface ReminderSender {
   extraPermissions?: string[];
 }
 
-interface Candidate {
+export interface Candidate {
   id: string;
   name: string;
   role: string;
@@ -83,17 +83,17 @@ interface Target {
 }
 
 interface Step { approverRole: string; approverUserId: string | null; status: string }
-interface Workflow { approvalPolicy: string | null; steps: Step[] }
+export interface Workflow { approvalPolicy: string | null; steps: Step[] }
 
-const MODULE_SWITCH: Partial<Record<PendingModule, string>> = {
+export const MODULE_SWITCH: Partial<Record<PendingModule, string>> = {
   MPR: 'mpr', SITE_BILL: 'siteBills', QUOTATION: 'quotations', PO: 'purchaseOrders', INVOICE: 'invoices',
   PAYMENT: 'payments', VOUCHER: 'vouchers', BUDGET_REVISION: 'budgetHeads',
 };
 
-const own = (u: Candidate) => u.extraPermissions.filter((p) => p !== '*');
+export const own = (u: Candidate) => u.extraPermissions.filter((p) => p !== '*');
 
 /** People holding a step that is open for them now, following the same rules as the approval itself. */
-function approversOf(wf: Workflow | null): (users: Candidate[]) => Candidate[] {
+export function approversOf(wf: Workflow | null): (users: Candidate[]) => Candidate[] {
   return (users) => {
     if (!wf) return [];
     const decided = new Set(wf.steps.filter((s) => s.approverUserId && s.status !== 'PENDING').map((s) => s.approverUserId));
@@ -110,14 +110,14 @@ function approversOf(wf: Workflow | null): (users: Candidate[]) => Candidate[] {
   };
 }
 
-const finalizers = (users: Candidate[]) =>
+export const finalizers = (users: Candidate[]) =>
   users.filter((u) => (QUOTATION_FINALIZER_ROLES as readonly string[]).includes(u.role));
-const adminFinance = (users: Candidate[]) =>
+export const adminFinance = (users: Candidate[]) =>
   users.filter((u) => isAdminRole(u.role) && hasPermission(u.role, Permission.VIEW_FINANCIALS, own(u)));
-const accountants = (users: Candidate[]) =>
+export const accountants = (users: Candidate[]) =>
   users.filter((u) => u.role === UserRole.ACCOUNTANT || own(u).includes(Permission.CREATE_PAYMENT));
 /** Fallback for a payment request without a workflow: holders of a payment approval step. */
-const paymentApprovers = (users: Candidate[]) =>
+export const paymentApprovers = (users: Candidate[]) =>
   users.filter(
     (u) =>
       hasPermission(u.role, Permission.APPROVE_PAYMENT_STEP_1, own(u)) ||
@@ -132,7 +132,7 @@ async function workflowOf(projectId: string, entityId: string): Promise<Workflow
   return wf ?? null;
 }
 
-const hasOpenStep = (wf: Workflow | null) => !!wf && wf.steps.some((s) => s.status === 'PENDING');
+export const hasOpenStep = (wf: Workflow | null) => !!wf && wf.steps.some((s) => s.status === 'PENDING');
 
 /** The pending approval for one record, or null when nothing is waiting any more. */
 async function approvalTarget(projectId: string, module: PendingModule, id: string): Promise<Target | null> {
