@@ -12,7 +12,7 @@ import { PO_SIGNING_ROLES, signatureBuffer } from './signature.service';
  * (the PO record itself is untouched). Keyed by PO number.
  */
 const INTERNAL_PDF_OVERRIDES: Record<string, { billToName: string; vendorName: string }> = {
-  'VGH-PO108': { billToName: 'Vgrand Infra', vendorName: 'Vgrand Infra' },
+  'VGH-PO263': { billToName: 'Vgrand Infra', vendorName: 'Vgrand Infra' },
 };
 
 export async function streamPurchaseOrderPdf(res: NodeJS.WritableStream, po: any) {
