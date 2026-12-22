@@ -49,17 +49,6 @@ export interface PendingEntry {
   action: PendingActionCode;
   path: string;
   since: string;
-  /** Internal facts for the All Pending table; stripped before the entry is sent by `getUniversalPending`. */
-  meta?: PendingMeta;
-}
-
-export interface PendingMeta {
-  /** User id who raised the record. */
-  createdBy: string | null;
-  /** When the current stage began (last approval step decided, else the record's creation). */
-  stageSince: string | null;
-  /** Approval steps, when the record is waiting on an approval workflow. */
-  workflow?: { approvalPolicy: string | null; steps: { approverRole: string; approverUserId: string | null; status: string }[] } | null;
 }
 
 export interface UniversalPending {
@@ -89,13 +78,6 @@ const OPEN_REQUEST: string[] = [PaymentStatus.PENDING, PaymentStatus.APPROVED, P
 const PAYABLE_PO: string[] = [POStatus.APPROVED, POStatus.PARTIALLY_DELIVERED, POStatus.DELIVERED];
 const BATCH = 10;
 
-type StepTimes = { steps?: { decidedAt?: Date | null }[] } | null | undefined;
-/** The current stage began when the last approval step was decided; before any decision, when the record was created. */
-function stageSince(wf: StepTimes, created: Date): string {
-  const times = (wf?.steps ?? []).map((s) => s.decidedAt?.getTime() ?? 0);
-  return new Date(Math.max(created.getTime(), ...times)).toISOString();
-}
-
 const paise = (n: unknown) => Math.round(Number(n ?? 0) * 100);
 const text = (...values: (string | null | undefined)[]): string | null =>
   values.map((v) => (v ?? '').trim()).find(Boolean) ?? null;
@@ -122,7 +104,7 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
     prisma.materialPurchaseRequest.findMany({
       where: { ...where, status: { in: [MPRStatus.SUBMITTED, MPRStatus.APPROVED] } },
       select: {
-        id: true, mprNumber: true, status: true, isSiteBill: true, description: true, estimatedTotal: true, createdAt: true, createdBy: true,
+        id: true, mprNumber: true, status: true, isSiteBill: true, description: true, estimatedTotal: true, createdAt: true,
         vendor: { select: { name: true } }, items: LINES, approvalWorkflow: WORKFLOW,
       },
     }),
@@ -130,7 +112,7 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
       ? prisma.quotation.findMany({
           where: { ...where, status: { in: [QuotationStatus.SUBMITTED, QuotationStatus.UNDER_REVIEW] } },
           select: {
-            id: true, quotationNumber: true, status: true, grandTotal: true, notes: true, createdAt: true, createdBy: true,
+            id: true, quotationNumber: true, status: true, grandTotal: true, notes: true, createdAt: true,
             vendor: { select: { name: true } }, items: LINES, mpr: { select: { description: true } },
           },
         })
@@ -139,7 +121,7 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
       ? prisma.purchaseOrder.findMany({
           where: { ...where, status: POStatus.PENDING_APPROVAL },
           select: {
-            id: true, poNumber: true, status: true, grandTotal: true, notes: true, createdAt: true, createdBy: true,
+            id: true, poNumber: true, status: true, grandTotal: true, notes: true, createdAt: true,
             vendor: { select: { name: true } }, items: LINES, mpr: { select: { description: true } }, approvalWorkflow: WORKFLOW,
           },
         })
@@ -148,7 +130,7 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
       ? prisma.vendorInvoice.findMany({
           where: { ...where, verificationStatus: InvoiceVerificationStatus.PENDING },
           select: {
-            id: true, invoiceCode: true, verificationStatus: true, totalAmount: true, notes: true, createdAt: true, createdBy: true,
+            id: true, invoiceCode: true, verificationStatus: true, totalAmount: true, notes: true, createdAt: true,
             vendor: { select: { name: true } }, approvalWorkflow: WORKFLOW,
             purchaseOrder: { select: { poNumber: true, mpr: { select: { description: true } } } },
           },
@@ -157,19 +139,19 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
     finance && moduleOn(viewer, 'payments')
       ? prisma.paymentRequest.findMany({
           where: { ...where, status: PaymentStatus.PENDING },
-          select: { id: true, paymentCode: true, status: true, amount: true, description: true, createdAt: true, createdBy: true, vendor: { select: { name: true } } },
+          select: { id: true, paymentCode: true, status: true, amount: true, description: true, createdAt: true, vendor: { select: { name: true } } },
         })
       : none,
     may(viewer, Permission.MANAGE_FINANCE) && moduleOn(viewer, 'vouchers')
       ? prisma.journalVoucher.findMany({
           where: { ...where, status: 'PENDING_APPROVAL' },
-          select: { id: true, jvNumber: true, status: true, description: true, totalDebit: true, createdAt: true, createdBy: true, approvalWorkflow: WORKFLOW },
+          select: { id: true, jvNumber: true, status: true, description: true, totalDebit: true, createdAt: true, approvalWorkflow: WORKFLOW },
         })
       : none,
     finance && isAdminRole(viewer.role) && moduleOn(viewer, 'budgetHeads')
       ? prisma.budgetRevision.findMany({
           where: { projectId, status: 'PENDING' },
-          select: { id: true, budgetHeadId: true, status: true, reason: true, newAllocated: true, requestedAt: true, requestedBy: true, budgetHead: { select: { particulars: true } } },
+          select: { id: true, budgetHeadId: true, status: true, reason: true, newAllocated: true, requestedAt: true, budgetHead: { select: { particulars: true } } },
         })
       : none,
   ]);
@@ -185,7 +167,6 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
       description: text(r.description, summarizeLines(r.items)), vendor: r.vendor?.name ?? null,
       amount: amount(r.estimatedTotal), status: r.status, action: 'APPROVE',
       path: r.isSiteBill ? '/site-bills' : `/material-purchase-requests?id=${r.id}`, since: r.createdAt.toISOString(),
-      meta: { createdBy: r.createdBy, stageSince: stageSince(r.approvalWorkflow, r.createdAt), workflow: r.approvalWorkflow },
     });
   }
   for (const q of quotations) {
@@ -194,7 +175,6 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
       description: text(q.mpr?.description, q.notes, summarizeLines(q.items)), vendor: q.vendor?.name ?? null,
       amount: amount(q.grandTotal), status: q.status, action: 'FINALIZE',
       path: `/quotations?id=${q.id}`, since: q.createdAt.toISOString(),
-      meta: { createdBy: q.createdBy, stageSince: q.createdAt.toISOString() },
     });
   }
   for (const p of pos) {
@@ -204,7 +184,6 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
       description: text(p.mpr?.description, p.notes, summarizeLines(p.items)), vendor: p.vendor?.name ?? null,
       amount: amount(p.grandTotal), status: p.status, action: 'APPROVE',
       path: `/pos?id=${p.id}`, since: p.createdAt.toISOString(),
-      meta: { createdBy: p.createdBy, stageSince: stageSince(p.approvalWorkflow, p.createdAt), workflow: p.approvalWorkflow },
     });
   }
   for (const i of invoices) {
@@ -214,14 +193,12 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
       description: text(i.purchaseOrder?.mpr?.description, i.notes, i.purchaseOrder?.poNumber), vendor: i.vendor?.name ?? null,
       amount: amount(i.totalAmount), status: i.verificationStatus, action: 'APPROVE',
       path: `/invoices?id=${i.id}`, since: i.createdAt.toISOString(),
-      meta: { createdBy: i.createdBy, stageSince: stageSince(i.approvalWorkflow, i.createdAt), workflow: i.approvalWorkflow },
     });
   }
   for (const r of requests) {
     out.push({
       module: 'PAYMENT', id: r.id, number: r.paymentCode, description: text(r.description), vendor: r.vendor?.name ?? null,
       amount: amount(r.amount), status: r.status, action: 'REVIEW', path: `/payments?id=${r.id}`, since: r.createdAt.toISOString(),
-      meta: { createdBy: r.createdBy, stageSince: r.createdAt.toISOString() },
     });
   }
   for (const v of vouchers) {
@@ -230,7 +207,6 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
     out.push({
       module: 'VOUCHER', id: v.id, number: v.jvNumber, description: text(v.description), vendor: null,
       amount: amount(v.totalDebit), status: v.status, action: 'APPROVE', path: `/vouchers?id=${v.id}`, since: v.createdAt.toISOString(),
-      meta: { createdBy: v.createdBy, stageSince: stageSince(v.approvalWorkflow, v.createdAt), workflow: v.approvalWorkflow },
     });
   }
   for (const r of revisions) {
@@ -238,7 +214,6 @@ async function approvals(projectId: string, viewer: UniversalViewer): Promise<Pe
       module: 'BUDGET_REVISION', id: r.id, number: r.budgetHead.particulars, description: text(r.reason), vendor: null,
       amount: r.newAllocated == null ? null : Number(r.newAllocated), status: r.status, action: 'APPROVE',
       path: `/budget-heads?id=${r.budgetHeadId}`, since: r.requestedAt.toISOString(),
-      meta: { createdBy: r.requestedBy, stageSince: r.requestedAt.toISOString() },
     });
   }
   return out;
@@ -254,31 +229,30 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
     prisma.paymentRequest.findMany({
       where,
       select: {
-        id: true, paymentCode: true, type: true, status: true, amount: true, description: true, createdAt: true, createdBy: true, poId: true, invoiceId: true,
+        id: true, paymentCode: true, type: true, status: true, amount: true, description: true, createdAt: true, poId: true, invoiceId: true,
         vendor: { select: { name: true } }, payments: { select: { amount: true, status: true } },
       },
     }),
     prisma.purchaseOrder.findMany({
       where: { ...where, status: { in: PAYABLE_PO } },
       select: {
-        id: true, poNumber: true, status: true, paymentType: true, grandTotal: true, totalDeductions: true, notes: true, createdAt: true, createdBy: true,
+        id: true, poNumber: true, status: true, paymentType: true, grandTotal: true, totalDeductions: true, notes: true, createdAt: true,
         parentPoId: true, regenerationNumber: true,
         vendor: { select: { name: true } }, items: LINES, mpr: { select: { description: true } },
-        approvalWorkflow: { select: { steps: { select: { decidedAt: true } } } },
       },
     }),
     prisma.vendorInvoice.findMany({
       where: { ...where, verificationStatus: { not: InvoiceVerificationStatus.REJECTED }, paymentStatus: { notIn: DEAD } },
       orderBy: { date: 'asc' },
       select: {
-        id: true, invoiceCode: true, poId: true, paymentStatus: true, verificationStatus: true, advancePaid: true, notes: true, createdAt: true, createdBy: true,
-        vendor: { select: { name: true } }, approvalWorkflow: { select: { status: true, steps: { select: { decidedAt: true } } } },
+        id: true, invoiceCode: true, poId: true, paymentStatus: true, verificationStatus: true, advancePaid: true, notes: true, createdAt: true,
+        vendor: { select: { name: true } }, approvalWorkflow: { select: { status: true } },
         purchaseOrder: { select: { poNumber: true, mpr: { select: { description: true } } } },
       },
     }),
     prisma.materialPurchaseRequest.findMany({
       where: { ...where, isSiteBill: true, status: MPRStatus.APPROVED, sitePoId: null },
-      select: { id: true, mprNumber: true, status: true, description: true, billShopName: true, estimatedTotal: true, createdAt: true, createdBy: true },
+      select: { id: true, mprNumber: true, status: true, description: true, billShopName: true, estimatedTotal: true, createdAt: true },
     }),
     // Bills settled straight from the voucher screen, with no payment request behind them.
     prisma.billSettlement.findMany({
@@ -348,7 +322,6 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
       out.push({
         module: 'PAYMENT', id: r.id, number: r.paymentCode, description: text(r.description), vendor: r.vendor?.name ?? null,
         amount: rupees(left), status: r.status, action: 'RECORD_PAYMENT', path: `/payments?id=${r.id}`, since: r.createdAt.toISOString(),
-        meta: { createdBy: r.createdBy ?? null, stageSince: r.createdAt.toISOString() },
       });
     }
   }
@@ -393,7 +366,6 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
       description: text(i.purchaseOrder?.mpr?.description, i.notes, i.purchaseOrder?.poNumber), vendor: i.vendor?.name ?? null,
       amount: rupees(left), status: part ? PaymentStatus.PARTIALLY_PAID : 'UNPAID', action: 'REQUEST_PAYMENT',
       path: `/invoices?id=${i.id}`, since: i.createdAt.toISOString(),
-      meta: { createdBy: i.createdBy ?? null, stageSince: stageSince(i.approvalWorkflow, i.createdAt) },
     });
   }
 
@@ -409,7 +381,6 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
         amount: rupees(left), status: part ? PaymentStatus.PARTIALLY_PAID : 'UNPAID',
         action: p.paymentType === POPaymentType.AFTER_DELIVERY ? 'ADD_INVOICE' : 'REQUEST_PAYMENT',
         path: `/pos?id=${p.id}`, since: p.createdAt.toISOString(),
-        meta: { createdBy: p.createdBy ?? null, stageSince: stageSince(p.approvalWorkflow, p.createdAt) },
       });
     }
   }
@@ -421,7 +392,6 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
         module: 'SITE_BILL', id: r.id, number: r.mprNumber, description: text(r.description), vendor: r.billShopName,
         amount: Number(r.estimatedTotal) || null, status: 'UNPAID', action: 'CREATE_SITE_PO', path: '/site-bills',
         since: r.createdAt.toISOString(),
-        meta: { createdBy: r.createdBy ?? null, stageSince: r.createdAt.toISOString() },
       });
     }
   }
@@ -431,15 +401,7 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
 
 const byOldest = (a: PendingEntry, b: PendingEntry) => a.since.localeCompare(b.since);
 
-/** Both lists with their internal `meta` (used by the All Pending table). */
-export async function collectPending(projectId: string, viewer: UniversalViewer): Promise<UniversalPending> {
+export async function getUniversalPending(projectId: string, viewer: UniversalViewer): Promise<UniversalPending> {
   const [a, p] = await Promise.all([approvals(projectId, viewer), payments(projectId, viewer)]);
   return { approvals: a.sort(byOldest), payments: p.sort(byOldest) };
-}
-
-const plain = ({ meta: _meta, ...entry }: PendingEntry): PendingEntry => entry;
-
-export async function getUniversalPending(projectId: string, viewer: UniversalViewer): Promise<UniversalPending> {
-  const all = await collectPending(projectId, viewer);
-  return { approvals: all.approvals.map(plain), payments: all.payments.map(plain) };
 }

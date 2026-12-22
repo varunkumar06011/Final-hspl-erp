@@ -35,8 +35,8 @@ export const REMINDER_MODULES: ReminderModule[] = ['MPR', 'PO', 'PAYMENT'];
 export type ReminderKind = 'APPROVAL' | 'PAYMENT';
 type ReminderAction = 'APPROVE' | 'RECORD_PAYMENT';
 
-const STAGE_OF: Record<ReminderModule, PendingStage> = { MPR: 'REQUEST_APPROVAL', PO: 'PO_APPROVAL', PAYMENT: 'PAYMENT' };
-const REMINDER_SWITCH: Record<ReminderModule, string> = { MPR: 'mpr', PO: 'purchaseOrders', PAYMENT: 'payments' };
+export const STAGE_OF: Record<ReminderModule, PendingStage> = { MPR: 'REQUEST_APPROVAL', PO: 'PO_APPROVAL', PAYMENT: 'PAYMENT' };
+export const REMINDER_SWITCH: Record<ReminderModule, string> = { MPR: 'mpr', PO: 'purchaseOrders', PAYMENT: 'payments' };
 
 export type ReminderErrorCode = 'NOT_FOUND' | 'NOT_PENDING' | 'FORBIDDEN' | 'NO_RECIPIENT' | 'SELF_RESPONSIBLE' | 'COOLDOWN';
 
@@ -89,7 +89,6 @@ interface Target {
 interface Step { approverRole: string; approverUserId: string | null; status: string }
 export interface Workflow { approvalPolicy: string | null; steps: Step[] }
 
-// Used by the Universal Pending tab's "Pending On" column (all-pending.service.ts) as well.
 export const MODULE_SWITCH: Partial<Record<PendingModule, string>> = {
   MPR: 'mpr', SITE_BILL: 'siteBills', QUOTATION: 'quotations', PO: 'purchaseOrders', INVOICE: 'invoices',
   PAYMENT: 'payments', VOUCHER: 'vouchers', BUDGET_REVISION: 'budgetHeads',

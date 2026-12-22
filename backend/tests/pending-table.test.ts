@@ -1,0 +1,98 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const db = vi.hoisted(() => ({
+  materialPurchaseRequest: { findMany: vi.fn() },
+  purchaseOrder: { findMany: vi.fn() },
+  paymentRequest: { findMany: vi.fn() },
+  approvalWorkflow: { findMany: vi.fn() },
+  user: { findMany: vi.fn() },
+}));
+vi.mock('../src/config/prisma', () => ({ prisma: db }));
+const pending = vi.hoisted(() => ({ getPending: vi.fn() }));
+vi.mock('../src/services/pending.service', async (orig) => ({ ...(await orig<typeof import('../src/services/pending.service')>()), getPending: pending.getPending }));
+
+import { getPendingTable } from '../src/services/pending-table.service';
+
+const U = (id: string, name: string, role: string) => ({ id, name, role, extraPermissions: [], moduleAccess: null });
+const users = [U('u1', 'Nagarjuna', 'PROJECT_HEAD'), U('u2', 'Ashok', 'HEAD_OF_CONSTRUCTION'), U('u3', 'Kaushal', 'ADMIN'), U('u4', 'Meena', 'ACCOUNTANT'), U('u5', 'Ravi', 'SUPERVISOR')];
+const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+const item = (stage: string, id: string, number: string, party: string | null, amount: number | null, ago: number) =>
+  ({ stage, id, number, party, summary: `${number} items`, amount, waitingOn: [], since: day(ago), path: `/x/${id}` });
+const viewer = { role: 'ADMIN', extraPermissions: ['*'] };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  pending.getPending.mockResolvedValue([
+    item('PO_APPROVAL', 'po1', 'VGH-PO001', 'Sri Lakshmi Steels', 100000, 14),
+    item('PO_APPROVAL', 'po2', 'VGH-PO002', 'Balaji Cements', 50000, 6),
+    item('REQUEST_APPROVAL', 'm1', 'VGH-MPR001', null, 20000, 11),
+    item('PAYMENT', 'pay1', 'VGH-PAY001', 'Sri Lakshmi Steels', 70000, 3),
+  ]);
+  db.materialPurchaseRequest.findMany.mockResolvedValue([{ id: 'm1', createdAt: new Date(day(12)), createdBy: 'u5' }]);
+  db.purchaseOrder.findMany.mockResolvedValue([
+    { id: 'po1', createdAt: new Date(day(15)), createdBy: 'u5' },
+    { id: 'po2', createdAt: new Date(day(7)), createdBy: 'u4' },
+  ]);
+  db.paymentRequest.findMany.mockResolvedValue([{ id: 'pay1', createdAt: new Date(day(4)), createdBy: 'u4' }]);
+  db.approvalWorkflow.findMany.mockResolvedValue([
+    { entityId: 'po1', approvalPolicy: null, steps: [{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }] },
+    { entityId: 'po2', approvalPolicy: null, steps: [{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }, { approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }] },
+    { entityId: 'm1', approvalPolicy: null, steps: [{ approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }] },
+  ]);
+  db.user.findMany.mockResolvedValue(users);
+});
+
+describe('getPendingTable', () => {
+  it('names the people each record is pending on, longest pending first', async () => {
+    const r = await getPendingTable('p1', viewer, {});
+    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001', 'VGH-MPR001', 'VGH-PO002', 'VGH-PAY001']);
+    const by = Object.fromEntries(r.rows.map((x) => [x.number, x]));
+    expect(by['VGH-PO001'].pendingOn).toEqual(['Nagarjuna']);
+    expect(by['VGH-PO002'].pendingOn).toEqual(['Ashok']);
+    expect(by['VGH-PAY001'].pendingOn).toEqual(['Meena']);
+    expect(by['VGH-PO001'].requestedBy).toBe('Ravi');
+    expect(by['VGH-PAY001']).toMatchObject({ status: 'APPROVED_UNPAID', pendingType: 'PAYMENT', module: 'PAYMENT' });
+    expect(by['VGH-PO001']).toMatchObject({ status: 'PENDING_APPROVAL', pendingType: 'APPROVAL', pendingDays: 14 });
+  });
+
+  it('Pending On shows only that person\'s records, with their count and amount once', async () => {
+    const r = await getPendingTable('p1', viewer, { pendingOn: ['Nagarjuna'] });
+    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
+    expect(r.summary).toMatchObject({ count: 1, totalAmount: 100000, approvalCount: 1, paymentCount: 0 });
+  });
+
+  it('combines filters, search, sort, paging and clears to everything', async () => {
+    expect((await getPendingTable('p1', viewer, { pendingType: 'PAYMENT' })).rows.map((x) => x.number)).toEqual(['VGH-PAY001']);
+    expect((await getPendingTable('p1', viewer, { module: ['PO'], vendor: ['Balaji Cements'] })).total).toBe(1);
+    expect((await getPendingTable('p1', viewer, { requestedBy: ['Ravi'], minDays: 12 })).rows.map((x) => x.number)).toEqual(['VGH-PO001']);
+    expect((await getPendingTable('p1', viewer, { q: 'lakshmi' })).total).toBe(2);
+    expect((await getPendingTable('p1', viewer, { columns: { vendor: 'balaji' } })).total).toBe(1);
+    const from = day(8).slice(0, 10);
+    expect((await getPendingTable('p1', viewer, { from })).rows.map((x) => x.number).sort()).toEqual(['VGH-PAY001', 'VGH-PO002']);
+    const sorted = await getPendingTable('p1', viewer, { sort: 'amount', dir: 'asc', pageSize: 2, page: 2 });
+    expect(sorted.rows.map((x) => x.amount)).toEqual([70000, 100000]);
+    expect(sorted.total).toBe(4);
+    expect((await getPendingTable('p1', viewer, {})).total).toBe(4);
+  });
+
+  it('answers with the page that holds the focused record', async () => {
+    const r = await getPendingTable('p1', viewer, { pageSize: 2, focus: 'PAYMENT:pay1' });
+    expect(r.page).toBe(2);
+    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO002', 'VGH-PAY001']);
+  });
+
+  it('options come from the real data', async () => {
+    const r = await getPendingTable('p1', viewer, { pendingOn: ['Meena'] });
+    expect(r.options.pendingOn).toEqual(['Ashok', 'Meena', 'Nagarjuna']);
+    expect(r.options.requestedBy).toEqual(['Meena', 'Ravi']);
+    expect(r.options.vendor).toEqual(['Balaji Cements', 'Sri Lakshmi Steels']);
+    expect(r.options.module).toEqual(['MPR', 'PO', 'PAYMENT']);
+    expect(r.options.status).toEqual(['PENDING_APPROVAL', 'APPROVED_UNPAID']);
+  });
+
+  it('shows nobody as pending when no one holds the step', async () => {
+    db.user.findMany.mockResolvedValue([users[3]]);
+    const r = await getPendingTable('p1', viewer, {});
+    expect(r.rows.find((x) => x.number === 'VGH-PO001')!.pendingOn).toEqual([]);
+  });
+});
