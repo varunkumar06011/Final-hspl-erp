@@ -40,7 +40,6 @@
   "daysMin": "{{n}}+ days",
   "searchAll": "Search all columns…",
   "clearAll": "Clear all filters",
-  "filter": "Filter",
   "summary": "{{count}} pending · {{approvals}} approvals · {{payments}} payments",
   "totalAmount": "Total amount",
   "toBePaid": "To be paid",

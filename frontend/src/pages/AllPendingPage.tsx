@@ -64,7 +64,6 @@ interface Result {
 }
 
 type SortField = 'number' | 'module' | 'description' | 'vendor' | 'amount' | 'requestedBy' | 'requestedAt' | 'pendingOn' | 'since' | 'pendingDays' | 'status';
-type TextColumn = 'number' | 'module' | 'description' | 'vendor' | 'requestedBy' | 'pendingOn';
 
 interface Filters {
   q: string;
@@ -77,7 +76,6 @@ interface Filters {
   from: string;
   to: string;
   minDays: number | null;
-  columns: Partial<Record<TextColumn, string>>;
   sort: SortField | '';
   dir: 'asc' | 'desc';
   page: number;
@@ -86,7 +84,7 @@ interface Filters {
 
 const EMPTY: Filters = {
   q: '', pendingOn: [], requestedBy: [], module: [], vendor: [], status: [], pendingType: '', from: '', to: '', minDays: null,
-  columns: {}, sort: '', dir: 'desc', page: 1, pageSize: 25,
+  sort: '', dir: 'desc', page: 1, pageSize: 25,
 };
 const DAY_PRESETS = [1, 3, 7, 15, 30];
 const PAGE_SIZES = [25, 50, 100];
@@ -97,7 +95,6 @@ interface Column {
   label: string;
   width: number;
   sort?: SortField;
-  filter?: TextColumn;
   align?: 'right';
 }
 
@@ -198,7 +195,6 @@ export default function AllPendingPage() {
 
   const request = useMemo(() => {
     const f = filters;
-    const columns = Object.fromEntries(Object.entries(f.columns).filter(([, v]) => v && v.trim()));
     return {
       q: f.q || undefined,
       pendingOn: f.pendingOn.length ? f.pendingOn : undefined,
@@ -210,7 +206,6 @@ export default function AllPendingPage() {
       from: f.from || undefined,
       to: f.to || undefined,
       minDays: f.minDays ?? undefined,
-      columns: Object.keys(columns).length ? columns : undefined,
       sort: f.sort || undefined,
       dir: f.sort ? f.dir : undefined,
       page: f.page,
@@ -256,14 +251,14 @@ export default function AllPendingPage() {
   const columns: Column[] = useMemo(
     () => [
       { id: 'sno', label: t('sno'), width: 56 },
-      { id: 'number', label: t('reference'), width: 160, sort: 'number', filter: 'number' },
+      { id: 'number', label: t('reference'), width: 160, sort: 'number' },
       { id: 'module', label: t('module'), width: 150, sort: 'module' },
-      { id: 'description', label: t('description'), width: 240, sort: 'description', filter: 'description' },
-      { id: 'vendor', label: t('vendor'), width: 160, sort: 'vendor', filter: 'vendor' },
+      { id: 'description', label: t('description'), width: 240, sort: 'description' },
+      { id: 'vendor', label: t('vendor'), width: 160, sort: 'vendor' },
       { id: 'amount', label: t('amount'), width: 120, sort: 'amount', align: 'right' },
-      { id: 'requestedBy', label: t('requestedBy'), width: 140, sort: 'requestedBy', filter: 'requestedBy' },
+      { id: 'requestedBy', label: t('requestedBy'), width: 140, sort: 'requestedBy' },
       { id: 'requestedAt', label: t('requestedDate'), width: 115, sort: 'requestedAt' },
-      { id: 'pendingOn', label: t('pendingOn'), width: 160, sort: 'pendingOn', filter: 'pendingOn' },
+      { id: 'pendingOn', label: t('pendingOn'), width: 160, sort: 'pendingOn' },
       { id: 'since', label: t('pendingSince'), width: 115, sort: 'since' },
       { id: 'pendingDays', label: t('pendingDays'), width: 90, sort: 'pendingDays', align: 'right' },
       { id: 'status', label: t('status'), width: 175, sort: 'status' },
@@ -393,23 +388,6 @@ export default function AllPendingPage() {
                           onPointerDown={startResize(c)}
                           sx={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 8, cursor: 'col-resize', touchAction: 'none', '&:hover': { bgcolor: 'action.hover' } }}
                         />
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                  <TableRow>
-                    {columns.map((c) => (
-                      <TableCell key={c.id} sx={{ position: 'sticky', top: 37, bgcolor: 'background.paper', py: 0.25, px: 0.5, zIndex: 2 }}>
-                        {c.filter && (
-                          <DebouncedField
-                            size="small"
-                            variant="standard"
-                            placeholder={t('filter')}
-                            value={filters.columns[c.filter] ?? ''}
-                            onCommit={(v) => update({ columns: { ...filters.columns, [c.filter!]: v } })}
-                            inputProps={{ 'aria-label': `${t('filter')} ${c.label}`, style: { fontSize: 12 } }}
-                            fullWidth
-                          />
-                        )}
                       </TableCell>
                     ))}
                   </TableRow>
