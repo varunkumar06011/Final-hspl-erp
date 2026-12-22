@@ -171,7 +171,7 @@ export default function MyWorkPage() {
   }, [data, active, kind, q, longOnly]);
 
   return (
-    <Box sx={{ maxWidth: 900, mx: 'auto' }}>
+    <Box sx={{ maxWidth: universal ? 'none' : 900, mx: 'auto' }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1 }}>
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 700 }}>{t('title')}</Typography>
