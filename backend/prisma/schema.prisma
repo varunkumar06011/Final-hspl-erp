@@ -1,5 +1,8 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // Lets a read ask for `relationLoadStrategy: 'join'`: one SQL query for a whole `include`
+  // instead of one round trip per relation (the database is far from the server).
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {

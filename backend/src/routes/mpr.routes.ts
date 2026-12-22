@@ -621,10 +621,16 @@ router.post(
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const projectId = requireProjectId(req);
-      const mprNumber = await nextRequestNumber(projectId, req.body.requestType);
 
       const asDraft = req.body.saveAsDraft === true;
-      if (!asDraft) await validatePayment(req.body.paymentMethod, req.body.accountDetails, { vendorId: req.body.vendorId, hasNewVendor: !!req.body.newVendor?.name, vendorBankAccountId: req.body.vendorBankAccountId }, projectId);
+      // Reading the next number and checking the payment details are independent reads: asked together
+      // (each database round trip is slow). A refused payment still ends the request before anything is written.
+      const [mprNumber] = await Promise.all([
+        nextRequestNumber(projectId, req.body.requestType),
+        asDraft
+          ? Promise.resolve()
+          : validatePayment(req.body.paymentMethod, req.body.accountDetails, { vendorId: req.body.vendorId, hasNewVendor: !!req.body.newVendor?.name, vendorBankAccountId: req.body.vendorBankAccountId }, projectId),
+      ]);
       const vendorId = await resolveVendor(req.body, projectId, req.user!.id);
       // A draft may have chosen bank transfer before choosing the vendor.
       const paymentBankAccountId = asDraft && !vendorId ? null : await resolvePayeeAccount({
@@ -689,16 +695,19 @@ router.post(
         include: mprInclude,
       });
 
-      await logAudit({ userId: req.user!.id, action: AuditAction.CREATE_MPR, entityType: 'material_purchase_requests', entityId: record.id, projectId, newValue: { mprNumber: record.mprNumber } });
+      // The audit entry and the repeat check are independent: done together.
       // Saved either way; if it repeats an earlier request the response says so (and what was paid).
-      const duplicate = await findMprDuplicates({
-        projectId,
-        vendorId,
-        requestType: record.requestType,
-        excludeId: record.id,
-        total: Number(record.estimatedTotal),
-        lines: record.items.map((i) => ({ itemId: i.itemId, materialName: i.materialName, specification: i.specification, quantity: Number(i.quantity) })),
-      });
+      const [, duplicate] = await Promise.all([
+        logAudit({ userId: req.user!.id, action: AuditAction.CREATE_MPR, entityType: 'material_purchase_requests', entityId: record.id, projectId, newValue: { mprNumber: record.mprNumber } }),
+        findMprDuplicates({
+          projectId,
+          vendorId,
+          requestType: record.requestType,
+          excludeId: record.id,
+          total: Number(record.estimatedTotal),
+          lines: record.items.map((i) => ({ itemId: i.itemId, materialName: i.materialName, specification: i.specification, quantity: Number(i.quantity) })),
+        }),
+      ]);
       res.status(201).json({ ...record, duplicateWarning: duplicate.level === 'NONE' && !duplicate.loosePayments.length ? null : duplicate });
     } catch (error) {
       if (error instanceof PaymentInputError) {
@@ -1181,7 +1190,7 @@ router.post(
           data: { status: MPRStatus.APPROVED },
         }).catch((err) => console.error('[MPR] Safety-net status sync failed (non-fatal):', err));
 
-        await afterMprApproved(mpr.id, projectId, req.user!.id);
+        await afterMprApproved(mpr.id, projectId, req.user!.id, { isSiteBill: mpr.isSiteBill });
       }
 
       const updated = await prisma.materialPurchaseRequest.findUnique({

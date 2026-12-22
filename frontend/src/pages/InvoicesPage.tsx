@@ -45,6 +45,8 @@ import {
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import VendorAutocomplete from '../components/VendorAutocomplete';
+import { SavingCard } from '../components/SavingCard';
+import { cachedVendorName, useSavingCards } from '../utils/savingCards';
 import { InvoiceVerificationStatus, UserRole, STORAGE, isAdminRole, canOverrideApprovals, findApprovableStep } from '@hospital-erp/shared';
 import { formatCurrency, formatDate, formatIndianNumber, STATUS_COLORS, enumLabel } from '../utils/enumOptions';
 import ItemsGist from '../components/ItemsGist';
@@ -264,6 +266,9 @@ export default function InvoicesPage() {
   const [minAmount, setMinAmount] = useState('');
   const [maxAmount, setMaxAmount] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const { t: tc } = useTranslation();
+  // Invoices sent and not yet confirmed (page state, not the query cache: a refetch would make them vanish).
+  const saving = useSavingCards();
   const [createOpen, setCreateOpen] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -416,40 +421,67 @@ export default function InvoicesPage() {
   const duplicateLevel = duplicate.result?.level ?? 'NONE';
 
   const review = useCreateReview();
+  type CreateInvoiceVars = { formData: FormData; suspected: boolean; card: Omit<import('../utils/savingCards').SavingCardData, 'id'> };
+  // What is sent is built when the person confirms, so the request never reads the form later: the dialog
+  // closes at once and the form stays untouched until the server has answered (a refused save reopens it).
+  function createVars(): CreateInvoiceVars {
+    const formData = new FormData();
+    formData.append('vendorId', selectedVendorId);
+    if (selectedPoId) formData.append('poId', selectedPoId);
+    if (invoiceNumber) formData.append('invoiceNumber', invoiceNumber);
+    if (billDate) formData.append('date', billDate);
+    formData.append('amount', amount);
+    formData.append('taxAmount', taxAmount || '0');
+    formData.append('totalAmount', totalAmount);
+    if (hasAdvance && advancePaid) {
+      formData.append('advancePaid', advancePaid);
+      if (advanceType) formData.append('advanceType', advanceType);
+      if (advanceType === 'Other' && advanceOtherType) formData.append('advanceOtherType', advanceOtherType);
+    }
+    if (deliveryDate) formData.append('deliveryDate', deliveryDate);
+    formData.append('acknowledged', String(acknowledged));
+    if (selectedFile) formData.append('file', selectedFile);
+    return {
+      formData,
+      suspected: duplicateLevel === 'SUSPECTED',
+      card: {
+        heading: selectedPO?.vendor?.name ?? cachedVendorName(queryClient, selectedVendorId) ?? undefined,
+        chips: [enumLabel('PENDING')],
+        lines: [[invoiceNumber, formatCurrency(Number(totalAmount) || 0)].filter(Boolean).join(' · ')],
+      },
+    };
+  }
+
   const createMutation = useMutation({
-    mutationFn: async () => {
-      const formData = new FormData();
-      formData.append('vendorId', selectedVendorId);
-      if (selectedPoId) formData.append('poId', selectedPoId);
-      if (invoiceNumber) formData.append('invoiceNumber', invoiceNumber);
-      if (billDate) formData.append('date', billDate);
-      formData.append('amount', amount);
-      formData.append('taxAmount', taxAmount || '0');
-      formData.append('totalAmount', totalAmount);
-      if (hasAdvance && advancePaid) {
-        formData.append('advancePaid', advancePaid);
-        if (advanceType) formData.append('advanceType', advanceType);
-        if (advanceType === 'Other' && advanceOtherType) formData.append('advanceOtherType', advanceOtherType);
-      }
-      if (deliveryDate) formData.append('deliveryDate', deliveryDate);
-      formData.append('acknowledged', String(acknowledged));
-      if (selectedFile) formData.append('file', selectedFile);
+    mutationFn: async ({ formData, suspected }: CreateInvoiceVars) => {
       const response = await api.post('/invoices', formData, {
         headers: {
           'Content-Type': 'multipart/form-data',
           // The button already says the warned bill is being sent for review.
-          ...(duplicateLevel === 'SUSPECTED' ? { 'x-duplicate-review': 'request' } : {}),
+          ...(suspected ? { 'x-duplicate-review': 'request' } : {}),
         },
       });
       return response.data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
+    // The dialog closes and a "Saving…" card shows at once; the save runs behind it.
+    onMutate: ({ card }) => {
       setCreateOpen(false);
+      setError('');
+      return { pendingId: saving.add(card) };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
       resetForm();
     },
-    onError: (err: unknown) => setError(extractErrorMessage(err)),
+    // Refused: the dialog comes back with everything typed (and the file chosen) and the reason on top.
+    onError: (err: unknown, _vars, context) => {
+      saving.remove(context?.pendingId);
+      setCreateOpen(true);
+      setError(extractErrorMessage(err));
+    },
+    onSettled: (_data, _err, _vars, context) => {
+      saving.removeAfter(context?.pendingId, queryClient.invalidateQueries({ queryKey: ['/invoices'] }));
+    },
   });
 
   const validateInvoiceForm = (): boolean => {
@@ -670,12 +702,20 @@ export default function InvoicesPage() {
         <Typography variant="h5" fontWeight={600} sx={{ fontSize: { xs: '1.25rem', sm: '1.5rem' } }}>{t('title')}</Typography>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: { xs: 'flex-end', md: 'flex-end' }, width: { xs: '100%', md: 'auto' } }}>
           <RefreshButton onClick={() => refetch()} />
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { resetForm(); setCreateOpen(true); }}>{t('addInvoice')}</Button>
+          <Button
+            variant="contained"
+            startIcon={createMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <AddIcon />}
+            disabled={createMutation.isPending}
+            onClick={() => { resetForm(); setCreateOpen(true); }}
+          >
+            {createMutation.isPending ? tc('optimistic.saving') : t('addInvoice')}
+          </Button>
         </Box>
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {successMsg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccessMsg('')}>{successMsg}</Alert>}
+      {saving.cards.map((card) => <SavingCard key={card.id} card={card} />)}
 
       <Card>
         <Box sx={{ p: 2, display: 'flex', gap: 2, flexWrap: 'wrap' }}>
@@ -1118,7 +1158,7 @@ export default function InvoicesPage() {
           <Button onClick={() => { setCreateOpen(false); resetForm(); }}>{t('cancel')}</Button>
           <Button
             variant="contained"
-            onClick={() => { setError(''); if (validateInvoiceForm()) review(() => createMutation.mutate()); }}
+            onClick={() => { setError(''); if (validateInvoiceForm()) review(() => createMutation.mutate(createVars())); }}
             disabled={createMutation.isPending || duplicateLevel === 'CONFIRMED'}
             color={duplicateLevel === 'SUSPECTED' ? 'warning' : 'primary'}
           >

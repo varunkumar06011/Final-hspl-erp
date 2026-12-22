@@ -318,11 +318,11 @@ async function lockWorkflow(tx: Prisma.TransactionClient, workflowId: string, st
     include: { steps: { orderBy: { stepNumber: 'asc' } } },
   });
   if (!workflow) {
-    throw new Error('Workflow not found');
+    throw new ApprovalStateError('Workflow not found', 404);
   }
   const current = workflow.steps.find((s) => s.id === stepId);
   if (!current || current.status !== ApprovalStepStatus.PENDING) {
-    throw new Error(`Step already ${current?.status.toLowerCase() ?? 'removed'}`);
+    throw new ApprovalStateError(`Step already ${current?.status.toLowerCase() ?? 'removed'}`);
   }
   return workflow;
 }
@@ -337,6 +337,18 @@ export function canOverride(user: { role: string; extraPermissions?: string[] | 
  * user holding APPROVAL_OVERRIDE (super admin) — the earliest pending step.
  */
 export const findApprovableStep = sharedFindApprovableStep;
+
+/**
+ * A decision the engine refuses because of the workflow's state (already decided, wrong step, unknown
+ * record). `status` is the HTTP code to answer with: the error middleware sends `message` for any status
+ * below 500, so the person sees why, instead of "Internal server error". 409 = someone else got there first.
+ */
+export class ApprovalStateError extends Error {
+  constructor(message: string, public status: 400 | 403 | 404 | 409 = 409) {
+    super(message);
+    this.name = 'ApprovalStateError';
+  }
+}
 
 /** Marks an override decision so the audit trail shows it was not a normal role approval. */
 function overrideNote(step: { approverRole: string }, userName: string, verb: 'Approved' | 'Rejected') {
@@ -354,7 +366,7 @@ async function assertHeadApprovedFirst(
     select: { status: true, approverRole: true },
   });
   if (!hasHeadApproval(steps)) {
-    throw new Error('Project Head or Head of Construction must approve this first');
+    throw new ApprovalStateError('Project Head or Head of Construction must approve this first');
   }
 }
 
@@ -364,51 +376,56 @@ export async function approve(
   comments?: string,
   opts: { allowAfterFinal?: boolean } = {},
 ) {
-  const step = await prisma.approvalStep.findUnique({
-    where: { id: stepId },
-    include: { workflow: true },
-  });
+  // The step and the person deciding do not depend on each other: one wait instead of two.
+  const [step, user] = await Promise.all([
+    prisma.approvalStep.findUnique({
+      where: { id: stepId },
+      include: { workflow: true },
+    }),
+    prisma.user.findUnique({ where: { id: userId } }),
+  ]);
 
   if (!step) {
-    throw new Error('Approval step not found');
+    throw new ApprovalStateError('Approval step not found', 404);
   }
 
   if (step.status !== ApprovalStepStatus.PENDING) {
-    throw new Error(`Step already ${step.status.toLowerCase()}`);
+    throw new ApprovalStateError(`Step already ${step.status.toLowerCase()}`);
   }
 
   const alreadyFinal = step.workflow.status === ApprovalStatus.APPROVED;
   if (step.workflow.status === ApprovalStatus.REJECTED || (alreadyFinal && !opts.allowAfterFinal)) {
-    throw new Error(`Workflow is already ${step.workflow.status.toLowerCase()}`);
+    throw new ApprovalStateError(`Workflow is already ${step.workflow.status.toLowerCase()}`);
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) {
-    throw new Error('User not found');
+    throw new ApprovalStateError('User not found', 404);
   }
 
   // A super admin (APPROVAL_OVERRIDE) may decide any step, in any order, whatever their own role.
   const isOverride = canOverrideApprovals(user.role, user.extraPermissions);
   if (user.role !== step.approverRole && !isOverride) {
-    throw new Error(`Only ${step.approverRole} can approve this step`);
+    throw new ApprovalStateError(`Only ${step.approverRole} can approve this step`, 403);
   }
   const plainComments = comments;
 
-  if (!isOverride) await assertHeadApprovedFirst(step, user.role);
-
   // An override user may decide several steps of the same workflow (head + admin).
-  const existingDecision = isOverride
-    ? null
-    : await prisma.approvalStep.findFirst({
-        where: {
-          workflowId: step.workflowId,
-          approverUserId: userId,
-          status: { in: [ApprovalStepStatus.APPROVED, ApprovalStepStatus.REJECTED] },
-        },
-      });
+  // The two checks are independent reads, asked together; the head-first rule still wins when both fail.
+  const [, existingDecision] = isOverride
+    ? [undefined, null]
+    : await Promise.all([
+        assertHeadApprovedFirst(step, user.role),
+        prisma.approvalStep.findFirst({
+          where: {
+            workflowId: step.workflowId,
+            approverUserId: userId,
+            status: { in: [ApprovalStepStatus.APPROVED, ApprovalStepStatus.REJECTED] },
+          },
+        }),
+      ]);
 
   if (existingDecision) {
-    throw new Error('You have already decided on this workflow');
+    throw new ApprovalStateError('You have already decided on this workflow');
   }
 
   if (isOverride) {
@@ -419,7 +436,7 @@ export async function approve(
   const outcome = await prisma.$transaction(async (tx) => {
     const workflow = await lockWorkflow(tx, step.workflowId, stepId);
     if (workflow.status === ApprovalStatus.REJECTED || (workflow.status === ApprovalStatus.APPROVED && !opts.allowAfterFinal)) {
-      throw new Error(`Workflow is already ${workflow.status.toLowerCase()}`);
+      throw new ApprovalStateError(`Workflow is already ${workflow.status.toLowerCase()}`);
     }
 
     const updatedStep = await tx.approvalStep.update({
@@ -500,23 +517,32 @@ export async function approve(
   }, DECISION_TX_OPTIONS);
 
   const { workflow, updatedStep } = outcome;
-  await recordDecisionComment(step, userId, 'APPROVED', comments);
 
-  // ── D20: Write approval decisions to the audit log ──
-  await logAudit({
-    userId,
-    action: AuditAction.APPROVE,
-    entityType: step.workflow.entityType,
-    entityId: step.workflow.entityId,
-    projectId: step.workflow.projectId,
-    oldValue: { stepStatus: ApprovalStepStatus.PENDING, stepNumber: step.stepNumber },
-    newValue: {
-      stepStatus: ApprovalStepStatus.APPROVED,
-      stepNumber: step.stepNumber,
-      comments,
-      ...(isOverride ? { override: true, overriddenRole: step.approverRole } : {}),
-    },
-  }).catch((err) => console.error('[Audit] Approval log error:', err));
+  // The decision is saved. The comment, the audit entry and the notification lookup do not depend on
+  // each other, so they run together (each database round trip is slow). The lookup's failure is kept
+  // aside and handled below exactly as before; it must never be an unhandled rejection.
+  const needsEntityInfo = outcome.kind === 'final' || outcome.kind === 'partial';
+  const entityInfoLoad: Promise<{ value: Awaited<ReturnType<typeof findEntityCreator>> } | { error: unknown }> | null = needsEntityInfo
+    ? findEntityCreator(workflow.entityType, workflow.entityId).then((value) => ({ value }), (error) => ({ error }))
+    : null;
+  await Promise.all([
+    recordDecisionComment(step, userId, 'APPROVED', comments),
+    // ── D20: Write approval decisions to the audit log ──
+    logAudit({
+      userId,
+      action: AuditAction.APPROVE,
+      entityType: step.workflow.entityType,
+      entityId: step.workflow.entityId,
+      projectId: step.workflow.projectId,
+      oldValue: { stepStatus: ApprovalStepStatus.PENDING, stepNumber: step.stepNumber },
+      newValue: {
+        stepStatus: ApprovalStepStatus.APPROVED,
+        stepNumber: step.stepNumber,
+        comments,
+        ...(isOverride ? { override: true, overriddenRole: step.approverRole } : {}),
+      },
+    }).catch((err) => console.error('[Audit] Approval log error:', err)),
+  ]);
 
   if (outcome.kind === 'late') {
     return { workflow, step: updatedStep, isFullyApproved: false };
@@ -530,7 +556,9 @@ export async function approve(
     // Notify creator + all heads that the entity is fully approved. The approval is
     // already saved, so a failure here must not stop the route's follow-up work.
     try {
-      const entityInfo = await findEntityCreator(workflow.entityType, workflow.entityId);
+      const loaded = await entityInfoLoad!;
+      if ('error' in loaded) throw loaded.error;
+      const entityInfo = loaded.value;
       notifyApprovalResult(
         workflow.entityType,
         workflow.entityId,
@@ -551,7 +579,9 @@ export async function approve(
   }
 
   // Notify creator + all heads that a step was approved (not final yet)
-  const entityInfo = await findEntityCreator(workflow.entityType, workflow.entityId);
+  const loadedInfo = await entityInfoLoad!;
+  if ('error' in loadedInfo) throw loadedInfo.error;
+  const entityInfo = loadedInfo.value;
 
   // A head just signed off — only now does the request go to the admins.
   if (workflow.approvalPolicy === HEAD_THEN_ADMIN_POLICY && isFirstLevelApproverRole(step.approverRole)) {
@@ -595,25 +625,25 @@ export async function reject(stepId: string, userId: string, reason: string) {
   });
 
   if (!step) {
-    throw new Error('Approval step not found');
+    throw new ApprovalStateError('Approval step not found', 404);
   }
 
   if (step.status !== ApprovalStepStatus.PENDING) {
-    throw new Error(`Step already ${step.status.toLowerCase()}`);
+    throw new ApprovalStateError(`Step already ${step.status.toLowerCase()}`);
   }
 
   if ([ApprovalStatus.APPROVED, ApprovalStatus.REJECTED].includes(step.workflow.status as ApprovalStatus)) {
-    throw new Error(`Workflow is already ${step.workflow.status.toLowerCase()}`);
+    throw new ApprovalStateError(`Workflow is already ${step.workflow.status.toLowerCase()}`);
   }
 
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) {
-    throw new Error('User not found');
+    throw new ApprovalStateError('User not found', 404);
   }
 
   const isOverride = canOverrideApprovals(user.role, user.extraPermissions);
   if (user.role !== step.approverRole && !isOverride) {
-    throw new Error(`Only ${step.approverRole} can reject this step`);
+    throw new ApprovalStateError(`Only ${step.approverRole} can reject this step`, 403);
   }
 
   if (!isOverride) await assertHeadApprovedFirst(step, user.role);
@@ -628,7 +658,7 @@ export async function reject(stepId: string, userId: string, reason: string) {
         },
       });
   if (existingDecision) {
-    throw new Error('You have already decided on this workflow');
+    throw new ApprovalStateError('You have already decided on this workflow');
   }
 
   if (isOverride) {
@@ -638,7 +668,7 @@ export async function reject(stepId: string, userId: string, reason: string) {
   const { updatedStep, updatedWorkflow, workflow, isFullyRejected } = await prisma.$transaction(async (tx) => {
     const workflow = await lockWorkflow(tx, step.workflowId, stepId);
     if (workflow.status === ApprovalStatus.APPROVED || workflow.status === ApprovalStatus.REJECTED) {
-      throw new Error(`Workflow is already ${workflow.status.toLowerCase()}`);
+      throw new ApprovalStateError(`Workflow is already ${workflow.status.toLowerCase()}`);
     }
 
     const updatedStep = await tx.approvalStep.update({
@@ -723,7 +753,7 @@ export async function getState(workflowId: string) {
   });
 
   if (!workflow) {
-    throw new Error('Workflow not found');
+    throw new ApprovalStateError('Workflow not found', 404);
   }
 
   return workflow;

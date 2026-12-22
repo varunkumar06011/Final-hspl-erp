@@ -69,32 +69,19 @@ const router = createCrudRouter({
     return () => recordBankChanges(projectId, vendorId, req.user!.id, changes);
   },
   transformList: async (rows, projectId, viewer) => {
-    // Account count, masked primary number and anything waiting for approval, in one query.
-    const accounts = rows.length
-      ? await prisma.vendorBankAccount.findMany({
+    // Everything below is independent, so it is asked together: bank accounts (count, masked primary
+    // number, anything waiting for approval) and, for people who may see money, the five money reads.
+    // Each round trip to the database is slow, so this is one wait instead of two.
+    const accountsQuery = rows.length
+      ? prisma.vendorBankAccount.findMany({
           where: { vendorId: { in: rows.map((v) => String(v.id)) }, deletedAt: null },
           select: { vendorId: true, accountNumber: true, bankName: true, isPrimary: true, verificationStatus: true },
         })
-      : [];
-    const records = rows.map((vendor): Record<string, unknown> => {
-      const own = accounts.filter((a) => a.vendorId === vendor.id);
-      const primary = own.find((a) => a.isPrimary);
-      return {
-        ...vendor,
-        bankSummary: {
-          count: own.length,
-          primaryBankName: primary?.bankName ?? null,
-          primaryAccount: primary ? maskAccountNumber(primary.accountNumber) : null,
-          pending: own.filter((a) => a.verificationStatus === BankVerificationStatus.PENDING).length,
-        },
-      };
-    });
+      : Promise.resolve([]);
     // Vendor-only viewers (Site Supervisor) get the vendor details without any money figures.
-    if (!hasPermission(viewer.role, Permission.VIEW_FINANCIALS, viewer.extraPermissions)) return records;
-    const vendorIds = records.map((vendor) => String(vendor.id));
-    if (vendorIds.length === 0) return records;
-
-    const [invoices, paidRequests, paidAdvances, vendorLedgers, posForBilling] = await Promise.all([
+    const canSeeMoney = hasPermission(viewer.role, Permission.VIEW_FINANCIALS, viewer.extraPermissions);
+    const vendorIds = rows.map((vendor) => String(vendor.id));
+    const moneyQueries = !canSeeMoney || vendorIds.length === 0 ? null : Promise.all([
       prisma.vendorInvoice.findMany({
         where: { projectId, vendorId: { in: vendorIds }, deletedAt: null },
         select: { vendorId: true, totalAmount: true, advancePaid: true },
@@ -149,6 +136,22 @@ const router = createCrudRouter({
         },
       }),
     ]);
+    const [accounts, money] = await Promise.all([accountsQuery, moneyQueries ?? Promise.resolve(null)]);
+    const records = rows.map((vendor): Record<string, unknown> => {
+      const own = accounts.filter((a) => a.vendorId === vendor.id);
+      const primary = own.find((a) => a.isPrimary);
+      return {
+        ...vendor,
+        bankSummary: {
+          count: own.length,
+          primaryBankName: primary?.bankName ?? null,
+          primaryAccount: primary ? maskAccountNumber(primary.accountNumber) : null,
+          pending: own.filter((a) => a.verificationStatus === BankVerificationStatus.PENDING).length,
+        },
+      };
+    });
+    if (!money) return records;
+    const [invoices, paidRequests, paidAdvances, vendorLedgers, posForBilling] = money;
 
     const totals = new Map(vendorIds.map((vendorId) => [vendorId, { billed: 0, paid: 0 }]));
     for (const invoice of invoices) {

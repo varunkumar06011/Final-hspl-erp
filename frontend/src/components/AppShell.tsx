@@ -367,7 +367,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     queryKey: ['chat', 'unread'],
     queryFn: async () => (await api.get('/chat/unread-count')).data?.count ?? 0,
     enabled: !!user && chatOn,
-    refetchInterval: 60000,
+    // Live updates arrive over the chat socket; the timer is only a safety net (each call costs a slow database trip).
+    refetchInterval: 180000,
   });
 
   // Things waiting on this user, shown next to "My Work" in the sidebar.
@@ -378,7 +379,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       return { all: items.length, pending: items.filter((i) => ['RECEIVE', 'INSPECT', 'POST_STOCK'].includes(i.action)).length };
     },
     enabled: !!user && canUseModule(user, 'myWork'),
-    refetchInterval: 60000,
+    // Refreshed at once by every data change (entitySync); the timer is only a safety net.
+    refetchInterval: 180000,
   });
   const myWorkCount = workCounts?.all ?? 0;
   const pendingCount = workCounts?.pending ?? 0;
@@ -388,7 +390,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     queryKey: ['/comments/unread-count'],
     queryFn: async () => (await api.get('/comments/unread-count')).data?.count ?? 0,
     enabled: !!user,
-    refetchInterval: 30000,
+    // Refreshed by comment / attachment changes (entitySync); the timer is only a safety net.
+    refetchInterval: 90000,
   });
   // Opening the Comments page counts as reading them.
   useEffect(() => {
