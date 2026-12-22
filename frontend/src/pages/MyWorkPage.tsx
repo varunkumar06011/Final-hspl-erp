@@ -276,7 +276,7 @@ export function WorkList({ pendingOnly = false }: { pendingOnly?: boolean }) {
   }, [source, kind, q, longOnly]);
 
   return (
-    <Box sx={{ maxWidth: 900, mx: 'auto' }}>
+    <Box sx={{ maxWidth: universal ? 'none' : 900, mx: 'auto' }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1 }}>
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 700 }}>{t(pendingOnly ? 'pending.title' : 'title')}</Typography>

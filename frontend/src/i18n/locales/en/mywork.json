@@ -26,32 +26,15 @@
     "sentBack": "Nothing was sent back to you.",
     "drafts": "You have no drafts."
   },
-  "pending": {
-    "title": "Pending",
-    "subtitle": "Material still to receive, inspect or add to stock.",
-    "empty": "Nothing is pending."
-  },
   "kind": {
-    "BILL_REVIEW": "Possible duplicate bill",
     "MPR": "Request",
     "QUOTATION": "Quotation",
     "PO": "Purchase order",
     "INVOICE": "Invoice",
     "PAYMENT": "Payment",
-    "GRN": "Goods receipt",
-    "EDIT_ACCESS": "Edit access request"
-  },
-  "wait": {
-    "BILL_APPROVAL": "Waiting for bill approval",
-    "DUPLICATE_REVIEW": "Waiting for duplicate bill check",
-    "REQUEST_APPROVAL": "Waiting for request approval"
+    "GRN": "Goods receipt"
   },
   "act": {
-    "WAIT": "Open",
-    "ADD_BILL": "Add bill",
-    "REQUEST_PAYMENT": "Request payment",
-    "PAY": "Pay",
-    "REVIEW_BILL": "Review bill",
     "APPROVE": "Review & approve",
     "FINALIZE": "Review & finalize",
     "REVIEW": "Open",
@@ -103,6 +86,41 @@
       "REQUEST_PAYMENT": "Raise payment",
       "ADD_INVOICE": "Add invoice / pay",
       "CREATE_SITE_PO": "Create reimbursement PO"
-    }
+    },
+    "pendingOn": "Pending On",
+    "requestedBy": "Requested By",
+    "requestedDate": "Requested Date",
+    "pendingSince": "Pending Since",
+    "pendingDays": "Pending Days",
+    "sno": "S.No",
+    "reminder": "Send Reminder",
+    "lastReminder": "Last reminder {{time}}",
+    "unassigned": "Unassigned",
+    "pendingType": "Pending Type",
+    "type": {
+      "APPROVAL": "Approval",
+      "PAYMENT": "Payment"
+    },
+    "statusLabel": {
+      "PENDING_APPROVAL": "Pending Approval",
+      "APPROVED_UNPAID": "Approved but Unpaid",
+      "PARTIALLY_PAID": "Partially Paid"
+    },
+    "dateFrom": "Requested from",
+    "dateTo": "Requested to",
+    "daysAny": "Any duration",
+    "daysMin": "{{n}}+ days",
+    "searchAll": "Search all columns…",
+    "clearAll": "Clear all filters",
+    "all": "All",
+    "filter": "Filter",
+    "summary": "{{count}} pending · {{approvals}} approvals · {{payments}} payments",
+    "totalAmount": "Total amount",
+    "toBePaid": "To be paid",
+    "rowsPerPage": "Rows",
+    "noRows": "No pending records.",
+    "noMatchRows": "No pending records match these filters.",
+    "refresh": "Refresh",
+    "dash": "—"
   }
 }
