@@ -321,5 +321,14 @@
   "attachContractLabel": "Contract PO",
   "attachNone": "No approved contract for this vendor. Convert a PO to a contract first.",
   "attachBtn": "Attach as sub-PO",
-  "entityAttach": "attaching this PO to the contract"
+  "entityAttach": "attaching this PO to the contract",
+  "changeVendor": "Change",
+  "changeVendorTitle": "Change vendor on {{n}}",
+  "changeVendorInfo": "This PO is now with {{name}}. The vendor can change only while no payment, invoice, gate pass or goods receipt exists on it. The PO number and approval stay as they are.",
+  "newVendor": "New vendor",
+  "addNewVendor": "+ Add a new vendor",
+  "pickExistingVendor": "Pick an existing vendor",
+  "newVendorName": "New vendor name",
+  "newVendorPhone": "Phone (optional)",
+  "changeVendorBtn": "Change vendor"
 }

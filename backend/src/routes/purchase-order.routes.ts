@@ -1,6 +1,6 @@
 import { rejectIfStale } from '../utils/staleEdit';
 import { Router, Response, NextFunction } from 'express';
-import { Permission, PaymentStatus, POStatus, POPaymentType, AuditAction, UserRole, GoodsReceiptStatus, isAdminRole, isFirstLevelApproverRole, FIRST_LEVEL_APPROVER_ROLES, VoucherType, GST_LEDGER_NAMES, VendorType, MPRStatus, CatalogItemKind, catalogNameKey, lineKey, billableQuantity } from '@hospital-erp/shared';
+import { Permission, PaymentStatus, POStatus, POPaymentType, AuditAction, UserRole, GoodsReceiptStatus, isAdminRole, isFirstLevelApproverRole, FIRST_LEVEL_APPROVER_ROLES, VoucherType, GST_LEDGER_NAMES, VendorType, MPRStatus, CatalogItemKind, catalogNameKey, lineKey, billableQuantity, needsEditAccess } from '@hospital-erp/shared';
 import { createPOSchema, listPOsSchema, approvalActionSchema, editPOSchema, editUnapprovedPOSchema, regeneratePOSchema, changePOPaymentTypeSchema, createContractPOSchema, convertToContractSchema, isUmbrellaContract, createSubPOSchema, createPartPOSchema, updateContractTermsSchema } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { Prisma } from '@prisma/client';
@@ -117,7 +117,7 @@ async function recalculatePoStatus(poId: string): Promise<string> {
 }
 
 const poInclude = {
-  vendor: { select: { id: true, name: true, vendorCode: true, phone: true, address: true, contactPersonName: true, contactPersonPhone: true } },
+  vendor: { select: { id: true, name: true, vendorCode: true, vendorType: true, phone: true, address: true, contactPersonName: true, contactPersonPhone: true } },
   quotation: {
     select: {
       id: true,
@@ -2850,6 +2850,106 @@ router.post(
       }).catch((err) => console.error('[Push] Regen PO notification error:', err));
 
       res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /:id/change-vendor — move a PO to another vendor (an existing one, or one just added).
+// Only while nothing has been booked against the old vendor: no payment request, invoice, gate
+// pass, goods receipt or payable entry. The PO number stays; its quotation and request follow
+// the new vendor so the whole chain agrees. Approval is not asked again.
+router.post(
+  '/:id/change-vendor',
+  rbacMiddleware(Permission.CREATE_PO),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      const { vendorId: newVendorId, reason } = req.body as { vendorId?: string; reason?: string };
+      if (!newVendorId || typeof newVendorId !== 'string') {
+        res.status(400).json({ error: 'New vendor is required' });
+        return;
+      }
+      if (needsEditAccess(req.user!.role, req.user!.extraPermissions)) {
+        res.status(403).json({ error: 'Ask an admin to change the vendor on this purchase order', code: 'VENDOR_CHANGE_NOT_ALLOWED' });
+        return;
+      }
+
+      const po = await prisma.purchaseOrder.findFirst({
+        where: { id: req.params.id, projectId, deletedAt: null },
+        include: { vendor: { select: { id: true, name: true, vendorType: true } } },
+      });
+      if (!po) {
+        res.status(404).json({ error: 'Purchase order not found' });
+        return;
+      }
+      const allowed: string[] = [POStatus.PENDING_APPROVAL, POStatus.REJECTED, POStatus.APPROVED];
+      if (!allowed.includes(po.status)) {
+        res.status(400).json({ error: 'The vendor can only be changed before goods are received' });
+        return;
+      }
+      if (po.isContract || po.contractPoId || po.parentPoId || po.isSiteBillBatch || isPartPo(po)) {
+        res.status(400).json({ error: 'The vendor cannot be changed on a contract, sub-PO, part PO or site-bill PO' });
+        return;
+      }
+      if (po.vendorId === newVendorId) {
+        res.status(400).json({ error: 'New vendor is the same as the current one' });
+        return;
+      }
+      const newVendor = await prisma.vendor.findFirst({
+        where: { id: newVendorId, projectId, deletedAt: null },
+        select: { id: true, name: true, vendorType: true, status: true },
+      });
+      if (!newVendor) {
+        res.status(400).json({ error: 'Vendor not found' });
+        return;
+      }
+      if (newVendor.vendorType !== po.vendor.vendorType) {
+        res.status(400).json({ error: `This PO is for a ${po.vendor.vendorType === 'NON_VENDOR' ? 'non-vendor' : 'vendor'}; pick one of the same kind` });
+        return;
+      }
+
+      const [payments, invoices, gatePasses, receipts, accrued] = await Promise.all([
+        prisma.paymentRequest.count({ where: { deletedAt: null, status: { not: PaymentStatus.REJECTED }, OR: [{ poId: po.id }, { invoice: { poId: po.id } }] } }),
+        prisma.vendorInvoice.count({ where: { poId: po.id, deletedAt: null } }),
+        prisma.gatePass.count({ where: { poId: po.id, deletedAt: null } }),
+        prisma.goodsReceipt.count({ where: { poId: po.id, deletedAt: null } }),
+        hasPoAccrual(po.id),
+      ]);
+      const blockers = [
+        payments && 'a payment request',
+        invoices && 'an invoice',
+        gatePasses && 'a gate pass',
+        receipts && 'a goods receipt',
+        accrued && 'a payable entry in the books',
+      ].filter(Boolean) as string[];
+      if (blockers.length) {
+        res.status(400).json({
+          error: `The vendor cannot be changed: this PO already has ${blockers.join(', ')} under ${po.vendor.name}. Cancel those first, or raise a new PO.`,
+          code: 'VENDOR_CHANGE_BLOCKED',
+        });
+        return;
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const row = await tx.purchaseOrder.update({ where: { id: po.id }, data: { vendorId: newVendorId }, include: poInclude });
+        if (po.quotationId) await tx.quotation.updateMany({ where: { id: po.quotationId, projectId, vendorId: po.vendorId }, data: { vendorId: newVendorId } });
+        if (po.mprId) await tx.materialPurchaseRequest.updateMany({ where: { id: po.mprId, projectId, vendorId: po.vendorId }, data: { vendorId: newVendorId } });
+        return row;
+      });
+
+      await logAudit({
+        userId: req.user!.id,
+        action: AuditAction.UPDATE,
+        entityType: 'PURCHASE_ORDER',
+        entityId: po.id,
+        projectId,
+        oldValue: { vendorId: po.vendorId, vendorName: po.vendor.name },
+        newValue: { vendorId: newVendorId, vendorName: newVendor.name, reason: typeof reason === 'string' ? reason.trim() || undefined : undefined, changeVendor: true },
+      });
+
+      res.json(updated);
     } catch (error) {
       next(error);
     }

@@ -156,7 +156,7 @@ interface PORow {
   updatedAt?: string;
   poNumber: string;
   vendorId: string;
-  vendor: { id: string; name: string; vendorCode: string; phone?: string; address?: string };
+  vendor: { id: string; name: string; vendorCode: string; vendorType?: string; phone?: string; address?: string };
   quotationId: string;
   quotation: QuotationSummary;
   mpr?: { id: string; mprNumber: string; technicalRequirements?: string | null } | null;
@@ -266,6 +266,13 @@ export default function PurchaseOrdersPage() {
   const [budgetHeadRow, setBudgetHeadRow] = useState<PORow | null>(null);
   const [newBudgetHeadId, setNewBudgetHeadId] = useState('');
   const [budgetHeadReason, setBudgetHeadReason] = useState('');
+  const [vendorRow, setVendorRow] = useState<PORow | null>(null);
+  const [newVendorId, setNewVendorId] = useState('');
+  const [vendorReason, setVendorReason] = useState('');
+  const [addingVendor, setAddingVendor] = useState(false);
+  const [newVendorName, setNewVendorName] = useState('');
+  const [newVendorPhone, setNewVendorPhone] = useState('');
+  const [vendorError, setVendorError] = useState('');
   const [postLedgerRow, setPostLedgerRow] = useState<PORow | null>(null);
   const [expandedPoId, setExpandedPoId] = useState<string | null>(null);
   const [contractOpen, setContractOpen] = useState(false);
@@ -661,6 +668,32 @@ export default function PurchaseOrdersPage() {
     onError: (err: unknown) => setError(extractErrorMessage(err)),
   });
 
+  function closeVendorDialog() {
+    setVendorRow(null); setNewVendorId(''); setVendorReason(''); setAddingVendor(false);
+    setNewVendorName(''); setNewVendorPhone(''); setVendorError('');
+  }
+  const changeVendorMutation = useMutation({
+    mutationFn: async () => {
+      let vendorId = newVendorId;
+      if (addingVendor) {
+        const created = (await api.post('/vendors', {
+          name: newVendorName.trim(),
+          phone: newVendorPhone.trim() || undefined,
+          vendorType: vendorRow?.vendor?.vendorType ?? 'VENDOR',
+        })).data;
+        vendorId = created.id;
+        queryClient.invalidateQueries({ queryKey: ['/vendors'] });
+      }
+      return (await api.post(`/purchase-orders/${vendorRow!.id}/change-vendor`, { vendorId, reason: vendorReason.trim() || undefined })).data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/pos'] });
+      queryClient.invalidateQueries({ queryKey: ['/vendors'] });
+      closeVendorDialog();
+    },
+    onError: (err: unknown) => setVendorError(extractErrorMessage(err)),
+  });
+
   const rows: PORow[] = data?.data ?? [];
   const pagination = data?.pagination ?? { page: 1, pageSize: 20, total: 0, totalPages: 0 };
 
@@ -729,6 +762,12 @@ export default function PurchaseOrdersPage() {
     return !editLocked && !!user && !isUmbrellaContract(row) && LIVE_FOR_CLASSIFY.includes(row.status) && hasPermission(user.role, Permission.CREATE_PO, user.extraPermissions);
   }
   // Any live PO that is not already a contract / sub-PO / site-bill batch can become a contract.
+  // The vendor can change while nothing is booked under it (the server checks payments, invoices, receipts).
+  function canChangeVendor(row: PORow): boolean {
+    return !editLocked && !!user && !row.isContract && !row.contractPoId && !row.parentPoId && !row.isSiteBillBatch
+      && [POStatus.PENDING_APPROVAL, POStatus.REJECTED, POStatus.APPROVED].includes(row.status as POStatus)
+      && hasPermission(user.role, Permission.CREATE_PO, user.extraPermissions);
+  }
   function canConvertToContract(row: PORow): boolean {
     return !editLocked && !!user && !row.isContract && !row.contractPoId && !row.isSiteBillBatch && LIVE_FOR_CLASSIFY.includes(row.status) && hasPermission(user.role, Permission.CREATE_PO, user.extraPermissions);
   }
@@ -1257,7 +1296,14 @@ export default function PurchaseOrdersPage() {
                                   <Typography component="span" variant="caption" color="secondary.main" sx={{ display: 'block' }}>{t('partPoLine', { list: row.childPos.filter((c) => c.regenerationNumber === 0).map((c) => c.poNumber).join(', ') })}</Typography>
                                 )}
                               </DetailField>
-                              <DetailField label={t('vendor')}>{row.vendor?.vendorCode} - {row.vendor?.name ?? '—'}</DetailField>
+                              <DetailField label={t('vendor')}>
+                                {row.vendor?.vendorCode} - {row.vendor?.name ?? '—'}
+                                {canChangeVendor(row) && (
+                                  <Button size="small" sx={{ minWidth: 0, py: 0, px: 0.75 }} onClick={() => { setVendorRow(row); setNewVendorId(''); setVendorError(''); }}>
+                                    {t('changeVendor')}
+                                  </Button>
+                                )}
+                              </DetailField>
                               <DetailField label={t('quotationNo')}>{row.quotation?.quotationNumber ?? row.mpr?.mprNumber ?? row.contractPo?.poNumber ?? '—'}</DetailField>
                               <DetailField label={t('poDate')}>
                                 {row.quotation && new Date(row.date) < new Date(row.quotation.date) ? (
@@ -1976,6 +2022,40 @@ export default function PurchaseOrdersPage() {
             onClick={() => changeBudgetHeadMutation.mutate()}
           >
             {changeBudgetHeadMutation.isPending ? <CircularProgress size={20} /> : t('changeBudgetBtn')}
+          </Button>
+        </DialogActions>
+      </ResponsiveDialog>
+
+      {/* Change vendor: pick another vendor or add a new one */}
+      <ResponsiveDialog open={vendorRow !== null} onClose={closeVendorDialog} maxWidth="sm" fullWidth>
+        <DialogTitle>{t('changeVendorTitle', { n: vendorRow?.poNumber })}</DialogTitle>
+        <DialogContent>
+          {vendorError && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setVendorError('')}>{vendorError}</Alert>}
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
+            <Alert severity="info">{t('changeVendorInfo', { name: vendorRow?.vendor?.name ?? '—' })}</Alert>
+            {addingVendor ? (
+              <>
+                <TextField label={t('newVendorName')} value={newVendorName} onChange={(e) => setNewVendorName(e.target.value)} fullWidth size="small" required autoFocus />
+                <TextField label={t('newVendorPhone')} value={newVendorPhone} onChange={(e) => setNewVendorPhone(e.target.value)} fullWidth size="small" />
+                <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setAddingVendor(false)}>{t('pickExistingVendor')}</Button>
+              </>
+            ) : (
+              <>
+                <VendorAutocomplete value={newVendorId} onChange={(id) => setNewVendorId(id)} label={t('newVendor')} required />
+                <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setAddingVendor(true)}>{t('addNewVendor')}</Button>
+              </>
+            )}
+            <TextField label={t('reasonOptional')} value={vendorReason} onChange={(e) => setVendorReason(e.target.value)} fullWidth size="small" multiline minRows={2} maxRows={4} />
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeVendorDialog}>{t('cancel')}</Button>
+          <Button
+            variant="contained"
+            disabled={(addingVendor ? !newVendorName.trim() : !newVendorId || newVendorId === vendorRow?.vendorId) || changeVendorMutation.isPending}
+            onClick={() => { setVendorError(''); changeVendorMutation.mutate(); }}
+          >
+            {changeVendorMutation.isPending ? <CircularProgress size={20} /> : t('changeVendorBtn')}
           </Button>
         </DialogActions>
       </ResponsiveDialog>
