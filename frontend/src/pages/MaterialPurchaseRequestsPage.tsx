@@ -923,7 +923,7 @@ export default function MaterialPurchaseRequestsPage() {
                           label={t('paymentChip', { m: paymentMethodLabel(t, row.paymentMethod) })}
                         />
                       )}
-                      {(row.status === MPRStatus.SUBMITTED || row.status === MPRStatus.APPROVED) && <WaitingOn workflow={row.approvalWorkflow} since={row.createdAt} />}
+                      {(row.status === MPRStatus.SUBMITTED || row.status === MPRStatus.APPROVED) && <WaitingOn workflow={row.approvalWorkflow} since={row.createdAt} reminder={{ module: 'MPR', id: row.id }} />}
                       {(row.shipmentNo ?? 1) >= 2 && (
                         <Chip
                           label={row.shipmentNo === 2 ? t('shipment2') : row.shipmentNo === 3 ? t('shipment3') : t('shipmentN', { n: row.shipmentNo })}

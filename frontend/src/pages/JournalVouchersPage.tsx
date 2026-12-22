@@ -42,6 +42,7 @@ import api, { extractErrorMessage } from '../config/api';
 import { patchRow, pendingProps, useOptimistic } from '../utils/optimistic';
 import ResponsiveDialog from '../components/ResponsiveDialog';
 import ResponsiveTable from '../components/ResponsiveTable';
+import ReminderButton from '../components/ReminderButton';
 import RefreshButton from '../components/RefreshButton';
 import { formatCurrency, formatIndianNumber, formatDate, todayLocalDate, enumLabel } from '../utils/enumOptions';
 import CommentsButton from '../components/CommentsButton';
@@ -487,6 +488,7 @@ export default function JournalVouchersPage() {
                     <TableCell align="right" data-label={tr('actions')}>
                       <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                         <CommentsButton entityType="JOURNAL_VOUCHER" entityId={jv.id} entityLabel={jv.jvNumber} url="/vouchers" />
+                        {jv.status === 'PENDING_APPROVAL' && <ReminderButton module="VOUCHER" id={jv.id} kind="APPROVAL" />}
                         <Tooltip title={tr('viewDetails')}><IconButton size="small" onClick={() => setDetailJv(jv)}><ViewIcon fontSize="small" /></IconButton></Tooltip>
                         {jv.status === 'DRAFT' && (
                           <Tooltip title={tr('submitForApproval')}><IconButton size="small" onClick={() => submitMutation.mutate(jv.id)}><SubmitIcon fontSize="small" color="info" /></IconButton></Tooltip>

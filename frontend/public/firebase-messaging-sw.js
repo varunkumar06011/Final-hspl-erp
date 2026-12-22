@@ -39,7 +39,9 @@ self.addEventListener('push', (event) => {
         tag: approvalId || `approval-${Date.now()}`,
         renotify: true,
         data: { url, approvalId },
-        requireInteraction: false,
+        // Manual reminders stay on screen until touched and vibrate phones.
+        requireInteraction: data.type === 'reminder',
+        ...(data.type === 'reminder' ? { vibrate: [300, 150, 300, 150, 300] } : {}),
       };
 
       event.waitUntil(self.registration.showNotification(title, options));

@@ -52,6 +52,7 @@ import { dateLocale } from '../i18n';
 import api, { extractErrorMessage } from '../config/api';
 import { patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optimistic';
 import ResponsiveTable from '../components/ResponsiveTable';
+import ReminderButton from '../components/ReminderButton';
 import PaymentSheetsTab from '../components/PaymentSheetsTab';
 import AdvancePaymentsPanel from '../components/AdvancePaymentsPanel';
 import { useDeepLinkRow } from '../hooks/useDeepLinkRow';
@@ -776,6 +777,8 @@ export default function PaymentsPage() {
                           ) : (
                             <IconButton size="small" sx={{ color: '#25D366' }} onClick={() => shareOnWhatsApp(buildPaymentShareMessage({ paymentCode: row.paymentCode, requestNumber: row.requestNumber, vendorName: row.vendor?.name, amount: Number(row.amount), status: row.status, type: row.type, description: row.description ?? undefined }))} title={tr('shareOnWhatsapp')}><WhatsAppIcon fontSize="small" /></IconButton>
                           )}
+                          {row.status === PaymentStatus.PENDING && <ReminderButton module="PAYMENT" id={row.id} kind="APPROVAL" />}
+                          {row.status === PaymentStatus.APPROVED && row.payments.length === 0 && <ReminderButton module="PAYMENT" id={row.id} kind="PAYMENT" />}
                           <IconButton size="small" color="primary" onClick={() => openEdit(row)} title={tr('editPaymentDetails')}><EditIcon fontSize="small" /></IconButton>
                           {row.status === PaymentStatus.APPROVED && row.payments.length === 0 && (
                             <>

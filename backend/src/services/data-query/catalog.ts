@@ -24,6 +24,7 @@ export const DATA_EXCLUDED: Record<string, string> = {
   Document: 'general documents can be PIN-locked',
   PushSubscription: 'device tokens',
   AppNotification: 'per-user inbox',
+  PendingReminder: 'reminder audit trail',
   AuditLog: 'raw before/after snapshots; has its own page',
   AssistantAction: "Miko's own log (proposals, stored photos)",
   ChatConversation: 'private conversations',

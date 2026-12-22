@@ -21,6 +21,7 @@ import { Search as SearchIcon } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import ResponsiveTable from './ResponsiveTable';
+import ReminderButton from './ReminderButton';
 import { useUrlState } from '../hooks/useUrlState';
 import { enumLabel, formatCurrency } from '../utils/enumOptions';
 
@@ -134,7 +135,10 @@ export default function UniversalPending() {
                       {r.amount == null ? '—' : formatCurrency(r.amount)}
                     </TableCell>
                     <TableCell data-label={t('universal.status')}>{status(r.status)}</TableCell>
-                    <TableCell data-label={t('universal.action')}>{t(`universal.actions.${r.action}`)}</TableCell>
+                    <TableCell data-label={t('universal.action')} sx={{ whiteSpace: 'nowrap' }}>
+                      {t(`universal.actions.${r.action}`)}
+                      <ReminderButton module={r.module} id={r.id} kind={active === 'payments' ? 'PAYMENT' : 'APPROVAL'} />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

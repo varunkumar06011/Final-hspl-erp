@@ -91,6 +91,7 @@ export const EXCLUDED_MODELS: Record<string, string> = {
   PushSubscription: 'device tokens',
   VendorBankAccount: 'bank account numbers are not searchable; the vendor page shows them',
   AppNotification: 'per-user inbox, not shared records',
+  PendingReminder: 'reminder audit trail; shown in the reminder history dialog',
   AuditLog: 'system trail with raw JSON snapshots; has its own page',
   AssetScan: 'high-volume scan log',
   AssetMovement: 'high-volume movement log',

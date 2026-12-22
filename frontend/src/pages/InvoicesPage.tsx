@@ -58,6 +58,7 @@ import AcknowledgementCheckbox from '../components/AcknowledgementCheckbox';
 import ApprovalActionDialog from '../components/ApprovalActionDialog';
 import OcrAutoFill, { type OcrInvoiceData } from '../components/OcrAutoFill';
 import ResponsiveTable from '../components/ResponsiveTable';
+import ReminderButton from '../components/ReminderButton';
 import RefreshButton from '../components/RefreshButton';
 import { useApprovalDeepLink } from '../utils/useApprovalDeepLink';
 import { useDeepLinkRow } from '../hooks/useDeepLinkRow';
@@ -763,6 +764,9 @@ export default function InvoicesPage() {
                     <TableCell data-label={t('colActions')}>
                       <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
                         <CommentsButton entityType="INVOICE" entityId={row.id} entityLabel={row.invoiceCode} url="/invoices" />
+                        {row.verificationStatus === InvoiceVerificationStatus.PENDING && row.approvalWorkflow?.steps?.some((s) => s.status === 'PENDING') && (
+                          <ReminderButton module="INVOICE" id={row.id} kind="APPROVAL" />
+                        )}
                         {canApprove(row) && (
                           <>
                             <IconButton size="small" color="success" onClick={() => setApprovalAction({ row, action: 'approve' })} title={t('approve')}><CheckIcon fontSize="small" /></IconButton>
