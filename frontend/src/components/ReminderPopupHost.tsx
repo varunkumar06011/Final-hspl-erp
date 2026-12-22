@@ -28,7 +28,6 @@ function pendingFor(since: string | null, t: (k: string, o?: Record<string, unkn
  */
 export default function ReminderPopupHost() {
   const { t } = useTranslation('reminders');
-  const { t: tu } = useTranslation('mywork');
   const navigate = useNavigate();
   const userId = useAuthStore((s) => s.user?.id);
   const [queue, setQueue] = useState<ReminderPayload[]>([]);
@@ -92,7 +91,7 @@ export default function ReminderPopupHost() {
   useEffect(() => {
     if (!current || !document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
     try {
-      new Notification(t('title', { sender: current.senderName }), { body: `${tu(`universal.modules.${current.module}`)} ${current.number}`, tag: current.id });
+      new Notification(t('title', { sender: current.senderName }), { body: `${t(`modules.${current.module}`)} ${current.number}`, tag: current.id });
     } catch {
       /* some browsers only allow notifications from a service worker */
     }
@@ -120,8 +119,8 @@ export default function ReminderPopupHost() {
       </DialogTitle>
       <DialogContent>
         <Stack spacing={0.75}>
-          <Typography><b>{tu(`universal.modules.${current.module}`)}</b> · {current.number}</Typography>
-          <Typography>{t('action')}: <b>{tu(`universal.actions.${current.action}`)}</b></Typography>
+          <Typography><b>{t(`modules.${current.module}`)}</b> · {current.number}</Typography>
+          <Typography>{t('action')}: <b>{t(`actions.${current.action}`)}</b></Typography>
           {waiting && <Typography color="text.secondary">{t('pendingFor', { time: waiting })}</Typography>}
           {queue.length > 1 && <Typography variant="caption" color="text.secondary">{t('more', { n: queue.length - 1 })}</Typography>}
           {soundBlocked && <Alert severity="info" sx={{ mt: 1 }}>{t('soundBlocked')}</Alert>}

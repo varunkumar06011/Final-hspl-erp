@@ -4,6 +4,7 @@ import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middl
 import { validateMiddleware } from '../middleware/validate';
 import {
   REMINDER_MODULES,
+  type ReminderModule,
   ReminderError,
   getHistory,
   getInbox,
@@ -11,27 +12,25 @@ import {
   respond,
   sendReminder,
 } from '../services/reminder.service';
-import type { PendingModule } from '../services/universal-pending.service';
 
 const router = Router();
 router.use(authMiddleware);
 
 const sendSchema = z.object({
   body: z.object({
-    module: z.enum(REMINDER_MODULES as [string, ...string[]]),
+    module: z.enum(REMINDER_MODULES as [ReminderModule, ...ReminderModule[]]),
     id: z.string().min(1).max(100),
-    kind: z.enum(['APPROVAL', 'PAYMENT']),
   }),
 });
 
-// POST /reminders — nudge whoever has to act on a pending record. Changes nothing on the record.
+// POST /reminders — nudge whoever has to act on a record listed in All Pending. Changes nothing on the record.
 router.post('/', validateMiddleware(sendSchema), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const user = req.user!;
     const result = await sendReminder(
       requireProjectId(req),
-      { id: user.id, name: user.name, role: user.role, extraPermissions: user.directPermissions ?? user.extraPermissions },
-      { module: req.body.module as PendingModule, id: req.body.id, kind: req.body.kind },
+      { id: user.id, name: user.name, role: user.role, extraPermissions: user.extraPermissions, moduleAccess: user.moduleAccess },
+      { module: req.body.module as ReminderModule, id: req.body.id },
     );
     res.status(201).json(result);
   } catch (err) {
@@ -66,7 +65,7 @@ router.get('/history', async (req: AuthenticatedRequest, res: Response, next: Ne
   try {
     const module = String(req.query.module ?? '');
     const id = String(req.query.id ?? '');
-    if (!REMINDER_MODULES.includes(module as PendingModule) || !id) {
+    if (!REMINDER_MODULES.includes(module as ReminderModule) || !id) {
       res.status(400).json({ error: 'module and id are required' });
       return;
     }

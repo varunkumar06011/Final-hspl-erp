@@ -110,8 +110,6 @@
     "pendingSince": "Pending Since",
     "pendingDays": "Pending Days",
     "sno": "S.No",
-    "reminder": "Send Reminder",
-    "lastReminder": "Last reminder {{time}}",
     "unassigned": "Unassigned",
     "pendingType": "Pending Type",
     "type": {

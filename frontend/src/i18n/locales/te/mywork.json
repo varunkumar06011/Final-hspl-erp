@@ -110,8 +110,6 @@
     "pendingSince": "పెండింగ్ ప్రారంభం",
     "pendingDays": "పెండింగ్ రోజులు",
     "sno": "క్ర.సం.",
-    "reminder": "రిమైండర్ పంపండి",
-    "lastReminder": "చివరి రిమైండర్ {{time}}",
     "unassigned": "ఎవరికీ కేటాయించలేదు",
     "pendingType": "పెండింగ్ రకం",
     "type": {

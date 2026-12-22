@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const db = vi.hoisted(() => {
   const d: Record<string, any> = {
-    purchaseOrder: { findFirst: vi.fn() },
     approvalWorkflow: { findFirst: vi.fn() },
     user: { findMany: vi.fn() },
     pendingReminder: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
@@ -13,13 +12,15 @@ const db = vi.hoisted(() => {
   return d;
 });
 vi.mock('../src/config/prisma', () => ({ prisma: db }));
+const pending = vi.hoisted(() => ({ getPending: vi.fn() }));
+vi.mock('../src/services/pending.service', async (orig) => ({ ...(await orig<typeof import('../src/services/pending.service')>()), getPending: pending.getPending }));
 const socket = vi.hoisted(() => ({ emitToUserInProject: vi.fn() }));
 vi.mock('../src/socket', () => socket);
 const push = vi.hoisted(() => ({ notifyUsers: vi.fn() }));
 vi.mock('../src/services/push.service', () => push);
 vi.mock('../src/services/project.service', () => ({ projectTitlePrefix: vi.fn(async () => '') }));
 
-import { sendReminder, ReminderError, cooldownMs } from '../src/services/reminder.service';
+import { sendReminder, ReminderError, cooldownMs, REMINDER_MODULES } from '../src/services/reminder.service';
 
 const head = { id: 'head1', name: 'Head', role: 'PROJECT_HEAD', extraPermissions: [], moduleAccess: null };
 const head2 = { id: 'head2', name: 'Head Two', role: 'HEAD_OF_CONSTRUCTION', extraPermissions: [], moduleAccess: null };
@@ -27,7 +28,9 @@ const admin = { id: 'adm', name: 'Admin', role: 'ADMIN', extraPermissions: [], m
 const accountant = { id: 'acc', name: 'Acc', role: 'ACCOUNTANT', extraPermissions: [], moduleAccess: null };
 const sender = { id: 'acc', name: 'Acc', role: 'ACCOUNTANT', extraPermissions: [] as string[] };
 
-const pendingPo = () => db.purchaseOrder.findFirst.mockResolvedValue({ poNumber: 'VGH-PO001', createdAt: new Date('2026-12-01'), createdBy: 'acc' });
+// What the All Pending list returns (the reminder only works for records in it).
+const row = (stage: string, id: string, number: string) => ({ stage, id, number, party: null, summary: null, amount: null, waitingOn: [], since: '2026-12-01T00:00:00.000Z', path: '' });
+const pendingPo = () => pending.getPending.mockResolvedValue([row('PO_APPROVAL', 'po1', 'VGH-PO001')]);
 const workflow = (steps: unknown[], approvalPolicy: string | null = null) =>
   db.approvalWorkflow.findFirst.mockResolvedValue({ approvalPolicy, steps });
 
@@ -38,19 +41,21 @@ beforeEach(() => {
   db.pendingReminder.create.mockImplementation(async ({ data }: any) => ({ id: `r-${data.recipientId}`, recipientId: data.recipientId, createdAt: new Date() }));
   db.pendingReminder.update.mockResolvedValue({});
   db.pendingReminder.updateMany.mockResolvedValue({ count: 1 });
-  db.appNotification.createMany.mockResolvedValue({ count: 1 });
-  socket.emitToUserInProject.mockResolvedValue(1);
+    socket.emitToUserInProject.mockResolvedValue(1);
 });
 
 describe('sendReminder', () => {
   it('reminds only the holders of the open approval step, not other users', async () => {
     pendingPo();
     workflow([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]);
-    const res = await sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' });
+    const res = await sendReminder('p1', sender, { module: 'PO', id: 'po1' });
     expect(res.sent.map((s) => s.recipientId)).toEqual(['head1']);
     expect(db.pendingReminder.create).toHaveBeenCalledTimes(1);
     expect(socket.emitToUserInProject).toHaveBeenCalledWith('head1', 'p1', 'reminder:received', expect.objectContaining({ number: 'VGH-PO001', senderName: 'Acc' }));
-    expect(push.notifyUsers).toHaveBeenCalledWith(['head1'], expect.anything(), 'reminder');
+    // Opens the record in All Pending, and nothing lands in the notification bell.
+    expect(socket.emitToUserInProject).toHaveBeenCalledWith('head1', 'p1', 'reminder:received', expect.objectContaining({ path: '/all-pending?focus=PO:po1', action: 'APPROVE' }));
+    expect(push.notifyUsers).toHaveBeenCalledWith(['head1'], expect.objectContaining({ url: '/all-pending?focus=PO:po1' }), 'reminder');
+    expect(db.appNotification.createMany).not.toHaveBeenCalled();
   });
 
   it('keeps admins out until a head has approved (HEAD_THEN_ADMIN), then follows to the admin', async () => {
@@ -59,34 +64,34 @@ describe('sendReminder', () => {
       { approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' },
       { approverRole: 'ADMIN', approverUserId: null, status: 'PENDING' },
     ], 'HEAD_THEN_ADMIN');
-    let res = await sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' });
+    let res = await sendReminder('p1', sender, { module: 'PO', id: 'po1' });
     expect(res.sent.map((s) => s.recipientId)).toEqual(['head1']);
 
     workflow([
       { approverRole: 'PROJECT_HEAD', approverUserId: 'head1', status: 'APPROVED' },
       { approverRole: 'ADMIN', approverUserId: null, status: 'PENDING' },
     ], 'HEAD_THEN_ADMIN');
-    res = await sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' });
+    res = await sendReminder('p1', sender, { module: 'PO', id: 'po1' });
     expect(res.sent.map((s) => s.recipientId)).toEqual(['adm']);
   });
 
   it('refuses when nothing is pending any more and sends nothing', async () => {
-    db.purchaseOrder.findFirst.mockResolvedValue(null);
-    await expect(sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' })).rejects.toMatchObject({ code: 'NOT_PENDING', status: 409 });
+    pending.getPending.mockResolvedValue([]); // approved / paid / cancelled records are not in All Pending
+    await expect(sendReminder('p1', sender, { module: 'PO', id: 'po1' })).rejects.toMatchObject({ code: 'NOT_PENDING', status: 409 });
     expect(db.pendingReminder.create).not.toHaveBeenCalled();
   });
 
   it('errors when no one is assigned to the step', async () => {
     pendingPo();
     workflow([{ approverRole: 'ACCOUNTS_HEAD', approverUserId: null, status: 'PENDING' }]);
-    await expect(sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' })).rejects.toMatchObject({ code: 'NO_RECIPIENT', status: 422 });
+    await expect(sendReminder('p1', sender, { module: 'PO', id: 'po1' })).rejects.toMatchObject({ code: 'NO_RECIPIENT', status: 422 });
   });
 
   it('does not remind the sender about their own pending action', async () => {
     pendingPo();
     workflow([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]);
     await expect(
-      sendReminder('p1', { id: 'head1', name: 'Head', role: 'PROJECT_HEAD', extraPermissions: [] }, { module: 'PO', id: 'po1', kind: 'APPROVAL' }),
+      sendReminder('p1', { id: 'head1', name: 'Head', role: 'PROJECT_HEAD', extraPermissions: [] }, { module: 'PO', id: 'po1' }),
     ).rejects.toMatchObject({ code: 'SELF_RESPONSIBLE' });
   });
 
@@ -95,7 +100,7 @@ describe('sendReminder', () => {
     workflow([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]);
     const at = new Date(Date.now() - 5 * 60_000);
     db.pendingReminder.findMany.mockResolvedValue([{ recipientId: 'head1', createdAt: at }]);
-    const err = await sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' }).catch((e) => e);
+    const err = await sendReminder('p1', sender, { module: 'PO', id: 'po1' }).catch((e) => e);
     expect(err).toBeInstanceOf(ReminderError);
     expect(err.code).toBe('COOLDOWN');
     expect(err.nextAllowedAt.getTime()).toBe(at.getTime() + cooldownMs());
@@ -103,7 +108,7 @@ describe('sendReminder', () => {
 
     // Responsibility moved to the other head: a different person, so not on cooldown.
     workflow([{ approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }]);
-    const res = await sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' });
+    const res = await sendReminder('p1', sender, { module: 'PO', id: 'po1' });
     expect(res.sent.map((s) => s.recipientId)).toEqual(['head2']);
   });
 
@@ -111,8 +116,8 @@ describe('sendReminder', () => {
     pendingPo();
     workflow([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]);
     const [a, b] = await Promise.allSettled([
-      sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' }),
-      sendReminder('p1', sender, { module: 'PO', id: 'po1', kind: 'APPROVAL' }),
+      sendReminder('p1', sender, { module: 'PO', id: 'po1' }),
+      sendReminder('p1', sender, { module: 'PO', id: 'po1' }),
     ]);
     expect([a.status, b.status].sort()).toEqual(['fulfilled', 'rejected']);
     expect(db.pendingReminder.create).toHaveBeenCalledTimes(1);
@@ -122,7 +127,18 @@ describe('sendReminder', () => {
     pendingPo();
     workflow([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]);
     await expect(
-      sendReminder('p1', { id: 'x', name: 'Site', role: 'SITE_SUPERVISOR_UNKNOWN', extraPermissions: [] }, { module: 'PO', id: 'po1', kind: 'APPROVAL' }),
+      sendReminder('p1', { id: 'x', name: 'Site', role: 'SITE_SUPERVISOR_UNKNOWN', extraPermissions: [] }, { module: 'PO', id: 'po1' }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403 });
+  });
+
+  it('reminds the accountants for an approved payment waiting to be paid, and no one else', async () => {
+    pending.getPending.mockResolvedValue([row('PAYMENT', 'pay1', 'VGH-PAY001')]);
+    const res = await sendReminder('p1', { id: 'head1', name: 'Head', role: 'PROJECT_HEAD', extraPermissions: [], moduleAccess: null }, { module: 'PAYMENT', id: 'pay1' });
+    expect(res.sent.map((s) => s.recipientId)).toEqual(['acc']);
+    expect(db.pendingReminder.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ entityType: 'PAYMENT', kind: 'PAYMENT', action: 'RECORD_PAYMENT', path: '/all-pending?focus=PAYMENT:pay1' }) }));
+  });
+
+  it('is limited to what All Pending lists', () => {
+    expect(REMINDER_MODULES).toEqual(['MPR', 'PO', 'PAYMENT']);
   });
 });

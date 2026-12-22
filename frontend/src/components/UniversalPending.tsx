@@ -26,8 +26,6 @@ import { Search as SearchIcon } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import ResponsiveTable from './ResponsiveTable';
-import ReminderButton from './ReminderButton';
-import { useReminderSummary } from '../hooks/useReminders';
 import { useUrlState } from '../hooks/useUrlState';
 import { dateLocale } from '../i18n';
 import { formatCurrency } from '../utils/enumOptions';
@@ -216,10 +214,7 @@ export default function UniversalPending() {
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
   });
-  const { data: reminders } = useReminderSummary();
-  const lastReminder = useMemo(() => new Map((reminders?.items ?? []).map((i) => [`${i.module}:${i.id}`, i.lastSentAt])), [reminders]);
 
-  const when = (iso: string) => new Date(iso).toLocaleString(dateLocale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   const date = (iso: string) => new Date(iso).toLocaleDateString(dateLocale(), { day: '2-digit', month: 'short', year: 'numeric' });
   const moduleName = useCallback((m: string) => t(`universal.modules.${m}`, { defaultValue: m }), [t]);
   const dash = t('universal.dash');
@@ -239,7 +234,6 @@ export default function UniversalPending() {
       { id: 'pendingDays', label: t('universal.pendingDays'), width: 90, sort: 'pendingDays', align: 'right' },
       { id: 'status', label: t('universal.status'), width: 170, sort: 'status' },
       { id: 'action', label: t('universal.action'), width: 150 },
-      { id: 'reminder', label: t('universal.reminder'), width: 150 },
     ],
     [t],
   );
@@ -404,7 +398,6 @@ export default function UniversalPending() {
                     </TableRow>
                   ) : (
                     data?.rows.map((r, i) => {
-                      const last = lastReminder.get(`${r.module}:${r.id}`);
                       return (
                         <TableRow key={r.key} hover>
                           <TableCell data-label={t('universal.sno')}>{rowNo + i + 1}</TableCell>
@@ -424,10 +417,6 @@ export default function UniversalPending() {
                           <TableCell data-label={t('universal.pendingDays')} align="right">{r.pendingDays}</TableCell>
                           <TableCell data-label={t('universal.status')} sx={{ whiteSpace: 'nowrap' }}>{t(`universal.statusLabel.${r.status}`)}</TableCell>
                           <TableCell data-label={t('universal.action')} sx={{ whiteSpace: 'nowrap' }}>{t(`universal.actions.${r.action}`)}</TableCell>
-                          <TableCell data-label={t('universal.reminder')} sx={{ whiteSpace: 'nowrap' }}>
-                            <ReminderButton module={r.module} id={r.id} kind={r.pendingType === 'PAYMENT' ? 'PAYMENT' : 'APPROVAL'} />
-                            {last && <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>{t('universal.lastReminder', { time: when(last) })}</Typography>}
-                          </TableCell>
                         </TableRow>
                       );
                     })

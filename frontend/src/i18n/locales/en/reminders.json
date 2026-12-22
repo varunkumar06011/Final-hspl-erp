@@ -35,5 +35,14 @@
   "soundTitle": "Reminder sound",
   "soundLabel": "Play a ringing sound when a reminder arrives",
   "soundTest": "Test sound",
-  "soundNote": "Applies to this device only. If the sound stays silent, tap anywhere on the page once and test again."
+  "soundNote": "Applies to this device only. If the sound stays silent, tap anywhere on the page once and test again.",
+  "modules": {
+    "MPR": "Purchase Request",
+    "PO": "Purchase Order",
+    "PAYMENT": "Payment"
+  },
+  "actions": {
+    "APPROVE": "Approve",
+    "RECORD_PAYMENT": "Record payment"
+  }
 }

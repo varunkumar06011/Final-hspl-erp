@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../config/api';
 
-export type ReminderKind = 'APPROVAL' | 'PAYMENT';
+/** What All Pending lists: requests (MPR) and POs to approve, approved payments to pay. */
+export type ReminderModule = 'MPR' | 'PO' | 'PAYMENT';
 
 export interface ReminderSummary {
   module: string;
@@ -36,7 +37,7 @@ export interface SendReminderResult {
 export function useSendReminder() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (v: { module: string; id: string; kind: ReminderKind }) =>
+    mutationFn: async (v: { module: ReminderModule; id: string }) =>
       (await api.post<SendReminderResult>('/reminders', v)).data,
     onSettled: () => qc.invalidateQueries({ queryKey: REMINDER_SUMMARY_KEY }),
   });

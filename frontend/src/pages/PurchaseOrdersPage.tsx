@@ -1180,7 +1180,7 @@ export default function PurchaseOrdersPage() {
                           )}
                           <StalledChip type="PO" id={row.id} />
                           {row.approvalWorkflow?.steps?.some((st) => st.digitallySigned) && <DigitallySignedChip />}
-                          {effectiveStatus === POStatus.PENDING_APPROVAL && <WaitingOn workflow={row.approvalWorkflow} since={row.createdAt} reminder={{ module: 'PO', id: row.id }} />}
+                          {effectiveStatus === POStatus.PENDING_APPROVAL && <WaitingOn workflow={row.approvalWorkflow} since={row.createdAt} />}
                           {row.isContract && <Chip label={t('contractBadge')} size="small" color="secondary" variant="outlined" />}
                           {row.contractPo && <Chip label={t('subPoOf', { n: row.contractPo.poNumber })} size="small" variant="outlined" />}
                           {needsClassification(row) && (

@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Box, Button, Chip, CircularProgress, InputAdornment, Paper, TextField, Typography } from '@mui/material';
+import { Alert, alpha, Box, Button, Chip, CircularProgress, InputAdornment, Paper, TextField, Typography } from '@mui/material';
 import { Search as SearchIcon } from '@mui/icons-material';
 import api from '../config/api';
 import RefreshButton from '../components/RefreshButton';
+import ReminderButton from '../components/ReminderButton';
+import type { ReminderModule } from '../hooks/useReminders';
 import { formatCurrency, formatDate, roleLabel } from '../utils/enumOptions';
 
 const STAGES = ['REQUEST_APPROVAL', 'PO_APPROVAL', 'PAYMENT'] as const;
@@ -23,6 +25,9 @@ interface Item {
   path: string;
 }
 
+/** The reminder module of each All Pending stage. */
+const REMINDER_MODULE: Record<Stage, ReminderModule> = { REQUEST_APPROVAL: 'MPR', PO_APPROVAL: 'PO', PAYMENT: 'PAYMENT' };
+
 const LONG_DAYS = 3;
 const days = (since: string) => Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 86_400_000));
 
@@ -32,6 +37,10 @@ export default function AllPendingPage() {
   const [stage, setStage] = useState<Stage | ''>('');
   const [longOnly, setLongOnly] = useState(false);
   const [q, setQ] = useState('');
+  // A reminder opens All Pending on its record: ?focus=<MPR|PO|PAYMENT>:<id>.
+  const [params, setParams] = useSearchParams();
+  const focus = params.get('focus');
+  const [flash, setFlash] = useState<string | null>(null);
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery<Item[]>({
     queryKey: ['/pending'],
@@ -40,6 +49,23 @@ export default function AllPendingPage() {
     refetchOnWindowFocus: 'always',
   });
   const all = useMemo(() => data ?? [], [data]);
+
+  useEffect(() => {
+    if (!focus || !data) return;
+    const hit = data.find((i) => `${REMINDER_MODULE[i.stage]}:${i.id}` === focus);
+    // Show the whole list so the row is there, then bring it into view.
+    setStage('');
+    setLongOnly(false);
+    setQ('');
+    setFlash(hit ? focus : null);
+    const next = new URLSearchParams(params);
+    next.delete('focus');
+    setParams(next, { replace: true });
+    if (!hit) return;
+    const timer = window.setTimeout(() => document.getElementById(`pending-${focus}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+    const clear = window.setTimeout(() => setFlash(null), 6000);
+    return () => { window.clearTimeout(timer); window.clearTimeout(clear); };
+  }, [focus, data]);
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -92,7 +118,12 @@ export default function AllPendingPage() {
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, opacity: isFetching ? 0.8 : 1 }}>
           {shown.map((i) => (
-            <Paper key={`${i.stage}-${i.id}`} variant="outlined" sx={{ p: 1.5 }}>
+            <Paper
+              key={`${i.stage}-${i.id}`}
+              id={`pending-${REMINDER_MODULE[i.stage]}:${i.id}`}
+              variant="outlined"
+              sx={{ p: 1.5, ...(flash === `${REMINDER_MODULE[i.stage]}:${i.id}` && { borderColor: 'warning.main', borderWidth: 2, bgcolor: (th) => alpha(th.palette.warning.main, 0.12) }) }}
+            >
               <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
                 <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Typography sx={{ fontWeight: 700 }}>{i.number}</Typography>
@@ -106,7 +137,10 @@ export default function AllPendingPage() {
                 <Typography variant="body2" color="text.secondary">
                   {t('with', { who: i.waitingOn.map((r) => roleLabel(r)).join(', ') || '—' })} · {formatDate(i.since)}
                 </Typography>
-                <Button size="small" variant="outlined" onClick={() => navigate(i.path)}>{t('open')}</Button>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <ReminderButton module={REMINDER_MODULE[i.stage]} id={i.id} />
+                  <Button size="small" variant="outlined" onClick={() => navigate(i.path)}>{t('open')}</Button>
+                </Box>
               </Box>
             </Paper>
           ))}

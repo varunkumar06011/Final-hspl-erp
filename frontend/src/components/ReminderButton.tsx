@@ -22,14 +22,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import api, { extractErrorMessage } from '../config/api';
 import { useToast } from './ToastProvider';
-import { useReminderSummary, useSendReminder, type ReminderKind, type ReminderSummary } from '../hooks/useReminders';
+import { useReminderSummary, useSendReminder, type ReminderModule, type ReminderSummary } from '../hooks/useReminders';
 
 interface Props {
-  /** Module of the pending record: MPR, SITE_BILL, QUOTATION, PO, INVOICE, PAYMENT, VOUCHER, BUDGET_REVISION, VENDOR_BANK. */
-  module: string;
+  /** Module of the All Pending row: MPR (request), PO or PAYMENT. */
+  module: ReminderModule;
   id: string;
-  /** APPROVAL for something waiting for approval, PAYMENT for an approved amount waiting to be paid. */
-  kind: ReminderKind;
   /** Show the label next to the bell (used where there is room). */
   label?: boolean;
 }
@@ -37,11 +35,10 @@ interface Props {
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /**
- * "Send reminder" bell for a record that is waiting for someone. The server finds the person
- * responsible and refuses once nothing is pending; the button only has to be placed where the
- * record is listed as pending. A reminder never changes the record.
+ * "Send reminder" bell for a row of the All Pending page. The server finds the person the record
+ * is waiting on and refuses once it has left All Pending; a reminder never changes the record.
  */
-export default function ReminderButton({ module, id, kind, label }: Props) {
+export default function ReminderButton({ module, id, label }: Props) {
   const { t } = useTranslation('reminders');
   const toast = useToast();
   const send = useSendReminder();
@@ -62,7 +59,7 @@ export default function ReminderButton({ module, id, kind, label }: Props) {
     if (send.isPending || Date.now() < busyUntil) return;
     setBusyUntil(Date.now() + 2000);
     send.mutate(
-      { module, id, kind },
+      { module, id },
       {
         onSuccess: (r) => {
           const names = r.sent.map((s) => s.recipientName).join(', ');

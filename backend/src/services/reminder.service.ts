@@ -1,20 +1,17 @@
 /**
- * Manual reminders for pending requests, approvals and payments.
+ * Manual reminders for the All Pending page (requests and POs waiting for approval, approved
+ * payments waiting to be paid).
  *
- * Someone presses "Send reminder" on a pending record; the server works out who has to act
- * on it right now, nudges exactly those people (live pop-up + sound over the socket, in-app
- * bell entry, push for closed apps) and keeps every reminder in `pending_reminders`
- * (history, counts, acknowledgement and the cooldown check).
+ * Someone presses the bell on an All Pending row; the server confirms the record is still in the
+ * All Pending list, works out who has to act on it right now, and nudges exactly those people
+ * (live pop-up + sound over the socket, push for closed apps). Every reminder is kept in
+ * `pending_reminders` (history, counts, acknowledgement and the cooldown check). Reminders are
+ * not written to the notification bell and never appear in My Work.
  *
  * A reminder never touches the record: no status, approval step or payment changes here.
  */
 import {
-  InvoiceVerificationStatus,
-  MPRStatus,
-  PaymentStatus,
   Permission,
-  POStatus,
-  QuotationStatus,
   QUOTATION_FINALIZER_ROLES,
   UserRole,
   hasPermission,
@@ -29,12 +26,17 @@ import { prisma } from '../config/prisma';
 import { emitToUserInProject } from '../socket';
 import { notifyUsers } from './push.service';
 import { projectTitlePrefix } from './project.service';
-import { getUniversalPending, type PendingActionCode, type PendingModule } from './universal-pending.service';
+import { getPending, visibleStages, type PendingStage } from './pending.service';
+import type { PendingModule } from './universal-pending.service';
 
+/** What All Pending lists: requests (MPR) and POs awaiting approval, approved payments awaiting payment. */
+export type ReminderModule = 'MPR' | 'PO' | 'PAYMENT';
+export const REMINDER_MODULES: ReminderModule[] = ['MPR', 'PO', 'PAYMENT'];
 export type ReminderKind = 'APPROVAL' | 'PAYMENT';
-export const REMINDER_MODULES: PendingModule[] = [
-  'MPR', 'SITE_BILL', 'QUOTATION', 'PO', 'INVOICE', 'PAYMENT', 'VOUCHER', 'BUDGET_REVISION'
-];
+type ReminderAction = 'APPROVE' | 'RECORD_PAYMENT';
+
+const STAGE_OF: Record<ReminderModule, PendingStage> = { MPR: 'REQUEST_APPROVAL', PO: 'PO_APPROVAL', PAYMENT: 'PAYMENT' };
+const REMINDER_SWITCH: Record<ReminderModule, string> = { MPR: 'mpr', PO: 'purchaseOrders', PAYMENT: 'payments' };
 
 export type ReminderErrorCode = 'NOT_FOUND' | 'NOT_PENDING' | 'FORBIDDEN' | 'NO_RECIPIENT' | 'SELF_RESPONSIBLE' | 'COOLDOWN';
 
@@ -61,6 +63,7 @@ export interface ReminderSender {
   name: string;
   role: string;
   extraPermissions?: string[];
+  moduleAccess?: ModuleAccessMap | null;
 }
 
 export interface Candidate {
@@ -74,10 +77,11 @@ export interface Candidate {
 /** What is pending, since when, and the rule that says who has to act. */
 interface Target {
   number: string;
-  action: PendingActionCode;
+  action: ReminderAction;
+  kind: ReminderKind;
+  /** All Pending page, opened on this record. */
   path: string;
   since: Date | null;
-  createdBy: string | null;
   /** Users who have to act (before the sender and switched-off modules are removed). */
   responsible: (users: Candidate[]) => Candidate[];
 }
@@ -85,6 +89,7 @@ interface Target {
 interface Step { approverRole: string; approverUserId: string | null; status: string }
 export interface Workflow { approvalPolicy: string | null; steps: Step[] }
 
+// Used by the Universal Pending tab's "Pending On" column (all-pending.service.ts) as well.
 export const MODULE_SWITCH: Partial<Record<PendingModule, string>> = {
   MPR: 'mpr', SITE_BILL: 'siteBills', QUOTATION: 'quotations', PO: 'purchaseOrders', INVOICE: 'invoices',
   PAYMENT: 'payments', VOUCHER: 'vouchers', BUDGET_REVISION: 'budgetHeads',
@@ -134,101 +139,29 @@ async function workflowOf(projectId: string, entityId: string): Promise<Workflow
 
 export const hasOpenStep = (wf: Workflow | null) => !!wf && wf.steps.some((s) => s.status === 'PENDING');
 
-/** The pending approval for one record, or null when nothing is waiting any more. */
-async function approvalTarget(projectId: string, module: PendingModule, id: string): Promise<Target | null> {
-  const where = { id, projectId, deletedAt: null } as const;
-  switch (module) {
-    case 'MPR':
-    case 'SITE_BILL': {
-      const r = await prisma.materialPurchaseRequest.findFirst({
-        where: { ...where, isSiteBill: module === 'SITE_BILL' },
-        select: { mprNumber: true, status: true, createdAt: true, createdBy: true },
-      });
-      if (!r || ![MPRStatus.SUBMITTED, MPRStatus.APPROVED].includes(r.status as MPRStatus)) return null;
-      const wf = await workflowOf(projectId, id);
-      if (!hasOpenStep(wf)) return null;
-      return {
-        number: r.mprNumber, action: 'APPROVE', since: r.createdAt, createdBy: r.createdBy, responsible: approversOf(wf),
-        path: module === 'SITE_BILL' ? '/site-bills' : `/material-purchase-requests?id=${id}`,
-      };
-    }
-    case 'PO': {
-      const r = await prisma.purchaseOrder.findFirst({ where: { ...where, status: POStatus.PENDING_APPROVAL }, select: { poNumber: true, createdAt: true, createdBy: true } });
-      if (!r) return null;
-      const wf = await workflowOf(projectId, id);
-      return { number: r.poNumber, action: 'APPROVE', since: r.createdAt, createdBy: r.createdBy, responsible: approversOf(wf), path: `/pos?id=${id}` };
-    }
-    case 'INVOICE': {
-      const r = await prisma.vendorInvoice.findFirst({
-        where: { ...where, verificationStatus: InvoiceVerificationStatus.PENDING },
-        select: { invoiceCode: true, createdAt: true, createdBy: true },
-      });
-      if (!r) return null;
-      const wf = await workflowOf(projectId, id);
-      return { number: r.invoiceCode, action: 'APPROVE', since: r.createdAt, createdBy: r.createdBy, responsible: approversOf(wf), path: `/invoices?id=${id}` };
-    }
-    case 'PAYMENT': {
-      const r = await prisma.paymentRequest.findFirst({
-        where: { ...where, status: PaymentStatus.PENDING },
-        select: { paymentCode: true, createdAt: true, createdBy: true },
-      });
-      if (!r) return null;
-      const wf = await workflowOf(projectId, id);
-      return {
-        number: r.paymentCode, action: 'REVIEW', since: r.createdAt, createdBy: r.createdBy, path: `/payments?id=${id}`,
-        responsible: hasOpenStep(wf) ? approversOf(wf) : paymentApprovers,
-      };
-    }
-    case 'VOUCHER': {
-      const r = await prisma.journalVoucher.findFirst({ where: { ...where, status: 'PENDING_APPROVAL' }, select: { jvNumber: true, createdAt: true, createdBy: true } });
-      if (!r) return null;
-      const wf = await workflowOf(projectId, id);
-      return { number: r.jvNumber, action: 'APPROVE', since: r.createdAt, createdBy: r.createdBy, responsible: approversOf(wf), path: `/vouchers?id=${id}` };
-    }
-    case 'QUOTATION': {
-      const r = await prisma.quotation.findFirst({
-        where: { ...where, status: { in: [QuotationStatus.SUBMITTED, QuotationStatus.UNDER_REVIEW] } },
-        select: { quotationNumber: true, createdAt: true, createdBy: true },
-      });
-      if (!r) return null;
-      return { number: r.quotationNumber, action: 'FINALIZE', since: r.createdAt, createdBy: r.createdBy, responsible: finalizers, path: `/quotations?id=${id}` };
-    }
-    case 'BUDGET_REVISION': {
-      const r = await prisma.budgetRevision.findFirst({
-        where: { id, projectId, status: 'PENDING' },
-        select: { budgetHeadId: true, requestedAt: true, budgetHead: { select: { particulars: true } } },
-      });
-      if (!r) return null;
-      return { number: r.budgetHead.particulars, action: 'APPROVE', since: r.requestedAt, createdBy: null, responsible: adminFinance, path: `/budget-heads?id=${r.budgetHeadId}` };
-    }
-    default:
-      return null;
-  }
-}
+/** Where the All Pending page shows this record: the row is scrolled to and highlighted. */
+export const allPendingPath = (module: ReminderModule, id: string) => `/all-pending?focus=${module}:${id}`;
 
-/** The pending payment of one record: looked up in the same computation Universal Pending uses. */
-async function paymentTarget(projectId: string, module: PendingModule, id: string): Promise<Target | null> {
-  const all = await getUniversalPending(projectId, { id: 'reminder', role: UserRole.ADMIN, extraPermissions: ['*'] });
-  const hit = all.payments.find((p) => p.module === module && p.id === id);
+/**
+ * The pending record, or null once it has left All Pending (decided, paid, cancelled...).
+ * Membership comes from the All Pending list itself, so a reminder is possible exactly where
+ * the page shows a row.
+ */
+export async function loadTarget(projectId: string, module: ReminderModule, id: string): Promise<Target | null> {
+  const all = await getPending(projectId, { role: UserRole.ADMIN, extraPermissions: ['*'] });
+  const hit = all.find((i) => i.stage === STAGE_OF[module] && i.id === id);
   if (!hit) return null;
-  return { number: hit.number, action: hit.action, path: hit.path, since: new Date(hit.since), createdBy: null, responsible: accountants };
+  const path = allPendingPath(module, id);
+  const since = new Date(hit.since);
+  if (module === 'PAYMENT') {
+    return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: accountants };
+  }
+  return { number: hit.number, action: 'APPROVE', kind: 'APPROVAL', path, since, responsible: approversOf(await workflowOf(projectId, id)) };
 }
 
-export async function loadTarget(projectId: string, module: PendingModule, id: string, kind: ReminderKind): Promise<Target | null> {
-  return kind === 'PAYMENT' ? paymentTarget(projectId, module, id) : approvalTarget(projectId, module, id);
-}
-
-/** Who may send reminders: people who work with approvals, finance or requests, and whoever raised the record. */
-export function mayRemind(sender: ReminderSender, createdBy: string | null): boolean {
-  const extra = sender.extraPermissions;
-  return (
-    (!!createdBy && createdBy === sender.id) ||
-    isAdminRole(sender.role) ||
-    hasPermission(sender.role, Permission.VIEW_FINANCIALS, extra) ||
-    hasPermission(sender.role, Permission.VIEW_MPR, extra) ||
-    hasPermission(sender.role, Permission.CREATE_MPR, extra) ||
-    (QUOTATION_FINALIZER_ROLES as readonly string[]).includes(sender.role)
-  );
+/** The sender must be able to see this record in All Pending, the same rule the page itself uses. */
+export function maySee(sender: ReminderSender, module: ReminderModule): boolean {
+  return visibleStages({ role: sender.role, extraPermissions: sender.extraPermissions, moduleAccess: sender.moduleAccess }).has(STAGE_OF[module]);
 }
 
 export interface SendResult {
@@ -244,26 +177,26 @@ const inFlight = new Set<string>();
 export async function sendReminder(
   projectId: string,
   sender: ReminderSender,
-  input: { module: PendingModule; id: string; kind: ReminderKind },
+  input: { module: ReminderModule; id: string },
 ): Promise<SendResult> {
-  const { module, id, kind } = input;
+  const { module, id } = input;
   const key = `${module}:${id}`;
   // A second click while the first is still being handled is simply refused.
   if (inFlight.has(key)) throw new ReminderError('COOLDOWN', 429, 'A reminder for this request is already being sent.', new Date(Date.now() + cooldownMs()));
   inFlight.add(key);
   try {
-    const target = await loadTarget(projectId, module, id, kind);
+    if (!maySee(sender, module)) throw new ReminderError('FORBIDDEN', 403, 'You are not allowed to send reminders for this record.');
+    const target = await loadTarget(projectId, module, id);
     if (!target) throw new ReminderError('NOT_PENDING', 409, 'Nothing is pending on this record any more, so a reminder cannot be sent.');
-    if (!mayRemind(sender, target.createdBy)) throw new ReminderError('FORBIDDEN', 403, 'You are not allowed to send reminders for this record.');
 
     const users = (await prisma.user.findMany({
       where: { isActive: true, role: { not: 'PHOTO_UPLOADER' } },
       select: { id: true, name: true, role: true, extraPermissions: true, moduleAccess: true },
     })) as unknown as Candidate[];
-    const moduleKey = MODULE_SWITCH[module];
+    const moduleKey = REMINDER_SWITCH[module];
     const responsible = target
       .responsible(users)
-      .filter((u) => !moduleKey || !isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, moduleKey));
+      .filter((u) => !isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, moduleKey));
     if (responsible.length === 0) {
       throw new ReminderError('NO_RECIPIENT', 422, 'No one is assigned to act on this request yet, so there is nobody to remind.');
     }
@@ -296,7 +229,7 @@ export async function sendReminder(
         rows.push(
           await tx.pendingReminder.create({
             data: {
-              projectId, entityType: module, entityId: id, entityNumber: target.number, kind, action: target.action,
+              projectId, entityType: module, entityId: id, entityNumber: target.number, kind: target.kind, action: target.action,
               path: target.path, senderId: sender.id, recipientId: r.id, pendingSince: target.since,
             },
             select: { id: true, recipientId: true, createdAt: true },
@@ -322,17 +255,14 @@ export async function sendReminder(
     }
     const ids = created.rows.map((r) => r.recipientId);
     const title = `${prefix}Reminder: ${target.number}`;
-    const body = `${sender.name} is waiting for you to ${ACTION_TEXT[target.action] ?? 'act'} ${target.number}.`;
+    const body = `${sender.name} is waiting for you to ${ACTION_TEXT[target.action]} ${target.number}.`;
     let push = false;
     try {
-      await prisma.appNotification.createMany({
-        data: ids.map((userId) => ({ userId, projectId, type: 'REMINDER', title, body, url: target.path, entityType: module })),
-      });
       await notifyUsers(ids, { entityType: module, entityId: id, title, body, url: target.path }, 'reminder');
       push = true;
       await prisma.pendingReminder.updateMany({ where: { id: { in: created.rows.map((r) => r.id) } }, data: { pushSent: true } });
     } catch (err) {
-      console.error('[Reminder] push/in-app notification failed:', err);
+      console.error('[Reminder] push notification failed:', err);
     }
 
     return {
@@ -346,10 +276,7 @@ export async function sendReminder(
   }
 }
 
-const ACTION_TEXT: Record<string, string> = {
-  APPROVE: 'approve', FINALIZE: 'finalize', REVIEW: 'review', RECORD_PAYMENT: 'record the payment for',
-  REQUEST_PAYMENT: 'raise the payment for', ADD_INVOICE: 'add the invoice for', CREATE_SITE_PO: 'put on a PO',
-};
+const ACTION_TEXT: Record<ReminderAction, string> = { APPROVE: 'approve', RECORD_PAYMENT: 'record the payment for' };
 
 // ─── Status, history, inbox ──────────────────────────────────
 
