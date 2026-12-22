@@ -11,6 +11,7 @@
   "typeImage": "Image",
   "typeFile": "File",
   "download": "Download",
+  "viewFile": "View file",
   "openNewTab": "Open in New Tab",
   "pdfTitle": "Quotation PDF",
   "notPreviewable": "File type not previewable in-browser. Use Download or Open in New Tab.",

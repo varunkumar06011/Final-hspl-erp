@@ -84,7 +84,7 @@ interface LinkedFilesProps {
 export default function LinkedFiles({ recordType, recordId, readOnly, size = 'small' }: LinkedFilesProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { openPath, viewer } = useFileViewer();
+  const { openGallery, viewer } = useFileViewer();
   const [error, setError] = useState('');
   const [proofNumber, setProofNumber] = useState('');
   const queryKey = ['attachments', 'related', recordType, recordId];
@@ -199,7 +199,7 @@ export default function LinkedFiles({ recordType, recordId, readOnly, size = 'sm
               />
               <Box sx={{ display: 'flex', flexShrink: 0 }}>
                 <Tooltip title={t('shared.view')}>
-                  <IconButton size="small" onClick={() => openPath(row.fileRoute, row.fileName)}>
+                  <IconButton size="small" onClick={() => openGallery(rows.map((r) => ({ path: r.fileRoute, fileName: r.fileName })), row.fileRoute)}>
                     <ViewIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>

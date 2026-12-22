@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Box,
@@ -9,15 +9,10 @@ import {
   CircularProgress,
   DialogContent,
   DialogTitle,
-  IconButton,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import {
-  ArrowBackIosNew as PrevIcon,
-  ArrowForwardIos as NextIcon,
   CheckCircle as CheckIcon,
-  Close as CloseIcon,
   Download as DownloadIcon,
   FactCheck as ProofsIcon,
   InsertDriveFile as FileIcon,
@@ -28,8 +23,8 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import api, { extractErrorMessage } from '../../config/api';
-import { downloadPath, printPdfBlob } from '../../utils/file';
-import MediaViewer from '../MediaViewer';
+import { printPdfBlob } from '../../utils/file';
+import { FileViewerDialog } from '../FileViewerDialog';
 import ResponsiveDialog from '../ResponsiveDialog';
 
 // ── response of GET /combined-records/:type/:id/proofs ──
@@ -59,7 +54,7 @@ function useProofUrl(proof: Proof | undefined, enabled = true): { url: string | 
     queryKey: ['combined-proof-blob', proof?.viewRoute],
     queryFn: async () => (await api.get(proof!.viewRoute, { responseType: 'blob' })).data as Blob,
     enabled: wants,
-    staleTime: Infinity,
+    staleTime: 30_000, // a picture may be rotated by someone else
     gcTime: 5 * 60_000,
     retry: 1,
   });
@@ -111,73 +106,6 @@ function Thumb({ proof, size, onClick, children }: { proof: Proof; size: number 
       </Box>
       {children}
     </Box>
-  );
-}
-
-/** Big view of one proof with previous / next arrows (buttons and keyboard). */
-function Lightbox({ items, index, onIndex, onClose }: { items: Proof[]; index: number; onIndex: (i: number) => void; onClose: () => void }) {
-  const { t } = useTranslation('combined');
-  const proof = items[index];
-  const { url, blob, failed } = useProofUrl(proof);
-  const go = useCallback((d: number) => onIndex(Math.min(items.length - 1, Math.max(0, index + d))), [index, items.length, onIndex]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft') go(-1);
-      else if (e.key === 'ArrowRight') go(1);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [go]);
-
-  if (!proof) return null;
-  const arrow = (side: 'left' | 'right', disabled: boolean) => (
-    <IconButton
-      aria-label={side === 'left' ? t('proofs.prev') : t('proofs.next')}
-      disabled={disabled}
-      onClick={() => go(side === 'left' ? -1 : 1)}
-      sx={{
-        position: 'absolute', top: '50%', [side]: { xs: 4, sm: 12 }, transform: 'translateY(-50%)', zIndex: 3,
-        bgcolor: 'rgba(0,0,0,0.55)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.8)' }, '&.Mui-disabled': { opacity: 0.25, color: '#fff' },
-      }}
-    >
-      {side === 'left' ? <PrevIcon /> : <NextIcon />}
-    </IconButton>
-  );
-
-  return (
-    <ResponsiveDialog open onClose={onClose} maxWidth="lg" fullWidth hideCloseButton>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
-        <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography variant="subtitle1" fontWeight={700} noWrap>
-            {t(`proofs.stage.${proof.stage}`)}{proof.recordLabel ? ` ${proof.recordLabel}` : ''}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" noWrap display="block">
-            {[proof.fileName, proof.description, proof.uploadedBy].filter(Boolean).join(' · ')}
-          </Typography>
-        </Box>
-        <Chip size="small" label={t('proofs.pageOf', { n: index + 1, total: items.length })} />
-        <Tooltip title={t('proofs.download1')}>
-          <IconButton onClick={() => void downloadPath(proof.viewRoute, proof.fileName)}><DownloadIcon /></IconButton>
-        </Tooltip>
-        <IconButton aria-label={t('proofs.close')} onClick={onClose}><CloseIcon /></IconButton>
-      </DialogTitle>
-      <DialogContent dividers sx={{ position: 'relative', p: 0, bgcolor: '#111', minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        {arrow('left', index === 0)}
-        {arrow('right', index === items.length - 1)}
-        {proof.format === 'other' ? (
-          <Alert severity="info" sx={{ m: 3 }}>{t('proofs.noPreview')}</Alert>
-        ) : failed ? (
-          <Alert severity="error" sx={{ m: 3 }}>{t('proofs.loadFailed')}</Alert>
-        ) : !url ? (
-          <CircularProgress sx={{ color: '#fff' }} />
-        ) : blob ? (
-          <Box sx={{ width: '100%', p: 1, bgcolor: 'background.paper' }}>
-            <MediaViewer key={proof.key} blob={blob} kind={proof.format === 'pdf' ? 'pdf' : 'image'} fileName={proof.fileName} maxHeight="70vh" />
-          </Box>
-        ) : null}
-      </DialogContent>
-    </ResponsiveDialog>
   );
 }
 
@@ -351,7 +279,18 @@ export default function ProofsPanel({ type, id }: { type: string; id: string }) 
         </DialogContent>
       </ResponsiveDialog>
 
-      {viewIndex !== null && <Lightbox items={all} index={viewIndex} onIndex={setViewIndex} onClose={() => setViewIndex(null)} />}
+      {viewIndex !== null && (
+        <FileViewerDialog
+          items={all.map((p) => ({
+            path: p.viewRoute,
+            fileName: p.fileName,
+            title: `${t(`proofs.stage.${p.stage}`)}${p.recordLabel ? ` ${p.recordLabel}` : ''}`,
+            subtitle: [p.fileName, p.description, p.uploadedBy].filter(Boolean).join(' · '),
+          }))}
+          startIndex={viewIndex}
+          onClose={() => setViewIndex(null)}
+        />
+      )}
     </>
   );
 }

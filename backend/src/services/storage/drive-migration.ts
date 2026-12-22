@@ -25,6 +25,7 @@ import {
   mimeFromName,
   replaceFileReferences,
   countFileReferences,
+  imageHistoryPaths,
 } from './file-refs';
 
 type DriveFile = DriveFileMeta;
@@ -261,6 +262,7 @@ export async function referencedDriveIds(db: Db): Promise<Set<string>> {
       cursor = rows[rows.length - 1].id as string;
     }
   }
+  for (const p of await imageHistoryPaths(db)) if (isDrivePath(p)) ids.add(driveIdOf(p));
   return ids;
 }
 

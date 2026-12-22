@@ -33,7 +33,7 @@ function signUnlock(documentId: string, userId: string): string {
 }
 
 /** True when the token is a valid, unexpired unlock for this document and user. */
-function isUnlocked(token: string | undefined, documentId: string, userId: string): boolean {
+export function isUnlocked(token: string | undefined, documentId: string, userId: string): boolean {
   if (!token) return false;
   try {
     const d = jwt.verify(token, UNLOCK_SECRET) as { kind?: string; documentId?: string; userId?: string };

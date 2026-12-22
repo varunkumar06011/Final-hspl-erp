@@ -19,6 +19,7 @@ import {
 } from '@mui/icons-material';
 import api, { extractErrorMessage } from '../config/api';
 import { useFileViewer } from './FileViewerDialog';
+import { useFileRevision } from '../utils/fileRevision';
 import CameraCapture from './CameraCapture';
 
 import { useTranslation } from 'react-i18next';
@@ -66,7 +67,8 @@ export default function VoucherProofAttachment({
 }: VoucherProofAttachmentProps) {
   const { t } = useTranslation('vouchers');
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { openFile, viewer } = useFileViewer();
+  const { openGallery, viewer } = useFileViewer();
+  const revision = useFileRevision((s) => s.revision);
 
   // Pending file preview URL (derived from pendingFile prop)
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
@@ -107,8 +109,9 @@ export default function VoucherProofAttachment({
   }, [voucherId]);
 
   useEffect(() => {
+    if (revision) setPreviewUrls({});
     loadAttachments();
-  }, [loadAttachments]);
+  }, [loadAttachments, revision]);
 
   // ── Cleanup blob URLs on unmount ──
   useEffect(() => {
@@ -204,7 +207,8 @@ export default function VoucherProofAttachment({
   };
 
   // ── View a saved attachment in-page ──
-  const previewAttachment = (attachment: SavedAttachment) => openFile('attachments', attachment.id, attachment.fileName);
+  const previewAttachment = (attachment: SavedAttachment) =>
+    openGallery(attachments.map((a) => ({ path: `/attachments/${a.id}/file`, fileName: a.fileName })), `/attachments/${attachment.id}/file`);
 
   const hasVoucher = !!voucherId;
   const showPending = !!pendingFile;

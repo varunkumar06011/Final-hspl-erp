@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import {
   Box,
   Typography,
@@ -40,6 +40,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { IssueSeverity, IssueCategory, IssueStatus } from '@hospital-erp/shared';
 import { enumToOptions, formatDate, STATUS_COLORS, enumLabel } from '../utils/enumOptions';
 import api, { extractErrorMessage } from '../config/api';
+import { useFileViewer } from '../components/FileViewerDialog';
+import { useFileRevision } from '../utils/fileRevision';
 import { insertRow, patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optimistic';
 import { useDeepLinkRow } from '../hooks/useDeepLinkRow';
 import { useUrlFilters } from '../hooks/useUrlFilters';
@@ -266,6 +268,12 @@ export default function IssuesPage() {
     setError('');
     setCloseFile(file);
   }
+
+  const { openPath, viewer } = useFileViewer();
+  const revision = useFileRevision((s) => s.revision);
+  useEffect(() => {
+    if (revision && proofTarget) void openProof(proofTarget);
+  }, [revision]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function openProof(issue: IssueRow) {
     setProofTarget(issue);
@@ -499,6 +507,8 @@ export default function IssuesPage() {
         </DialogActions>
       </ResponsiveDialog>
 
+      {viewer}
+
       {/* Closure Photo Proof Dialog */}
       <ResponsiveDialog open={!!proofTarget} onClose={closeProof} maxWidth="sm" fullWidth>
         <DialogTitle>{tr('closureProof')}</DialogTitle>
@@ -511,7 +521,15 @@ export default function IssuesPage() {
               <Typography variant="body2"><strong>{tr('notes')}</strong> {proofTarget.closureNotes}</Typography>
             )}
             {proofUrl ? (
-              <Box component="img" src={proofUrl} sx={{ width: '100%', maxHeight: 400, objectFit: 'contain', borderRadius: 1 }} />
+              <Box
+                component="img"
+                src={proofUrl}
+                role="button"
+                tabIndex={0}
+                onClick={() => proofTarget && openPath(`/issues/${proofTarget.id}/closure-photo`, `${proofTarget.title}.jpg`)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && proofTarget) openPath(`/issues/${proofTarget.id}/closure-photo`, `${proofTarget.title}.jpg`); }}
+                sx={{ width: '100%', maxHeight: 400, objectFit: 'contain', borderRadius: 1, cursor: 'zoom-in' }}
+              />
             ) : (
               <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={28} /></Box>
             )}

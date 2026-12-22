@@ -47,6 +47,7 @@ export const FILE_COLUMNS: FileColumn[] = [
   { model: 'attachment', column: 'filePath', mimeColumn: 'mimeType', nameColumn: 'fileName', module: 'Attachments' },
   { model: 'chatAttachment', column: 'filePath', mimeColumn: 'mimeType', nameColumn: 'fileName', module: 'Chat' },
   { model: 'project', column: 'logoUrl', module: 'Project Logos' },
+  // Rotation history keeps the earlier files of an image alive for audit.
   { model: 'fileFingerprint', column: 'filePath', mimeColumn: 'mimeType', nameColumn: 'fileName', module: 'Other', bookkeeping: true },
 ];
 
@@ -62,6 +63,63 @@ function delegate(client: Client, model: string): Delegate | undefined {
   return client?.[model] as Delegate | undefined;
 }
 
+/**
+ * Image rotation history is kept in the audit log (entityType IMAGE_ROTATION), not in a table
+ * of its own. The paths it names are files to keep: earlier versions stay for audit.
+ */
+export const IMAGE_HISTORY = 'IMAGE_ROTATION';
+
+export interface ImageHistoryEntry {
+  mode: 'REPLACE' | 'NEW' | 'MOVED';
+  originalPath: string;
+  previousPath: string;
+  newPath: string;
+  degrees: number;
+  fileName: string;
+  newFileRoute?: string;
+}
+
+/** Audit rows whose `newValue[key]` is `filePath`. */
+export const historyWhere = (key: keyof ImageHistoryEntry, filePath: string) => ({
+  entityType: IMAGE_HISTORY,
+  newValue: { path: [key], equals: filePath },
+});
+
+/** Every path the rotation history names. */
+export async function imageHistoryPaths(client: Client = prisma): Promise<string[]> {
+  const rows: Array<{ newValue: unknown }> =
+    (await client?.auditLog?.findMany({ where: { entityType: IMAGE_HISTORY }, select: { newValue: true } })) ?? [];
+  return rows.flatMap((r) => {
+    const v = r.newValue as ImageHistoryEntry | null;
+    return v ? [v.originalPath, v.previousPath, v.newPath].filter(Boolean) : [];
+  });
+}
+
+/** A file moved to another store: add history entries so it is still found under its new path. */
+async function followInHistory(from: string, to: string, client: Client): Promise<void> {
+  if (!client?.auditLog) return;
+  const rows: Array<Record<string, unknown>> = await client.auditLog.findMany({
+    where: { entityType: IMAGE_HISTORY, OR: [historyWhere('newPath', from), historyWhere('originalPath', from)] },
+    orderBy: { timestamp: 'desc' },
+  });
+  const done = new Set<unknown>();
+  for (const row of rows) {
+    if (done.has(row.projectId)) continue;
+    done.add(row.projectId);
+    const v = row.newValue as ImageHistoryEntry;
+    const entry: ImageHistoryEntry = {
+      mode: 'MOVED',
+      originalPath: v.originalPath,
+      previousPath: from,
+      newPath: to,
+      degrees: v.newPath === from ? v.degrees : 0,
+      fileName: v.fileName,
+    };
+    const { projectId, userId, action, entityType, entityId } = row;
+    await client.auditLog.create({ data: { projectId, userId, action, entityType, entityId, newValue: entry } });
+  }
+}
+
 /** How many records (excluding bookkeeping copies) still point at `filePath`. */
 export async function countFileReferences(filePath: string, client: Client = prisma): Promise<number> {
   const counts = await Promise.all(
@@ -71,7 +129,11 @@ export async function countFileReferences(filePath: string, client: Client = pri
       return d.count({ where: { [c.column]: filePath } });
     }),
   );
-  return counts.reduce((s, n) => s + n, 0);
+  const kept: number =
+    (await client?.auditLog?.count({
+      where: { entityType: IMAGE_HISTORY, OR: [historyWhere('originalPath', filePath), historyWhere('previousPath', filePath)] },
+    })) ?? 0;
+  return counts.reduce((s, n) => s + n, kept);
 }
 
 /** Points every record (and bookkeeping copy) that uses `from` at `to`. Returns rows changed. */
@@ -83,6 +145,7 @@ export async function replaceFileReferences(from: string, to: string, client: Cl
     const res = await d.updateMany({ where: { [c.column]: from }, data: { [c.column]: to } });
     changed += res.count;
   }
+  if (changed) await followInHistory(from, to, client);
   return changed;
 }
 

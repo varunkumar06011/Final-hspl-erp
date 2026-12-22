@@ -1,8 +1,7 @@
 import { memo, useRef, useState } from 'react';
-import { Box, Dialog, IconButton, Menu, MenuItem, Typography } from '@mui/material';
+import { Box, IconButton, Menu, MenuItem, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import {
-  Download as DownloadIcon,
   ContentCopy as CopyIcon,
   Delete as DeleteIcon,
   Edit as EditIcon,
@@ -14,9 +13,9 @@ import { useTranslation } from 'react-i18next';
 import { dateLocale } from '../../i18n';
 import { downloadFile } from '../../utils/file';
 import { SecureImage } from '../SecureImage';
-import { RemoteMediaViewer } from '../MediaViewer';
+import { useFileViewer } from '../FileViewerDialog';
 import { CommentBody } from '../CommentsButton';
-import type { ChatAttachmentDTO, ChatMessageDTO } from './chatTypes';
+import type { ChatMessageDTO } from './chatTypes';
 
 const SWIPE_TRIGGER_PX = 64;
 const SWIPE_MAX_PX = 96;
@@ -64,7 +63,7 @@ function ChatMessageItem({
 }: ChatMessageItemProps) {
   const { t } = useTranslation('chat');
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
-  const [lightbox, setLightbox] = useState<ChatAttachmentDTO | null>(null);
+  const { openGallery, viewer } = useFileViewer();
   const deleted = !!message.deletedAt;
 
   // ── Swipe right to reply (touch). Vertical scrolling is left alone. ──
@@ -72,7 +71,8 @@ function ChatMessageItem({
   const touch = useRef<{ x: number; y: number; axis: 'h' | 'v' | null } | null>(null);
 
   const onTouchStart = (e: React.TouchEvent) => {
-    if (deleted) return;
+    // a swipe inside the picture viewer (drawn outside this bubble) is not a reply
+    if (deleted || !e.currentTarget.contains(e.target as Node)) return;
     const p = e.touches[0];
     touch.current = { x: p.clientX, y: p.clientY, axis: null };
   };
@@ -224,7 +224,7 @@ function ChatMessageItem({
               {images.length > 0 && (
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: message.body || docs.length ? 0.5 : 0 }}>
                   {images.map((a) => (
-                    <Box key={a.id} onClick={() => setLightbox(a)} sx={{ cursor: 'zoom-in', lineHeight: 0 }}>
+                    <Box key={a.id} onClick={() => openGallery(images.map((i) => ({ path: `/chat/attachments/${i.id}/file`, fileName: i.fileName })), `/chat/attachments/${a.id}/file`)} sx={{ cursor: 'zoom-in', lineHeight: 0 }}>
                       <SecureImage
                         route="chat/attachments"
                         id={a.id}
@@ -319,20 +319,7 @@ function ChatMessageItem({
         )}
       </Menu>
 
-      <Dialog open={!!lightbox} onClose={() => setLightbox(null)} maxWidth="lg">
-        {lightbox && (
-          <Box sx={{ position: 'relative', p: 1, minWidth: { sm: 480 }, bgcolor: 'background.paper' }}>
-            <RemoteMediaViewer route="chat/attachments" id={lightbox.id} fileName={lightbox.fileName} maxHeight="80vh" />
-            <IconButton
-              aria-label={t('attachment')}
-              onClick={() => void downloadFile('chat/attachments', lightbox.id, lightbox.fileName)}
-              sx={{ position: 'absolute', right: 8, bottom: 8, bgcolor: 'background.paper', '&:hover': { bgcolor: 'action.hover' } }}
-            >
-              <DownloadIcon />
-            </IconButton>
-          </Box>
-        )}
-      </Dialog>
+      {viewer}
     </Box>
   );
 }

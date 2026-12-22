@@ -41,6 +41,7 @@ import { useTranslation } from 'react-i18next';
 import api, { extractErrorMessage } from '../config/api';
 import { formatDateTime } from '../utils/enumOptions';
 import ResponsiveDialog from './ResponsiveDialog';
+import { useFileViewer } from './FileViewerDialog';
 import ResponsiveTable from './ResponsiveTable';
 import RefreshButton from './RefreshButton';
 import FilePicker from './FilePicker';
@@ -89,6 +90,7 @@ const FALLBACK_CATEGORIES = [
 ];
 
 export default function DocumentLibraryTab() {
+  const { openGallery, viewer } = useFileViewer();
   const { t: tr } = useTranslation('documents');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -111,7 +113,6 @@ export default function DocumentLibraryTab() {
   const [debouncedTargetInput, setDebouncedTargetInput] = useState('');
   const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<{ row: LibraryRow; url: string | null; previewable: boolean } | null>(null);
   const [sharedQueue, setSharedQueue] = useState<File[]>([]);
   const [fileLabel, setFileLabel] = useState('');
   const [renameRow, setRenameRow] = useState<LibraryRow | null>(null);
@@ -237,26 +238,20 @@ export default function DocumentLibraryTab() {
     return (await api.get(row.fileRoute, { responseType: 'blob' })).data as Blob;
   }
 
-  // Opens the file in an in-page viewer (images and PDFs); other types offer Download.
-  async function handleView(row: LibraryRow) {
-    const mime = (row.mimeType ?? '').toLowerCase();
-    const previewable = mime.startsWith('image/') || mime === 'application/pdf';
-    setPreview({ row, url: null, previewable });
-    if (!previewable) return;
-    try {
-      const blob = await fetchBlob(row);
-      setPreview((p) =>
-        p && p.row.key === row.key ? { ...p, url: window.URL.createObjectURL(new Blob([blob], { type: mime })) } : p
-      );
-    } catch {
-      setPreview(null);
-      setError(tr('libErrOpen'));
-    }
-  }
-
-  function closePreview() {
-    if (preview?.url) window.URL.revokeObjectURL(preview.url);
-    setPreview(null);
+  // Opens the file in the shared viewer; the arrows walk the files of this page of the library.
+  function handleView(row: LibraryRow) {
+    openGallery(
+      rows.map((r) => ({
+        path: r.fileRoute,
+        fileName: r.fileName,
+        actions: r.linkedPath
+          ? (leave: (then?: () => void) => void) => (
+              <Button startIcon={<InfoIcon />} onClick={() => leave(() => navigate(r.linkedPath!))}>{tr('libOpenRecord')}</Button>
+            )
+          : undefined,
+      })),
+      row.fileRoute
+    );
   }
 
   async function handleDownload(row: LibraryRow) {
@@ -428,31 +423,7 @@ export default function DocumentLibraryTab() {
         />
       </Card>
 
-      <ResponsiveDialog open={!!preview} onClose={closePreview} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ wordBreak: 'break-all' }}>{preview?.row.fileName}</DialogTitle>
-        <DialogContent>
-          {preview && !preview.previewable ? (
-            <Alert severity="info">{tr('libPreviewUnavailable')}</Alert>
-          ) : preview?.url ? (
-            preview.row.fileType === 'IMAGE' ? (
-              <Box component="img" src={preview.url} alt={preview.row.fileName} sx={{ maxWidth: '100%', maxHeight: '70vh', display: 'block', mx: 'auto' }} />
-            ) : (
-              <Box component="iframe" src={preview.url} title={preview.row.fileName} sx={{ width: '100%', height: '70vh', border: 0 }} />
-            )
-          ) : (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>
-          )}
-        </DialogContent>
-        <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
-          {preview?.row.linkedPath && (
-            <Button startIcon={<InfoIcon />} onClick={() => { const p = preview.row.linkedPath!; closePreview(); navigate(p); }}>
-              {tr('libOpenRecord')}
-            </Button>
-          )}
-          <Button startIcon={<DownloadIcon />} onClick={() => preview && handleDownload(preview.row)}>{tr('libDownload')}</Button>
-          <Button variant="contained" onClick={closePreview}>{tr('libClose')}</Button>
-        </DialogActions>
-      </ResponsiveDialog>
+      {viewer}
 
       <ResponsiveDialog open={!!renameRow} onClose={() => setRenameRow(null)} maxWidth="sm" fullWidth>
         <DialogTitle>{tr('libRenameTitle')}</DialogTitle>

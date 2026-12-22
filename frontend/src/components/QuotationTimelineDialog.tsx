@@ -32,6 +32,8 @@ import ResponsiveDialog from './ResponsiveDialog';
 import api, { extractErrorMessage } from '../config/api';
 import { formatCurrency, formatDate, formatDateTime } from '../utils/enumOptions';
 import { fetchFileUrl, downloadFile } from '../utils/file';
+import { useFileViewer } from './FileViewerDialog';
+import { useFileRevision } from '../utils/fileRevision';
 import { useTranslation, Trans } from 'react-i18next';
 import { enumLabel, roleLabel } from '../utils/enumOptions';
 import type { TFunction } from 'i18next';
@@ -99,6 +101,13 @@ export default function QuotationTimelineDialog({
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState('');
   const [showPreview, setShowPreview] = useState(false);
+  const { openFile, viewer } = useFileViewer();
+  const revision = useFileRevision((s) => s.revision);
+
+  // the picture below is stale after it is rotated in the viewer
+  useEffect(() => {
+    if (revision && fileUrl) void handleLoadFile();
+  }, [revision]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data, isLoading, error } = useQuery<TimelineData>({
     queryKey: ['/quotations', quotationId, 'timeline'],
@@ -338,9 +347,9 @@ export default function QuotationTimelineDialog({
                           size="small"
                           variant="outlined"
                           startIcon={<VisibilityIcon fontSize="small" />}
-                          onClick={() => window.open(fileUrl, '_blank')}
+                          onClick={() => quotationId && data.quotation.fileName && openFile('quotations', quotationId, data.quotation.fileName)}
                         >
-                          {t('openNewTab')}
+                          {t('viewFile')}
                         </Button>
                       </Box>
                       {isImageFile(data.quotation.fileName) && (
@@ -359,7 +368,8 @@ export default function QuotationTimelineDialog({
                           <img
                             src={fileUrl}
                             alt={data.quotation.fileName ?? 'Quotation'}
-                            style={{ maxWidth: '100%', height: 'auto' }}
+                            onClick={() => quotationId && data.quotation.fileName && openFile('quotations', quotationId, data.quotation.fileName)}
+                            style={{ maxWidth: '100%', height: 'auto', cursor: 'zoom-in' }}
                           />
                         </Box>
                       )}
@@ -542,6 +552,7 @@ export default function QuotationTimelineDialog({
           </Box>
         )}
       </DialogContent>
+      {viewer}
     </ResponsiveDialog>
   );
 }
