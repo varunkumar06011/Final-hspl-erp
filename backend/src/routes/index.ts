@@ -66,6 +66,7 @@ import combinedRecordRoutes from './combined-records.routes';
 import myWorkRoutes from './my-work.routes';
 import pendingRoutes from './pending.routes';
 import approvalPopupRoutes from './approval-popup.routes';
+import reminderRoutes from './reminder.routes';
 import taskHubRoutes from './taskhub.routes';
 import catalogRoutes from './catalog.routes';
 
@@ -78,6 +79,7 @@ router.use('/dashboard', dashboardRoutes);
 router.use('/my-work', myWorkRoutes);
 router.use('/pending', pendingRoutes);
 router.use('/approval-popup', approvalPopupRoutes);
+router.use('/reminders', reminderRoutes);
 router.use('/stalled', stalledRoutes);
 router.use('/vendors', vendorBankAccountRoutes);
 router.use('/vendors', vendorRoutes);

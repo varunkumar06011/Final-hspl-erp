@@ -62,6 +62,7 @@ import { usePayrollAccess } from '../hooks/usePayrollAccess';
 import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
 import { DuplicateBillGuard } from './DuplicateBill';
 import ApprovalPopup from './ApprovalPopup';
+import ReminderPopupHost from './ReminderPopupHost';
 import { useEditLock } from '../hooks/useEditLock';
 import { onForegroundMessage, enableNotifications, isPushSupported, getPermissionState, PUSH_DEEP_LINK_KEY } from '../config/notifications';
 import NotificationBell from './NotificationBell';
@@ -869,6 +870,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       {/* Approve / reject pop-up for users it is switched on for (Module Access) */}
       <ApprovalPopup />
       <DuplicateBillGuard />
+      {/* Reminders someone sent this user for a pending request: pop-up + ringing sound */}
+      <ReminderPopupHost />
 
       {/* Real-time presence — shows other users viewing the same page */}
       <PresenceBar />

@@ -22,6 +22,7 @@ import { useAuthStore } from '../stores/authStore';
 import { formatCurrency, formatIndianNumber, roleLabel } from '../utils/enumOptions';
 import { dateLocale } from '../i18n';
 import NotificationPermissionPrompt from '../components/NotificationPermissionPrompt';
+import ReminderSoundSetting from '../components/ReminderSoundSetting';
 
 import { useTranslation } from 'react-i18next';
 import CameraCapture from '../components/CameraCapture';
@@ -334,6 +335,7 @@ export default function SettingsPage() {
             {tr('pushNote')}
           </Typography>
           <NotificationPermissionPrompt />
+          <ReminderSoundSetting />
         </CardContent>
       </Card>
 
