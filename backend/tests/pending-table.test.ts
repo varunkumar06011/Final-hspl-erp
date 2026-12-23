@@ -33,7 +33,7 @@ beforeEach(() => {
     { id: 'po1', createdAt: new Date(day(15)), createdBy: 'u5' },
     { id: 'po2', createdAt: new Date(day(7)), createdBy: 'u4' },
   ]);
-  db.paymentRequest.findMany.mockResolvedValue([{ id: 'pay1', createdAt: new Date(day(4)), createdBy: 'u4' }]);
+  db.paymentRequest.findMany.mockResolvedValue([{ id: 'pay1', createdAt: new Date(day(4)), createdBy: 'u5' }]);
   db.approvalWorkflow.findMany.mockResolvedValue([
     { entityId: 'po1', approvalPolicy: null, steps: [{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }] },
     { entityId: 'po2', approvalPolicy: null, steps: [{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }, { approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }] },
@@ -49,7 +49,7 @@ describe('getPendingTable', () => {
     const by = Object.fromEntries(r.rows.map((x) => [x.number, x]));
     expect(by['VGH-PO001'].pendingOn).toEqual([{ id: 'u1', name: 'Nagarjuna' }]);
     expect(by['VGH-PO002'].pendingOn).toEqual([{ id: 'u2', name: 'Ashok' }]);
-    expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u4', name: 'Meena' }]);
+    expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u5', name: 'Ravi' }]);
     expect(by['VGH-PO001'].requestedBy).toBe('Ravi');
     expect(by['VGH-PAY001']).toMatchObject({ status: 'APPROVED_UNPAID', pendingType: 'PAYMENT', module: 'PAYMENT' });
     expect(by['VGH-PO001']).toMatchObject({ status: 'PENDING_APPROVAL', pendingType: 'APPROVAL', pendingDays: 14 });
@@ -82,8 +82,8 @@ describe('getPendingTable', () => {
   });
 
   it('options come from the real data', async () => {
-    const r = await getPendingTable('p1', viewer, { pendingOn: ['u4'] });
-    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Meena', 'Nagarjuna']);
+    const r = await getPendingTable('p1', viewer, { pendingOn: ['u5'] });
+    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Nagarjuna', 'Ravi']);
     expect(r.options.requestedBy).toEqual(['Meena', 'Ravi']);
     expect(r.options.vendor).toEqual(['Balaji Cements', 'Sri Lakshmi Steels']);
     expect(r.options.module).toEqual(['MPR', 'PO', 'PAYMENT']);
@@ -98,10 +98,10 @@ describe('getPendingTable', () => {
     expect(one.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
   });
 
-  it('offers "unassigned" and filters on it when nobody can be identified', async () => {
+  it('offers "unassigned" and filters on it when nobody can be identified (a payment whose creator is no longer active too)', async () => {
     db.user.findMany.mockResolvedValue([users[1], users[3]]);
     const r = await getPendingTable('p1', viewer, { pendingOn: [''] });
-    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
+    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001', 'VGH-PAY001']);
     expect(r.options.pendingOn.at(-1)).toEqual({ id: '', name: '' });
   });
 

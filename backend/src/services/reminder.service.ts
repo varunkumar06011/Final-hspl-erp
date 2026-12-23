@@ -120,6 +120,9 @@ export const adminFinance = (users: Candidate[]) =>
   users.filter((u) => isAdminRole(u.role) && hasPermission(u.role, Permission.VIEW_FINANCIALS, own(u)));
 export const accountants = (users: Candidate[]) =>
   users.filter((u) => u.role === UserRole.ACCOUNTANT || own(u).includes(Permission.CREATE_PAYMENT));
+/** The one person who raised the record; the payment is pending on them until it is paid. */
+export const creatorOf = (userId: string | null | undefined) => (users: Candidate[]) =>
+  userId ? users.filter((u) => u.id === userId) : [];
 /** Fallback for a payment request without a workflow: holders of a payment approval step. */
 export const paymentApprovers = (users: Candidate[]) =>
   users.filter(
@@ -153,7 +156,8 @@ export async function loadTarget(projectId: string, module: ReminderModule, id: 
   const path = allPendingPath(module, id);
   const since = new Date(hit.since);
   if (module === 'PAYMENT') {
-    return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: accountants };
+    const pr = await prisma.paymentRequest.findFirst({ where: { id, projectId }, select: { createdBy: true } });
+    return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: creatorOf(pr?.createdBy) };
   }
   return { number: hit.number, action: 'APPROVE', kind: 'APPROVAL', path, since, responsible: approversOf(await workflowOf(projectId, id)) };
 }
