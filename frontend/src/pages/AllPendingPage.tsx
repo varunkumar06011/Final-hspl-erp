@@ -28,7 +28,6 @@ import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import RefreshButton from '../components/RefreshButton';
 import ReminderButton from '../components/ReminderButton';
-import ResponsiveTable from '../components/ResponsiveTable';
 import { useReminderSummary, type ReminderModule } from '../hooks/useReminders';
 import { useUrlState } from '../hooks/useUrlState';
 import { dateLocale } from '../i18n';
@@ -369,10 +368,9 @@ export default function AllPendingPage() {
       ) : isError ? (
         <Alert severity="error">{t('loadError')}</Alert>
       ) : (
-        <ResponsiveTable>
-          <Paper variant="outlined">
-            <TableContainer sx={{ maxHeight: 'calc(100vh - 330px)', minHeight: 160, overflow: 'auto' }}>
-              <Table size="small" stickyHeader sx={{ '@media (min-width: 900px)': { tableLayout: 'fixed', width: columns.reduce((s, c) => s + widthOf(c), 0) } }}>
+        <Paper variant="outlined">
+            <TableContainer sx={{ maxHeight: 'calc(100vh - 330px)', minHeight: 160, overflow: 'auto', WebkitOverflowScrolling: 'touch' }}>
+              <Table size="small" stickyHeader sx={{ tableLayout: 'fixed', width: columns.reduce((s, c) => s + widthOf(c), 0) }}>
                 <colgroup>{columns.map((c) => (<col key={c.id} style={{ width: widthOf(c) }} />))}</colgroup>
                 <TableHead>
                   <TableRow>
@@ -393,7 +391,7 @@ export default function AllPendingPage() {
                     ))}
                   </TableRow>
                 </TableHead>
-                <TableBody sx={{ '@media (min-width: 900px)': { '& td': { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } } }}>
+                <TableBody sx={{ '& td': { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }}>
                   {data && data.rows.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={columns.length} align="center" sx={{ py: 5 }}>
@@ -450,8 +448,7 @@ export default function AllPendingPage() {
               onPageChange={(_e, p) => update({ page: p + 1 }, true)}
               onRowsPerPageChange={(e) => update({ pageSize: Number(e.target.value) })}
             />
-          </Paper>
-        </ResponsiveTable>
+        </Paper>
       )}
     </Box>
   );
