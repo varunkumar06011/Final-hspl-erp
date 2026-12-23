@@ -49,10 +49,12 @@ interface Option {
   label: string;
 }
 
-function useBudgetHeadOptions(): Option[] {
+/** `enabled`: the dialog is open. The dialogs sit on the PO page, which should not wait for their data. */
+function useBudgetHeadOptions(enabled: boolean): Option[] {
   const { data } = useQuery({
     queryKey: ['/budget-heads', 'all'],
     queryFn: async () => (await api.get('/budget-heads', { params: { page: 1, pageSize: 100 } })).data,
+    enabled,
   });
   return useMemo(() => (data?.data ?? []).map((b: { id: string; particulars: string }) => ({ id: b.id, label: b.particulars })), [data]);
 }
@@ -70,7 +72,7 @@ function refreshPoData(queryClient: ReturnType<typeof useQueryClient>) {
 export function NewContractDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation('po');
   const queryClient = useQueryClient();
-  const budgetHeads = useBudgetHeadOptions();
+  const budgetHeads = useBudgetHeadOptions(open);
   const [vendorId, setVendorId] = useState('');
   const [title, setTitle] = useState('');
   const [type, setType] = useState('');
@@ -223,7 +225,7 @@ interface ContractRef {
 function CreateSubPoDialog({ contract, onClose }: { contract: ContractRef | null; onClose: () => void }) {
   const { t } = useTranslation('po');
   const queryClient = useQueryClient();
-  const budgetHeads = useBudgetHeadOptions();
+  const budgetHeads = useBudgetHeadOptions(!!contract);
   const [period, setPeriod] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -434,7 +436,7 @@ function EditContractDialog({ summary, budgetHeadId: currentHead, paymentTerms: 
 }) {
   const { t } = useTranslation('po');
   const queryClient = useQueryClient();
-  const budgetHeads = useBudgetHeadOptions();
+  const budgetHeads = useBudgetHeadOptions(!!summary);
   const [title, setTitle] = useState('');
   const [type, setType] = useState('');
   const [estimated, setEstimated] = useState('');

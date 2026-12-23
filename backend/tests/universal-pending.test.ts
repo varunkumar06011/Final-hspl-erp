@@ -13,7 +13,9 @@ const db = vi.hoisted(() => ({
 }));
 const summary = vi.hoisted(() => vi.fn());
 vi.mock('../src/config/prisma', () => ({ prisma: db }));
-vi.mock('../src/services/invoice-payment.service', () => ({ getInvoicePaymentSummary: summary }));
+vi.mock('../src/services/invoice-payment.service', () => ({
+  getInvoicePaymentSummaries: async (ids: string[]) => new Map(await Promise.all(ids.map(async (id) => [id, await summary(id)] as const))),
+}));
 
 import { getUniversalPending } from '../src/services/universal-pending.service';
 

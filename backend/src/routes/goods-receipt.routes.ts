@@ -122,27 +122,35 @@ router.get(
   },
 );
 
-/** Quantity already accepted (posted receipts) and still sitting in open receipts, per PO line. */
-async function receivedByPo(poId: string) {
+interface ReceivedQuantities {
+  accepted: Map<string, number>;
+  pending: Map<string, number>;
+}
+
+/** Quantity already accepted (posted receipts) and still sitting in open receipts, per PO line, for many POs in one query. */
+async function receivedByPos(poIds: string[]): Promise<Map<string, ReceivedQuantities>> {
+  const byPo = new Map(poIds.map((id): [string, ReceivedQuantities] => [id, { accepted: new Map(), pending: new Map() }]));
+  if (poIds.length === 0) return byPo;
   const receipts = await prisma.goodsReceipt.findMany({
     where: {
-      poId,
+      poId: { in: poIds },
       deletedAt: null,
       status: { in: [GoodsReceiptStatus.POSTED, GoodsReceiptStatus.PENDING_INSPECTION, GoodsReceiptStatus.READY_TO_POST] },
     },
-    select: { status: true, items: { select: { poItemId: true, materialName: true, acceptedQty: true, deliveredQty: true } } },
+    select: { poId: true, status: true, items: { select: { poItemId: true, materialName: true, acceptedQty: true, deliveredQty: true } } },
   });
-  const accepted = new Map<string, number>();
-  const pending = new Map<string, number>();
   const bump = (m: Map<string, number>, key: string, qty: number) => m.set(key, (m.get(key) ?? 0) + qty);
   for (const r of receipts) {
+    const quantities = byPo.get(r.poId ?? '');
+    if (!quantities) continue;
+    const { accepted, pending } = quantities;
     for (const line of r.items) {
       const key = line.poItemId ?? line.materialName.toLowerCase();
       if (r.status === GoodsReceiptStatus.POSTED) bump(accepted, key, Number(line.acceptedQty));
       else bump(pending, key, Number(line.deliveredQty));
     }
   }
-  return { accepted, pending };
+  return byPo;
 }
 
 // POs goods can be received against: approved (or part-delivered) POs with what
@@ -166,36 +174,35 @@ router.get(
         },
         orderBy: { createdAt: 'desc' },
       });
-      const data = await Promise.all(
-        pos.map(async (po) => {
-          const { accepted, pending } = await receivedByPo(po.id);
-          return {
-            id: po.id,
-            poNumber: po.poNumber,
-            paymentType: po.paymentType,
-            vendor: po.vendor,
-            gatePasses: po.gatePasses.map(({ photoProofPath, ...gp }) => ({ ...gp, hasPhoto: !!photoProofPath })),
-            items: po.items.map((item) => {
-              const ordered = Number(item.quantity);
-              const key = item.id;
-              const nameKey = item.materialName.toLowerCase();
-              const receivedQty = accepted.get(key) ?? accepted.get(nameKey) ?? 0;
-              const pendingQty = pending.get(key) ?? pending.get(nameKey) ?? 0;
-              return {
-                id: item.id,
-                materialName: item.materialName,
-                itemId: item.itemId,
-                specification: item.specification,
-                unit: item.unit,
-                orderedQuantity: ordered,
-                receivedQuantity: receivedQty,
-                pendingQuantity: pendingQty,
-                remainingQuantity: Math.max(0, ordered - receivedQty - pendingQty),
-              };
-            }),
-          };
-        }),
-      );
+      const received = await receivedByPos(pos.map((po) => po.id));
+      const data = pos.map((po) => {
+        const { accepted, pending } = received.get(po.id)!;
+        return {
+          id: po.id,
+          poNumber: po.poNumber,
+          paymentType: po.paymentType,
+          vendor: po.vendor,
+          gatePasses: po.gatePasses.map(({ photoProofPath, ...gp }) => ({ ...gp, hasPhoto: !!photoProofPath })),
+          items: po.items.map((item) => {
+            const ordered = Number(item.quantity);
+            const key = item.id;
+            const nameKey = item.materialName.toLowerCase();
+            const receivedQty = accepted.get(key) ?? accepted.get(nameKey) ?? 0;
+            const pendingQty = pending.get(key) ?? pending.get(nameKey) ?? 0;
+            return {
+              id: item.id,
+              materialName: item.materialName,
+              itemId: item.itemId,
+              specification: item.specification,
+              unit: item.unit,
+              orderedQuantity: ordered,
+              receivedQuantity: receivedQty,
+              pendingQuantity: pendingQty,
+              remainingQuantity: Math.max(0, ordered - receivedQty - pendingQty),
+            };
+          }),
+        };
+      });
       res.json({ data: data.filter((po) => po.items.some((i) => i.remainingQuantity > 0)) });
     } catch (error) {
       next(error);
@@ -325,7 +332,7 @@ router.post(
       };
 
       // Cumulative received (accepted + still in open receipts) must not pass the ordered quantity.
-      const { accepted, pending } = await receivedByPo(po.id);
+      const { accepted, pending } = (await receivedByPos([po.id])).get(po.id)!;
       const seenPoLines = new Set<string>();
       for (const item of deliveredItems) {
         const name = item.materialName.toLowerCase();

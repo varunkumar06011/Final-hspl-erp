@@ -46,15 +46,21 @@ async function findLoanRepaymentVoucherIds(
 //                       repayments. Netting against the outstanding balance
 //                       isolates exactly the repaid portion.
 async function getLoanPosition(projectId: string) {
-  const cashReceiptTransactions = await prisma.cashTransaction.findMany({
-    where: {
-      status: 'POSTED',
-      type: { in: ['IN', 'REVERSAL_OUT'] },
-      cashAccount: { projectId, deletedAt: null },
-      referenceId: { not: null },
-    },
-    select: { type: true, referenceId: true, amount: true },
-  });
+  const [cashReceiptTransactions, loanLedgers] = await Promise.all([
+    prisma.cashTransaction.findMany({
+      where: {
+        status: 'POSTED',
+        type: { in: ['IN', 'REVERSAL_OUT'] },
+        cashAccount: { projectId, deletedAt: null },
+        referenceId: { not: null },
+      },
+      select: { type: true, referenceId: true, amount: true },
+    }),
+    prisma.ledger.findMany({
+      where: { projectId, deletedAt: null, group: { contains: 'loan', mode: 'insensitive' } },
+      select: { currentBalance: true },
+    }),
+  ]);
   const voucherIds = [
     ...new Set(cashReceiptTransactions.map((t) => t.referenceId).filter((id): id is string => !!id)),
   ];
@@ -81,10 +87,6 @@ async function getLoanPosition(projectId: string) {
   // Outstanding loans = credit balances of loan-group ledgers (money we
   // still owe lenders). Debit balances (advances receivable like office
   // float) are not netted — they are assets, not loans to repay.
-  const loanLedgers = await prisma.ledger.findMany({
-    where: { projectId, deletedAt: null, group: { contains: 'loan', mode: 'insensitive' } },
-    select: { currentBalance: true },
-  });
   const outstandingLoans = loanLedgers.reduce(
     (sum, ledger) => sum + Math.max(0, -Number(ledger.currentBalance)),
     0,
@@ -95,6 +97,37 @@ async function getLoanPosition(projectId: string) {
     outstandingLoans,
     loanRepayments: Math.max(0, shortAdvance - outstandingLoans),
   };
+}
+
+/** Posted money of one side (bank or cash) per transaction type, in one grouped query. */
+async function moneyByType(side: 'bank' | 'cash', projectId: string, since?: Date) {
+  const date = since ? { date: { gte: since } } : {};
+  const account = { projectId, deletedAt: null };
+  const rows = side === 'bank'
+    ? await prisma.bankTransaction.groupBy({ by: ['type'], where: { status: 'POSTED', bankAccount: account, ...date }, _sum: { amount: true }, _count: true })
+    : await prisma.cashTransaction.groupBy({ by: ['type'], where: { status: 'POSTED', cashAccount: account, ...date }, _sum: { amount: true }, _count: true });
+  // Added up in paise, so the total is exact however many types it covers.
+  const paise = (types: string[]) => rows.reduce((t, r) => (types.includes(r.type) ? t + Math.round(Number(r._sum.amount ?? 0) * 100) : t), 0);
+  return {
+    sum: (types: string[]) => paise(types) / 100,
+    count: (types: string[]) => rows.reduce((t, r) => (types.includes(r.type) ? t + r._count : t), 0),
+  };
+}
+
+/** Money that went out (and came back) through vouchers, and which of those vouchers repaid a loan. */
+async function getLoanOutflows(projectId: string, bankTypes: string[], cashTypes: string[]) {
+  const [bankOutflowLoanTxns, cashOutflowLoanTxns] = await Promise.all([
+    prisma.bankTransaction.findMany({
+      where: { status: 'POSTED', type: { in: bankTypes }, bankAccount: { projectId, deletedAt: null }, referenceId: { not: null } },
+      select: { type: true, referenceId: true, amount: true, date: true },
+    }),
+    prisma.cashTransaction.findMany({
+      where: { status: 'POSTED', type: { in: cashTypes }, cashAccount: { projectId, deletedAt: null }, referenceId: { not: null } },
+      select: { type: true, referenceId: true, amount: true, date: true },
+    }),
+  ]);
+  const repaymentJvIds = await findLoanRepaymentVoucherIds(projectId, [...bankOutflowLoanTxns, ...cashOutflowLoanTxns]);
+  return { bankOutflowLoanTxns, cashOutflowLoanTxns, repaymentJvIds };
 }
 
 router.get(
@@ -786,16 +819,13 @@ router.get(
       const bankReversalInTypes = ['REVERSAL_IN'];      // refunds of expenses
       const bankReversalOutTypes = ['REVERSAL_OUT'];    // reversed receipts
       const cashReversalInTypes = ['REVERSAL_IN'];
-      const cashReversalOutTypes = ['REVERSAL_OUT'];
+      const startOfToday = new Date(new Date().setHours(0, 0, 0, 0));
 
       const [
-        bankBaseInflowAgg,
-        bankBaseOutflowAgg,
-        cashBaseOutflowAgg,
-        bankReversalInAgg,
-        bankReversalOutAgg,
-        cashReversalInAgg,
-        cashReversalOutAgg,
+        bankMoney,
+        cashMoney,
+        bankMoneyToday,
+        cashMoneyToday,
         bankBalanceAgg,
         cashBalanceAgg,
         budgetHeads,
@@ -806,10 +836,6 @@ router.get(
         pendingMPRs,
         recentBankTxns,
         recentCashTxns,
-        todayBankBaseOutflowAgg,
-        todayBankReversalInAgg,
-        todayCashBaseOutflowAgg,
-        todayCashReversalInAgg,
         todayBankOutTxns,
         todayCashOutTxns,
         recentQuotations,
@@ -821,70 +847,15 @@ router.get(
         phases,
         project,
         recentReversals,
+        { shortAdvance, outstandingLoans, loanRepayments },
+        { bankOutflowLoanTxns, cashOutflowLoanTxns, repaymentJvIds },
+        [actionQuotations, actionPOs, actionInvoices, actionPayments, actionMPRs],
       ] = await Promise.all([
-        // Bank base inflow (all time, no date filter)
-        prisma.bankTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: bankInflowTypes },
-            bankAccount: { projectId, deletedAt: null },
-          },
-          _sum: { amount: true },
-        }),
-        // Bank base outflow (all time, no date filter)
-        prisma.bankTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: bankOutflowTypes },
-            bankAccount: { projectId, deletedAt: null },
-          },
-          _sum: { amount: true },
-        }),
-        // Cash base outflow (all time, no date filter)
-        prisma.cashTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: cashOutflowTypes },
-            cashAccount: { projectId, deletedAt: null },
-          },
-          _sum: { amount: true },
-        }),
-        // Bank reversals of expenses (refunds) — subtract from expenditure
-        prisma.bankTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: bankReversalInTypes },
-            bankAccount: { projectId, deletedAt: null },
-          },
-          _sum: { amount: true },
-        }),
-        // Bank reversals of receipts — subtract from inward
-        prisma.bankTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: bankReversalOutTypes },
-            bankAccount: { projectId, deletedAt: null },
-          },
-          _sum: { amount: true },
-        }),
-        // Cash reversals of expenses (refunds) — subtract from expenditure
-        prisma.cashTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: cashReversalInTypes },
-            cashAccount: { projectId, deletedAt: null },
-          },
-          _sum: { amount: true },
-        }),
-        // Cash reversals of receipts — subtract from inward
-        prisma.cashTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: cashReversalOutTypes },
-            cashAccount: { projectId, deletedAt: null },
-          },
-          _sum: { amount: true },
-        }),
+        // Posted bank / cash money per transaction type: all time, and today
+        moneyByType('bank', projectId),
+        moneyByType('cash', projectId),
+        moneyByType('bank', projectId, startOfToday),
+        moneyByType('cash', projectId, startOfToday),
         // Bank balances
         prisma.bankAccount.aggregate({
           where: { projectId, deletedAt: null },
@@ -933,50 +904,6 @@ router.get(
           include: { cashAccount: { select: { name: true } } },
           orderBy: { date: 'desc' },
           take: 15,
-        }),
-        // Today's bank base outflow
-        prisma.bankTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: bankOutflowTypes },
-            bankAccount: { projectId, deletedAt: null },
-            date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) },
-          },
-          _sum: { amount: true },
-          _count: true,
-        }),
-        // Today's bank reversals of expenses (refunds)
-        prisma.bankTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: bankReversalInTypes },
-            bankAccount: { projectId, deletedAt: null },
-            date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) },
-          },
-          _sum: { amount: true },
-          _count: true,
-        }),
-        // Today's cash base outflow
-        prisma.cashTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: cashOutflowTypes },
-            cashAccount: { projectId, deletedAt: null },
-            date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) },
-          },
-          _sum: { amount: true },
-          _count: true,
-        }),
-        // Today's cash reversals of expenses (refunds)
-        prisma.cashTransaction.aggregate({
-          where: {
-            status: 'POSTED',
-            type: { in: cashReversalInTypes },
-            cashAccount: { projectId, deletedAt: null },
-            date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) },
-          },
-          _sum: { amount: true },
-          _count: true,
         }),
         // Today's outflow transactions (for the detail list) — base outflows only
         prisma.bankTransaction.findMany({
@@ -1076,52 +1003,66 @@ router.get(
             },
           },
         }),
+        // Short Advance / Loan position — see getLoanPosition. shortAdvance is
+        // gross cash loan receipts, outstandingLoans is still-owed balances,
+        // and loanRepayments is the NET repaid amount (received − still owed).
+        getLoanPosition(projectId),
+        // Loan-ledger outflow transactions (repayments + advances) — kept out
+        // of today's-outflow list below since they are money movements to
+        // loan/advance accounts, not project spend.
+        getLoanOutflows(projectId, [...bankOutflowTypes, ...bankReversalInTypes], [...cashOutflowTypes, ...cashReversalInTypes]),
+        // Action Required items — must mirror the exact "pending" status sets used
+        // above and in the All Pending Tasks popup (ENTITY_CONFIGS.pendingStatuses
+        // in PendingItemsDialog.tsx), so the badge count, this list, and the popup
+        // always agree. DRAFT records aren't awaiting approval yet and terminal
+        // statuses (CANCELLED, etc.) must never resurface here. Sorted most-recent first.
+        Promise.all([
+          prisma.quotation.findMany({
+            where: {
+              projectId,
+              deletedAt: null,
+              status: { in: ['SUBMITTED', 'UNDER_REVIEW'] },
+              // Also exclude quotations where any approval step has been rejected —
+              // the top-level status may not have been updated for older records.
+              approvalWorkflow: {
+                steps: { none: { status: 'REJECTED' } },
+              },
+            },
+            select: { id: true, quotationNumber: true, status: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+            take: 5,
+          }),
+          prisma.purchaseOrder.findMany({
+            where: { projectId, deletedAt: null, status: 'PENDING_APPROVAL' },
+            select: { id: true, poNumber: true, status: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+            take: 5,
+          }),
+          prisma.vendorInvoice.findMany({
+            where: { projectId, deletedAt: null, verificationStatus: 'PENDING' },
+            select: { id: true, invoiceCode: true, invoiceNumber: true, verificationStatus: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+            take: 5,
+          }),
+          prisma.paymentRequest.findMany({
+            where: { projectId, deletedAt: null, status: 'PENDING' },
+            select: { id: true, paymentCode: true, status: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+            take: 5,
+          }),
+          prisma.materialPurchaseRequest.findMany({
+            where: { projectId, deletedAt: null, status: 'SUBMITTED' },
+            select: { id: true, mprNumber: true, status: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+            take: 5,
+          }),
+        ]),
       ]);
-
-      // Short Advance / Loan position — see getLoanPosition. shortAdvance is
-      // gross cash loan receipts, outstandingLoans is still-owed balances,
-      // and loanRepayments is the NET repaid amount (received − still owed).
-      const { shortAdvance, outstandingLoans, loanRepayments } = await getLoanPosition(projectId);
 
       // Contra: money moved from the bank into cash (net of cash sent back to the bank).
       // It funds cash spending but is neither inward funds nor expenditure, so it does not change the balance.
-      const [cashTransferIn, cashTransferOut] = await Promise.all(
-        ['TRANSFER_IN', 'TRANSFER_OUT'].map((type) =>
-          prisma.cashTransaction.aggregate({
-            where: { status: 'POSTED', type, cashAccount: { projectId, deletedAt: null } },
-            _sum: { amount: true },
-          }),
-        ),
-      );
-      const cashFromBank = Number(cashTransferIn._sum.amount ?? 0) - Number(cashTransferOut._sum.amount ?? 0);
+      const cashFromBank = cashMoney.sum(['TRANSFER_IN']) - cashMoney.sum(['TRANSFER_OUT']);
 
-      // Loan-ledger outflow transactions (repayments + advances) — kept out
-      // of today's-outflow list below since they are money movements to
-      // loan/advance accounts, not project spend. `date` feeds the filter.
-      const [bankOutflowLoanTxns, cashOutflowLoanTxns] = await Promise.all([
-        prisma.bankTransaction.findMany({
-          where: {
-            status: 'POSTED',
-            type: { in: [...bankOutflowTypes, ...bankReversalInTypes] },
-            bankAccount: { projectId, deletedAt: null },
-            referenceId: { not: null },
-          },
-          select: { type: true, referenceId: true, amount: true, date: true },
-        }),
-        prisma.cashTransaction.findMany({
-          where: {
-            status: 'POSTED',
-            type: { in: [...cashOutflowTypes, ...cashReversalInTypes] },
-            cashAccount: { projectId, deletedAt: null },
-            referenceId: { not: null },
-          },
-          select: { type: true, referenceId: true, amount: true, date: true },
-        }),
-      ]);
-      const repaymentJvIds = await findLoanRepaymentVoucherIds(
-        projectId,
-        [...bankOutflowLoanTxns, ...cashOutflowLoanTxns],
-      );
       const netRepayments = (txns: typeof bankOutflowLoanTxns, since?: Date) =>
         txns.reduce((sum, t) => {
           if (!repaymentJvIds.has(t.referenceId ?? '')) return sum;
@@ -1130,52 +1071,6 @@ router.get(
           return sum + (t.type === 'REVERSAL_IN' ? -amount : amount);
         }, 0);
 
-      // Action Required items — must mirror the exact "pending" status sets used
-      // above and in the All Pending Tasks popup (ENTITY_CONFIGS.pendingStatuses
-      // in PendingItemsDialog.tsx), so the badge count, this list, and the popup
-      // always agree. DRAFT records aren't awaiting approval yet and terminal
-      // statuses (CANCELLED, etc.) must never resurface here. Sorted most-recent first.
-      const [actionQuotations, actionPOs, actionInvoices, actionPayments, actionMPRs] = await Promise.all([
-        prisma.quotation.findMany({
-          where: {
-            projectId,
-            deletedAt: null,
-            status: { in: ['SUBMITTED', 'UNDER_REVIEW'] },
-            // Also exclude quotations where any approval step has been rejected —
-            // the top-level status may not have been updated for older records.
-            approvalWorkflow: {
-              steps: { none: { status: 'REJECTED' } },
-            },
-          },
-          select: { id: true, quotationNumber: true, status: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        }),
-        prisma.purchaseOrder.findMany({
-          where: { projectId, deletedAt: null, status: 'PENDING_APPROVAL' },
-          select: { id: true, poNumber: true, status: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        }),
-        prisma.vendorInvoice.findMany({
-          where: { projectId, deletedAt: null, verificationStatus: 'PENDING' },
-          select: { id: true, invoiceCode: true, invoiceNumber: true, verificationStatus: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        }),
-        prisma.paymentRequest.findMany({
-          where: { projectId, deletedAt: null, status: 'PENDING' },
-          select: { id: true, paymentCode: true, status: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        }),
-        prisma.materialPurchaseRequest.findMany({
-          where: { projectId, deletedAt: null, status: 'SUBMITTED' },
-          select: { id: true, mprNumber: true, status: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        }),
-      ]);
       const actionItems = [
         ...actionQuotations.map((item) => ({ id: item.id, type: 'quotation' as const, code: item.quotationNumber, status: item.status, createdAt: item.createdAt.toISOString(), path: `/quotations?id=${item.id}` })),
         ...actionPOs.map((item) => ({ id: item.id, type: 'purchase-order' as const, code: item.poNumber, status: item.status, createdAt: item.createdAt.toISOString(), path: `/pos?id=${item.id}` })),
@@ -1197,17 +1092,16 @@ router.get(
       //   Balance = (Inward − Bank Expenditure) + (Short Advance − Cash Expenditure)
       //           = Inward + Short Advance − Total Expenditure
       const pureBankInward =
-        Number(bankBaseInflowAgg._sum.amount ?? 0) - Number(bankReversalOutAgg._sum.amount ?? 0);
-      void cashReversalOutAgg;
+        bankMoney.sum(bankInflowTypes) - bankMoney.sum(bankReversalOutTypes);
 
       // Expenditure broken down by payment source (bank vs cash), net of
       // reversals and excluding NET loan repayments (a liability reduction,
       // not project spend). Lender money arrives via cash, so the net
       // repayment is netted on the cash side first.
       const bankGrossExp =
-        Number(bankBaseOutflowAgg._sum.amount ?? 0) - Number(bankReversalInAgg._sum.amount ?? 0);
+        bankMoney.sum(bankOutflowTypes) - bankMoney.sum(bankReversalInTypes);
       const cashGrossExp =
-        Number(cashBaseOutflowAgg._sum.amount ?? 0) - Number(cashReversalInAgg._sum.amount ?? 0);
+        cashMoney.sum(cashOutflowTypes) - cashMoney.sum(cashReversalInTypes);
       const cashRepayShare = Math.min(loanRepayments, Math.max(0, cashGrossExp));
       const bankRepayShare = loanRepayments - cashRepayShare;
       const bankExpenditure = bankGrossExp - bankRepayShare;
@@ -1246,7 +1140,6 @@ router.get(
       });
       // ── Today's outflow (Amount Used Today) — net of refunds and
       // excluding loan repayments, same rule as Total Expenditure ──
-      const startOfToday = new Date(new Date().setHours(0, 0, 0, 0));
       const todayLoanRepayments =
         netRepayments(bankOutflowLoanTxns, startOfToday) + netRepayments(cashOutflowLoanTxns, startOfToday);
       const todayRepaymentCount =
@@ -1254,12 +1147,12 @@ router.get(
           (t) => t.type !== 'REVERSAL_IN' && t.date >= startOfToday && repaymentJvIds.has(t.referenceId ?? ''),
         ).length;
       const todayBaseOutflow =
-        Number(todayBankBaseOutflowAgg._sum.amount ?? 0) + Number(todayCashBaseOutflowAgg._sum.amount ?? 0);
+        bankMoneyToday.sum(bankOutflowTypes) + cashMoneyToday.sum(cashOutflowTypes);
       const todayReversalIn =
-        Number(todayBankReversalInAgg._sum.amount ?? 0) + Number(todayCashReversalInAgg._sum.amount ?? 0);
+        bankMoneyToday.sum(bankReversalInTypes) + cashMoneyToday.sum(cashReversalInTypes);
       const todayOutflowAmount = todayBaseOutflow - todayReversalIn - todayLoanRepayments;
       const todayOutflowCount =
-        (todayBankBaseOutflowAgg._count ?? 0) + (todayCashBaseOutflowAgg._count ?? 0) - todayRepaymentCount;
+        bankMoneyToday.count(bankOutflowTypes) + cashMoneyToday.count(cashOutflowTypes) - todayRepaymentCount;
 
       // Resolve budget head for today's outflow transactions (same logic as outflow-by-range)
       const todayJvIds = [
