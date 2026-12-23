@@ -72,7 +72,7 @@ export async function getPending(projectId: string, viewer: PendingViewer): Prom
         payments: { none: {} },
       },
       orderBy: { createdAt: 'asc' }, take: LIMIT,
-      include: { vendor: { select: { name: true } } },
+      include: { vendor: { select: { name: true } }, approvalWorkflow: WORKFLOW },
     })),
   ]);
 
@@ -85,15 +85,17 @@ export async function getPending(projectId: string, viewer: PendingViewer): Prom
   };
 
   for (const r of mprs) {
-    const { waitingOn, since } = describeWaiting(r.approvalWorkflow, r.updatedAt);
+    const { waitingOn, since } = describeWaiting(r.approvalWorkflow, r.approvalWorkflow?.createdAt ?? r.updatedAt);
     add({ stage: 'REQUEST_APPROVAL', id: r.id, number: r.mprNumber, party: r.vendor?.name ?? null, summary: summarizeLines(r.items), amount: r.estimatedTotal, mprAmount: true, waitingOn, since, path: `/material-purchase-requests?id=${r.id}` });
   }
   for (const p of pos) {
-    const { waitingOn, since } = describeWaiting(p.approvalWorkflow, p.updatedAt);
+    const { waitingOn, since } = describeWaiting(p.approvalWorkflow, p.approvalWorkflow?.createdAt ?? p.updatedAt);
     add({ stage: 'PO_APPROVAL', id: p.id, number: p.poNumber, party: p.vendor?.name ?? null, summary: summarizeLines(p.items), amount: p.grandTotal, waitingOn, since, path: `/pos?id=${p.id}` });
   }
   for (const p of payments) {
-    add({ stage: 'PAYMENT', id: p.id, number: p.paymentCode, party: p.vendor?.name ?? null, summary: p.description ?? null, amount: p.amount, waitingOn: [UserRole.ACCOUNTANT], since: p.createdAt, path: `/payments?id=${p.id}` });
+    // Waiting for payment since the last approval was given (the request's own date until then).
+    const { since } = describeWaiting(p.approvalWorkflow, p.createdAt);
+    add({ stage: 'PAYMENT', id: p.id, number: p.paymentCode, party: p.vendor?.name ?? null, summary: p.description ?? null, amount: p.amount, waitingOn: [UserRole.ACCOUNTANT], since, path: `/payments?id=${p.id}` });
   }
 
   return items.sort((a, b) => a.since.localeCompare(b.since));

@@ -7,6 +7,7 @@ import { getPending, type PendingViewer } from './pending.service';
 import { REMINDER_SWITCH, STAGE_OF, accountants, approversOf, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
 
 export type PendingType = 'APPROVAL' | 'PAYMENT';
+export interface Person { id: string; name: string }
 export type PendingStatus = 'PENDING_APPROVAL' | 'APPROVED_UNPAID';
 
 export interface PendingTableRow {
@@ -19,8 +20,8 @@ export interface PendingTableRow {
   amount: number | null;
   requestedBy: string | null;
   requestedAt: string;
-  /** Names of the people who have to act now (the same people a reminder goes to). */
-  pendingOn: string[];
+  /** The people who have to act now (the same people a reminder goes to); empty when nobody can be identified. */
+  pendingOn: Person[];
   since: string;
   pendingDays: number;
   status: PendingStatus;
@@ -34,6 +35,7 @@ export const COLUMN_FILTERS = ['number', 'module', 'description', 'vendor', 'req
 export type ColumnFilter = (typeof COLUMN_FILTERS)[number];
 
 export interface PendingTableQuery {
+  /** User ids; '' stands for "unassigned". */
   pendingOn?: string[];
   requestedBy?: string[];
   module?: ReminderModule[];
@@ -61,7 +63,7 @@ export interface PendingTableResult {
   page: number;
   pageSize: number;
   summary: { count: number; approvalCount: number; paymentCount: number; totalAmount: number; paymentAmount: number };
-  options: { pendingOn: string[]; requestedBy: string[]; module: ReminderModule[]; vendor: string[]; status: PendingStatus[] };
+  options: { pendingOn: Person[]; requestedBy: string[]; module: ReminderModule[]; vendor: string[]; status: PendingStatus[] };
 }
 
 const DAY_MS = 86_400_000;
@@ -107,8 +109,8 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
     const responsible = module === 'PAYMENT' ? accountants(people) : approversOf(workflowOf.get(i.id) ?? null)(people);
     const pendingOn = responsible
       .filter((u) => !isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, REMINDER_SWITCH[module]))
-      .map((u) => u.name)
-      .sort((a, b) => a.localeCompare(b));
+      .map((u): Person => ({ id: u.id, name: u.name }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     const c = created.get(i.id);
     return {
       key: `${module}:${i.id}`,
@@ -130,10 +132,10 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
   });
 }
 
-const columnValue = (r: PendingTableRow, c: ColumnFilter): string => (c === 'pendingOn' ? r.pendingOn.join(' ') : String(r[c] ?? ''));
+const columnValue = (r: PendingTableRow, c: ColumnFilter): string => (c === 'pendingOn' ? r.pendingOn.map((p) => p.name).join(' ') : String(r[c] ?? ''));
 
 function matches(r: PendingTableRow, q: PendingTableQuery): boolean {
-  if (q.pendingOn?.length && !q.pendingOn.some((n) => (n === UNASSIGNED ? r.pendingOn.length === 0 : r.pendingOn.includes(n)))) return false;
+  if (q.pendingOn?.length && !q.pendingOn.some((id) => (id === UNASSIGNED ? r.pendingOn.length === 0 : r.pendingOn.some((p) => p.id === id)))) return false;
   if (q.requestedBy?.length && !q.requestedBy.includes(r.requestedBy ?? '')) return false;
   if (q.module?.length && !q.module.includes(r.module)) return false;
   if (q.pendingType && r.pendingType !== q.pendingType) return false;
@@ -149,7 +151,7 @@ function matches(r: PendingTableRow, q: PendingTableQuery): boolean {
   }
   const needle = norm(q.q?.trim());
   if (needle) {
-    const hay = [r.number, r.module, r.description, r.vendor, r.requestedBy, r.pendingOn.join(' '), r.status, r.amount != null ? String(r.amount) : ''].map(norm).join('\n');
+    const hay = [r.number, r.module, r.description, r.vendor, r.requestedBy, r.pendingOn.map((p) => p.name).join(' '), r.status, r.amount != null ? String(r.amount) : ''].map(norm).join('\n');
     if (!needle.split(/\s+/).every((w) => hay.includes(w))) return false;
   }
   return true;
@@ -161,10 +163,18 @@ const sortKey = (r: PendingTableRow, f: SortField): string | number => {
     case 'pendingDays': return r.pendingDays;
     case 'since': return r.since;
     case 'requestedAt': return r.requestedAt;
-    case 'pendingOn': return norm(r.pendingOn[0]);
+    case 'pendingOn': return norm(r.pendingOn[0]?.name);
     default: return norm(String(r[f] ?? ''));
   }
 };
+
+/** Everyone any record is pending on (by id), then "unassigned" (id '') when some record has nobody. */
+function pendingOnOptions(rows: PendingTableRow[]): Person[] {
+  const byId = new Map<string, Person>();
+  for (const r of rows) for (const p of r.pendingOn) byId.set(p.id, p);
+  const people = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return rows.some((r) => r.pendingOn.length === 0) ? [...people, { id: UNASSIGNED, name: '' }] : people;
+}
 
 export async function getPendingTable(projectId: string, viewer: PendingViewer, query: PendingTableQuery): Promise<PendingTableResult> {
   const all = await buildRows(projectId, viewer);
@@ -197,7 +207,7 @@ export async function getPendingTable(projectId: string, viewer: PendingViewer, 
       paymentAmount: money(filtered.filter((r) => r.pendingType === 'PAYMENT')),
     },
     options: {
-      pendingOn: sortedUnique(all.flatMap((r) => r.pendingOn)),
+      pendingOn: pendingOnOptions(all),
       requestedBy: sortedUnique(all.map((r) => r.requestedBy)),
       module: (['MPR', 'PO', 'PAYMENT'] as ReminderModule[]).filter((m) => all.some((r) => r.module === m)),
       vendor: sortedUnique(all.map((r) => r.vendor)),

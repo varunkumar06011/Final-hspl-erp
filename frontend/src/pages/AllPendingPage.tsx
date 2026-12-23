@@ -37,6 +37,7 @@ import { formatCurrency } from '../utils/enumOptions';
 // â”€â”€â”€ Types (mirror backend/src/services/pending-table.service.ts) â”€â”€â”€
 
 type Status = 'PENDING_APPROVAL' | 'APPROVED_UNPAID';
+interface Person { id: string; name: string }
 interface Row {
   key: string;
   module: ReminderModule;
@@ -47,7 +48,7 @@ interface Row {
   amount: number | null;
   requestedBy: string | null;
   requestedAt: string;
-  pendingOn: string[];
+  pendingOn: Person[];
   since: string;
   pendingDays: number;
   status: Status;
@@ -60,7 +61,7 @@ interface Result {
   page: number;
   pageSize: number;
   summary: { count: number; approvalCount: number; paymentCount: number; totalAmount: number; paymentAmount: number };
-  options: { pendingOn: string[]; requestedBy: string[]; module: ReminderModule[]; vendor: string[]; status: Status[] };
+  options: { pendingOn: Person[]; requestedBy: string[]; module: ReminderModule[]; vendor: string[]; status: Status[] };
 }
 
 type SortField = 'number' | 'module' | 'description' | 'vendor' | 'amount' | 'requestedBy' | 'requestedAt' | 'pendingOn' | 'since' | 'pendingDays' | 'status';
@@ -88,7 +89,7 @@ const EMPTY: Filters = {
 };
 const DAY_PRESETS = [1, 3, 7, 15, 30];
 const PAGE_SIZES = [25, 50, 100];
-const STORE_KEY = 'allPending.table';
+const STORE_KEY = 'allPending.table.v2';
 
 interface Column {
   id: string;
@@ -333,7 +334,7 @@ export default function AllPendingPage() {
           InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>) }}
           sx={{ minWidth: 200, flex: '2 1 220px' }}
         />
-        {multi(t('pendingOn'), options?.pendingOn, filters.pendingOn, (v) => update({ pendingOn: v }))}
+        {multi(t('pendingOn'), options?.pendingOn.map((p) => p.id), filters.pendingOn, (v) => update({ pendingOn: v }), (id) => (id === '' ? t('unassigned') : options?.pendingOn.find((p) => p.id === id)?.name ?? id))}
         {multi(t('requestedBy'), options?.requestedBy, filters.requestedBy, (v) => update({ requestedBy: v }))}
         {multi(t('module'), options?.module, filters.module, (v) => update({ module: v }), moduleName)}
         {multi(t('vendor'), options?.vendor, filters.vendor, (v) => update({ vendor: v }))}
@@ -419,8 +420,8 @@ export default function AllPendingPage() {
                           <TableCell data-label={t('amount')} align="right" sx={{ whiteSpace: 'nowrap' }}>{r.amount == null ? dash : formatCurrency(r.amount)}</TableCell>
                           <TableCell data-label={t('requestedBy')} sx={ellipsis}>{r.requestedBy ?? dash}</TableCell>
                           <TableCell data-label={t('requestedDate')} sx={{ whiteSpace: 'nowrap' }}>{date(r.requestedAt)}</TableCell>
-                          <TableCell data-label={t('pendingOn')} title={r.pendingOn.join(', ')} sx={{ ...ellipsis, fontWeight: 600 }}>
-                            {r.pendingOn.length ? r.pendingOn.join(', ') : t('unassigned')}
+                          <TableCell data-label={t('pendingOn')} title={r.pendingOn.map((p) => p.name).join(', ')} sx={{ ...ellipsis, fontWeight: 600 }}>
+                            {r.pendingOn.length ? r.pendingOn.map((p) => p.name).join(', ') : t('unassigned')}
                           </TableCell>
                           <TableCell data-label={t('pendingSince')} sx={{ whiteSpace: 'nowrap' }}>{date(r.since)}</TableCell>
                           <TableCell data-label={t('pendingDays')} align="right">{r.pendingDays}</TableCell>

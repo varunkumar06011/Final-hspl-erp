@@ -47,16 +47,16 @@ describe('getPendingTable', () => {
     const r = await getPendingTable('p1', viewer, {});
     expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001', 'VGH-MPR001', 'VGH-PO002', 'VGH-PAY001']);
     const by = Object.fromEntries(r.rows.map((x) => [x.number, x]));
-    expect(by['VGH-PO001'].pendingOn).toEqual(['Nagarjuna']);
-    expect(by['VGH-PO002'].pendingOn).toEqual(['Ashok']);
-    expect(by['VGH-PAY001'].pendingOn).toEqual(['Meena']);
+    expect(by['VGH-PO001'].pendingOn).toEqual([{ id: 'u1', name: 'Nagarjuna' }]);
+    expect(by['VGH-PO002'].pendingOn).toEqual([{ id: 'u2', name: 'Ashok' }]);
+    expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u4', name: 'Meena' }]);
     expect(by['VGH-PO001'].requestedBy).toBe('Ravi');
     expect(by['VGH-PAY001']).toMatchObject({ status: 'APPROVED_UNPAID', pendingType: 'PAYMENT', module: 'PAYMENT' });
     expect(by['VGH-PO001']).toMatchObject({ status: 'PENDING_APPROVAL', pendingType: 'APPROVAL', pendingDays: 14 });
   });
 
   it('Pending On shows only that person\'s records, with their count and amount once', async () => {
-    const r = await getPendingTable('p1', viewer, { pendingOn: ['Nagarjuna'] });
+    const r = await getPendingTable('p1', viewer, { pendingOn: ['u1'] });
     expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
     expect(r.summary).toMatchObject({ count: 1, totalAmount: 100000, approvalCount: 1, paymentCount: 0 });
   });
@@ -82,12 +82,27 @@ describe('getPendingTable', () => {
   });
 
   it('options come from the real data', async () => {
-    const r = await getPendingTable('p1', viewer, { pendingOn: ['Meena'] });
-    expect(r.options.pendingOn).toEqual(['Ashok', 'Meena', 'Nagarjuna']);
+    const r = await getPendingTable('p1', viewer, { pendingOn: ['u4'] });
+    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Meena', 'Nagarjuna']);
     expect(r.options.requestedBy).toEqual(['Meena', 'Ravi']);
     expect(r.options.vendor).toEqual(['Balaji Cements', 'Sri Lakshmi Steels']);
     expect(r.options.module).toEqual(['MPR', 'PO', 'PAYMENT']);
     expect(r.options.status).toEqual(['PENDING_APPROVAL', 'APPROVED_UNPAID']);
+  });
+
+  it('filters by user id, so two people with the same name stay apart', async () => {
+    db.user.findMany.mockResolvedValue([...users, U('u9', 'Nagarjuna', 'PROJECT_HEAD')]);
+    const all = await getPendingTable('p1', viewer, {});
+    expect(all.rows.find((x) => x.number === 'VGH-PO001')!.pendingOn.map((p) => p.id)).toEqual(['u1', 'u9']);
+    const one = await getPendingTable('p1', viewer, { pendingOn: ['u9'] });
+    expect(one.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
+  });
+
+  it('offers "unassigned" and filters on it when nobody can be identified', async () => {
+    db.user.findMany.mockResolvedValue([users[1], users[3]]);
+    const r = await getPendingTable('p1', viewer, { pendingOn: [''] });
+    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
+    expect(r.options.pendingOn.at(-1)).toEqual({ id: '', name: '' });
   });
 
   it('shows nobody as pending when no one holds the step', async () => {
