@@ -137,8 +137,9 @@ describe('sendReminder', () => {
     ).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403 });
   });
 
-  it('reminds the payment processors for an approved payment waiting to be paid, and no one else', async () => {
+  it('reminds the accountant who raised an approved payment waiting to be paid, and no one else', async () => {
     pending.getPending.mockResolvedValue([row('PAYMENT', 'pay1', 'VGH-PAY001')]);
+    db.paymentRequest.findFirst.mockResolvedValue({ createdBy: 'acc' });
     const res = await sendReminder('p1', { id: 'head1', name: 'Head', role: 'PROJECT_HEAD', extraPermissions: [], moduleAccess: null }, { module: 'PAYMENT', id: 'pay1' });
     expect(res.sent.map((s) => s.recipientId)).toEqual(['acc']);
   });

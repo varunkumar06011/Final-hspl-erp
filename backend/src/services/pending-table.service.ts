@@ -4,7 +4,7 @@
 import { prisma } from '../config/prisma';
 import { isModuleSwitchedOff } from '@hospital-erp/shared';
 import { getPending, type PendingViewer } from './pending.service';
-import { REMINDER_SWITCH, STAGE_OF, accountants, approversOf, openSteps, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
+import { REMINDER_SWITCH, STAGE_OF, approversOf, creatorOf, openSteps, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
 
 export type PendingType = 'APPROVAL' | 'PAYMENT';
 export interface Person { id: string; name: string }
@@ -118,8 +118,8 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
   const now = Date.now();
   return items.map((i): PendingTableRow => {
     const module = moduleOf(i.stage);
-    // An approved payment waits on the payment processors (Accountant role / create-payment permission), the same rule the reminder uses.
-    const responsible = module === 'PAYMENT' ? accountants(people) : approversOf(workflowOf.get(i.id) ?? null)(people);
+    // An approved payment waits on the person who raised it (the accountant), the same person the reminder goes to.
+    const responsible = module === 'PAYMENT' ? creatorOf(created.get(i.id)?.createdBy)(people) : approversOf(workflowOf.get(i.id) ?? null)(people);
     const pendingOn = responsible
       .filter((u) => !isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, REMINDER_SWITCH[module]))
       .map((u): Person => ({ id: u.id, name: u.name }))
@@ -189,8 +189,8 @@ const sortKey = (r: PendingTableRow, f: SortField): string | number => {
 export function whyNobody(module: ReminderModule, wf: Workflow | null, holders: Candidate[], switchedOff: (u: Candidate) => boolean): string {
   if (module === 'PAYMENT') {
     return holders.length
-      ? `The people who can record payments (${holders.map((u) => u.name).join(', ')}) have the Payments module switched off.`
-      : 'No active user has the Accountant role or the create-payment permission, and a payment request has no assignee of its own.';
+      ? `The person who raised this payment (${holders.map((u) => u.name).join(', ')}) has the Payments module switched off.`
+      : 'The person who raised this payment is no longer an active user.';
   }
   if (!wf) return 'No approval workflow exists for this record, so no approval step can be matched to a person.';
   const steps = openSteps(wf);
