@@ -4,7 +4,6 @@ const db = vi.hoisted(() => ({
   materialPurchaseRequest: { findMany: vi.fn() },
   purchaseOrder: { findMany: vi.fn() },
   paymentRequest: { findMany: vi.fn() },
-  approvalWorkflow: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
 }));
 vi.mock('../src/config/prisma', () => ({ prisma: db }));
@@ -28,17 +27,15 @@ beforeEach(() => {
     item('REQUEST_APPROVAL', 'm1', 'VGH-MPR001', null, 20000, 11),
     item('PAYMENT', 'pay1', 'VGH-PAY001', 'Sri Lakshmi Steels', 70000, 3),
   ]);
-  db.materialPurchaseRequest.findMany.mockResolvedValue([{ id: 'm1', createdAt: new Date(day(12)), createdBy: 'u5' }]);
+  const wf = (steps: unknown[]) => ({ approvalPolicy: null, steps });
+  db.materialPurchaseRequest.findMany.mockResolvedValue([
+    { id: 'm1', createdAt: new Date(day(12)), createdBy: 'u4', requestRaisedById: 'u5', approvalWorkflow: wf([{ approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }]) },
+  ]);
   db.purchaseOrder.findMany.mockResolvedValue([
-    { id: 'po1', createdAt: new Date(day(15)), createdBy: 'u5' },
-    { id: 'po2', createdAt: new Date(day(7)), createdBy: 'u4' },
+    { id: 'po1', createdAt: new Date(day(15)), createdBy: 'u5', approvalWorkflow: wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]) },
+    { id: 'po2', createdAt: new Date(day(7)), createdBy: 'u4', approvalWorkflow: wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }, { approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }]) },
   ]);
   db.paymentRequest.findMany.mockResolvedValue([{ id: 'pay1', createdAt: new Date(day(4)), createdBy: 'u5' }]);
-  db.approvalWorkflow.findMany.mockResolvedValue([
-    { entityId: 'po1', approvalPolicy: null, steps: [{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }] },
-    { entityId: 'po2', approvalPolicy: null, steps: [{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }, { approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }] },
-    { entityId: 'm1', approvalPolicy: null, steps: [{ approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }] },
-  ]);
   db.user.findMany.mockResolvedValue(users);
 });
 
@@ -51,8 +48,25 @@ describe('getPendingTable', () => {
     expect(by['VGH-PO002'].pendingOn).toEqual([{ id: 'u2', name: 'Ashok' }]);
     expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u5', name: 'Ravi' }]);
     expect(by['VGH-PO001'].requestedBy).toBe('Ravi');
+    // The MPR was created by Meena but raised by Ravi: Requested By is the person it was raised by.
+    expect(by['VGH-MPR001'].requestedBy).toBe('Ravi');
+    expect(by['VGH-PO002'].requestedBy).toBe('Meena');
     expect(by['VGH-PAY001']).toMatchObject({ status: 'APPROVED_UNPAID', pendingType: 'PAYMENT', module: 'PAYMENT' });
     expect(by['VGH-PO001']).toMatchObject({ status: 'PENDING_APPROVAL', pendingType: 'APPROVAL', pendingDays: 14 });
+  });
+
+  it('Requested By falls back to the creator when an MPR has no raised-by user, and never changes with the stage', async () => {
+    db.materialPurchaseRequest.findMany.mockResolvedValue([
+      { id: 'm1', createdAt: new Date(day(12)), createdBy: 'u4', requestRaisedById: null, approvalWorkflow: { approvalPolicy: null, steps: [{ approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }] } },
+    ]);
+    let m = (await getPendingTable('p1', viewer, {})).rows.find((x) => x.number === 'VGH-MPR001')!;
+    expect([m.requestedBy, m.pendingOn.map((p) => p.name)]).toEqual(['Meena', ['Ashok']]);
+    // Ashok approves; the next step is Kaushal's. Requested By stays, Pending On moves on.
+    db.materialPurchaseRequest.findMany.mockResolvedValue([
+      { id: 'm1', createdAt: new Date(day(12)), createdBy: 'u4', requestRaisedById: null, approvalWorkflow: { approvalPolicy: null, steps: [{ approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: 'u2', status: 'APPROVED' }, { approverRole: 'ADMIN', approverUserId: null, status: 'PENDING' }] } },
+    ]);
+    m = (await getPendingTable('p1', viewer, {})).rows.find((x) => x.number === 'VGH-MPR001')!;
+    expect([m.requestedBy, m.pendingOn.map((p) => p.name)]).toEqual(['Meena', ['Kaushal']]);
   });
 
   it('Pending On shows only that person\'s records, with their count and amount once', async () => {

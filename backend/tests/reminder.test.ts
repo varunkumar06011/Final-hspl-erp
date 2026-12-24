@@ -4,6 +4,8 @@ const db = vi.hoisted(() => {
   const d: Record<string, any> = {
     approvalWorkflow: { findFirst: vi.fn() },
     paymentRequest: { findFirst: vi.fn() },
+    purchaseOrder: { findFirst: vi.fn() },
+    materialPurchaseRequest: { findFirst: vi.fn() },
     user: { findMany: vi.fn() },
     pendingReminder: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     appNotification: { createMany: vi.fn() },
@@ -32,8 +34,11 @@ const sender = { id: 'acc', name: 'Acc', role: 'ACCOUNTANT', extraPermissions: [
 // What the All Pending list returns (the reminder only works for records in it).
 const row = (stage: string, id: string, number: string) => ({ stage, id, number, party: null, summary: null, amount: null, waitingOn: [], since: '2026-12-01T00:00:00.000Z', path: '' });
 const pendingPo = () => pending.getPending.mockResolvedValue([row('PO_APPROVAL', 'po1', 'VGH-PO001')]);
-const workflow = (steps: unknown[], approvalPolicy: string | null = null) =>
-  db.approvalWorkflow.findFirst.mockResolvedValue({ approvalPolicy, steps });
+const workflow = (steps: unknown[], approvalPolicy: string | null = null) => {
+  const rec = { approvalWorkflow: { approvalPolicy, steps } };
+  db.purchaseOrder.findFirst.mockResolvedValue(rec);
+  db.materialPurchaseRequest.findFirst.mockResolvedValue(rec);
+};
 
 beforeEach(() => {
   vi.clearAllMocks();

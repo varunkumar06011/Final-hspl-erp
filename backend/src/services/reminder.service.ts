@@ -131,12 +131,15 @@ export const paymentApprovers = (users: Candidate[]) =>
       hasPermission(u.role, Permission.APPROVE_PAYMENT_STEP_2, own(u)),
   );
 
-async function workflowOf(projectId: string, entityId: string): Promise<Workflow | null> {
-  const wf = await prisma.approvalWorkflow.findFirst({
-    where: { projectId, entityId },
-    select: { approvalPolicy: true, steps: { select: { approverRole: true, approverUserId: true, status: true } } },
-  });
-  return wf ?? null;
+const WORKFLOW_SELECT = { approvalPolicy: true, steps: { select: { approverRole: true, approverUserId: true, status: true } } } as const;
+
+/** The workflow linked to this record itself (the same one All Pending reads), never one found by id alone. */
+async function workflowOf(projectId: string, module: 'MPR' | 'PO', id: string): Promise<Workflow | null> {
+  const select = { approvalWorkflow: { select: WORKFLOW_SELECT } };
+  const rec = module === 'MPR'
+    ? await prisma.materialPurchaseRequest.findFirst({ where: { id, projectId }, select })
+    : await prisma.purchaseOrder.findFirst({ where: { id, projectId }, select });
+  return (rec?.approvalWorkflow as Workflow | null | undefined) ?? null;
 }
 
 export const hasOpenStep = (wf: Workflow | null) => !!wf && wf.steps.some((s) => s.status === 'PENDING');
@@ -159,7 +162,7 @@ export async function loadTarget(projectId: string, module: ReminderModule, id: 
     const pr = await prisma.paymentRequest.findFirst({ where: { id, projectId }, select: { createdBy: true } });
     return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: creatorOf(pr?.createdBy) };
   }
-  return { number: hit.number, action: 'APPROVE', kind: 'APPROVAL', path, since, responsible: approversOf(await workflowOf(projectId, id)) };
+  return { number: hit.number, action: 'APPROVE', kind: 'APPROVAL', path, since, responsible: approversOf(await workflowOf(projectId, module, id)) };
 }
 
 /** The sender must be able to see this record in All Pending, the same rule the page itself uses. */

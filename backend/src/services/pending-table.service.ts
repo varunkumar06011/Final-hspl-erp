@@ -80,14 +80,12 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
   const moduleOf = (stage: string) => (Object.keys(STAGE_OF) as ReminderModule[]).find((m) => STAGE_OF[m] === stage)!;
   const idsOf = (m: ReminderModule) => items.filter((i) => moduleOf(i.stage) === m).map((i) => i.id);
 
-  const [mprs, pos, pays, workflows, users] = await Promise.all([
-    prisma.materialPurchaseRequest.findMany({ where: { projectId, id: { in: idsOf('MPR') } }, select: { id: true, createdAt: true, createdBy: true } }),
-    prisma.purchaseOrder.findMany({ where: { projectId, id: { in: idsOf('PO') } }, select: { id: true, createdAt: true, createdBy: true } }),
+  const wf = { approvalWorkflow: { select: { approvalPolicy: true, steps: { select: { approverRole: true, approverUserId: true, status: true } } } } } as const;
+  const [mprs, pos, pays, users] = await Promise.all([
+    // An MPR's requester is the person it was raised by, else its creator (as the MPR dialog shows it).
+    prisma.materialPurchaseRequest.findMany({ where: { projectId, id: { in: idsOf('MPR') } }, select: { id: true, createdAt: true, createdBy: true, requestRaisedById: true, ...wf } }),
+    prisma.purchaseOrder.findMany({ where: { projectId, id: { in: idsOf('PO') } }, select: { id: true, createdAt: true, createdBy: true, ...wf } }),
     prisma.paymentRequest.findMany({ where: { projectId, id: { in: idsOf('PAYMENT') } }, select: { id: true, createdAt: true, createdBy: true } }),
-    prisma.approvalWorkflow.findMany({
-      where: { projectId, entityId: { in: [...idsOf('MPR'), ...idsOf('PO')] } },
-      select: { entityId: true, approvalPolicy: true, steps: { select: { approverRole: true, approverUserId: true, status: true } } },
-    }),
     prisma.user.findMany({
       where: { isActive: true, role: { not: 'PHOTO_UPLOADER' } },
       select: { id: true, name: true, role: true, extraPermissions: true, moduleAccess: true },
@@ -95,13 +93,15 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
   ]);
   const people = users as unknown as Candidate[];
   const nameOf = new Map(people.map((u) => [u.id, u.name]));
+  // createdBy here is the original requester: the MPR's raised-by user when set, else whoever created the record.
   const created = new Map<string, { createdAt: Date; createdBy: string }>();
-  for (const r of [...mprs, ...pos, ...pays]) created.set(r.id, r);
+  for (const r of mprs) created.set(r.id, { createdAt: r.createdAt, createdBy: r.requestRaisedById ?? r.createdBy });
+  for (const r of [...pos, ...pays]) created.set(r.id, r);
   const missing = [...created.values()].map((c) => c.createdBy).filter((id) => !nameOf.has(id));
   if (missing.length) {
     for (const u of await prisma.user.findMany({ where: { id: { in: [...new Set(missing)] } }, select: { id: true, name: true } })) nameOf.set(u.id, u.name);
   }
-  const workflowOf = new Map(workflows.map((w) => [w.entityId, w as unknown as Workflow]));
+  const workflowOf = new Map<string, Workflow | null>([...mprs, ...pos].map((r) => [r.id, (r.approvalWorkflow as unknown as Workflow | null) ?? null]));
 
   const now = Date.now();
   return items.map((i): PendingTableRow => {
