@@ -145,6 +145,17 @@ describe('sendReminder', () => {
     expect(db.pendingReminder.create).not.toHaveBeenCalled();
   });
 
+  it('does not remind the other head once a head has approved; only the admin', async () => {
+    pendingPo();
+    workflow([
+      { approverRole: 'PROJECT_HEAD', approverUserId: 'head1', status: 'APPROVED' },
+      { approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' },
+      { approverRole: 'ADMIN', approverUserId: null, status: 'PENDING' },
+    ], 'HEAD_THEN_ADMIN');
+    const res = await sendReminder('p1', sender, { module: 'PO', id: 'po1' });
+    expect(res.sent.map((s) => s.recipientId)).toEqual(['adm']);
+  });
+
   it('is limited to what All Pending lists', () => {
     expect(REMINDER_MODULES).toEqual(['MPR', 'PO', 'PAYMENT']);
   });

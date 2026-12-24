@@ -17,6 +17,7 @@ import {
   hasPermission,
   isAdminRole,
   isModuleSwitchedOff,
+  isFirstLevelApproverRole,
   isWorkflowOpenToRole,
   SocketEvents,
   type ModuleAccessMap,
@@ -102,7 +103,11 @@ export function approversOf(wf: Workflow | null): (users: Candidate[]) => Candid
     if (!wf) return [];
     const decided = new Set(wf.steps.filter((s) => s.approverUserId && s.status !== 'PENDING').map((s) => s.approverUserId));
     const out = new Map<string, Candidate>();
+    // Once one head has signed off, the policy no longer needs the other head's step, though it stays open in the data.
+    const headDone = (wf.approvalPolicy === 'HEAD_THEN_ADMIN' || wf.approvalPolicy === 'HEAD_GROUPS') &&
+      wf.steps.some((s) => s.status === 'APPROVED' && isFirstLevelApproverRole(s.approverRole));
     for (const step of wf.steps.filter((s) => s.status === 'PENDING')) {
+      if (headDone && isFirstLevelApproverRole(step.approverRole)) continue;
       // An admin step stays hidden until a head has approved (HEAD_THEN_ADMIN).
       if (!isWorkflowOpenToRole(wf, step.approverRole, [])) continue;
       for (const u of users) {

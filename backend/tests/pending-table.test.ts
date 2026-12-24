@@ -57,6 +57,18 @@ describe('getPendingTable', () => {
     expect(by['VGH-PO001']).toMatchObject({ status: 'PENDING_APPROVAL', pendingType: 'APPROVAL', pendingDays: 14 });
   });
 
+  it('after one head signs a PO, the other head is no longer pending, only the admin is', async () => {
+    db.purchaseOrder.findMany.mockResolvedValue([
+      { id: 'po1', createdAt: new Date(day(15)), createdBy: 'u5', approvalWorkflow: { approvalPolicy: 'HEAD_THEN_ADMIN', steps: [
+        { approverRole: 'PROJECT_HEAD', approverUserId: 'u1', status: 'APPROVED' },
+        { approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' },
+        { approverRole: 'ADMIN', approverUserId: null, status: 'PENDING' },
+      ] } },
+    ]);
+    const po = (await getPendingTable('p1', viewer, {})).rows.find((x) => x.number === 'VGH-PO001')!;
+    expect(po.pendingOn.map((p) => p.name)).toEqual(['Kaushal']);
+  });
+
   it('Requested By falls back to the creator when an MPR has no raised-by user, and never changes with the stage', async () => {
     db.materialPurchaseRequest.findMany.mockResolvedValue([
       { id: 'm1', createdAt: new Date(day(12)), createdBy: 'u4', requestRaisedById: null, approvalWorkflow: { approvalPolicy: null, steps: [{ approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }] } },
