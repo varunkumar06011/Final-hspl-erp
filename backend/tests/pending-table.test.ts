@@ -11,7 +11,7 @@ vi.mock('../src/config/prisma', () => ({ prisma: db }));
 const pending = vi.hoisted(() => ({ getPending: vi.fn() }));
 vi.mock('../src/services/pending.service', async (orig) => ({ ...(await orig<typeof import('../src/services/pending.service')>()), getPending: pending.getPending }));
 
-import { getPendingTable } from '../src/services/pending-table.service';
+import { getPendingTable, whyNobody } from '../src/services/pending-table.service';
 
 const U = (id: string, name: string, role: string) => ({ id, name, role, extraPermissions: [], moduleAccess: null });
 const users = [U('u1', 'Nagarjuna', 'PROJECT_HEAD'), U('u2', 'Ashok', 'HEAD_OF_CONSTRUCTION'), U('u3', 'Kaushal', 'ADMIN'), U('u4', 'Meena', 'ACCOUNTANT'), U('u5', 'Ravi', 'SUPERVISOR')];
@@ -149,5 +149,28 @@ describe('getPendingTable', () => {
     db.user.findMany.mockResolvedValue([users[3]]);
     const r = await getPendingTable('p1', viewer, {});
     expect(r.rows.find((x) => x.number === 'VGH-PO001')!.pendingOn).toEqual([]);
+  });
+
+  it('says exactly why a record has nobody to act', async () => {
+    const steps = (role: string) => ({ approvalPolicy: null, steps: [{ approverRole: role, approverUserId: null, status: 'PENDING' }] });
+    db.purchaseOrder.findMany.mockResolvedValue([
+      { id: 'po1', createdAt: new Date(day(15)), createdBy: 'u5', approvalWorkflow: steps('SITE_SUPERVISOR') },
+      { id: 'po2', createdAt: new Date(day(7)), createdBy: 'u4', approvalWorkflow: null },
+    ]);
+    db.approvalWorkflow = { findMany: vi.fn().mockResolvedValue([]) };
+    const r = await getPendingTable('p1', viewer, { pendingOn: [''] });
+    const reason = (n: string) => r.rows.find((x) => x.number === n)!.unassignedReason;
+    expect(reason('VGH-PO001')).toBe('Waiting for SITE_SUPERVISOR: no active user holds that role.');
+    expect(reason('VGH-PO002')).toBe('No approval workflow exists for this record, so no approval step can be matched to a person.');
+    expect(r.rows.find((x) => x.number === 'VGH-MPR001')).toBeUndefined();
+  });
+
+  it('whyNobody names the cases: no open step, switched-off module, payments', () => {
+    const u = { id: 'x', name: 'Asha', role: 'PROJECT_HEAD', extraPermissions: [], moduleAccess: null } as never;
+    const wf = (steps: unknown[]) => ({ approvalPolicy: null, steps }) as never;
+    expect(whyNobody('PO', wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }]), [], () => false)).toMatch(/no step left open/);
+    expect(whyNobody('PO', wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]), [u], () => true)).toBe('The holders of PROJECT_HEAD (Asha) have this module switched off.');
+    expect(whyNobody('PAYMENT', null, [], () => false)).toMatch(/No active user has the Accountant role/);
+    expect(whyNobody('PAYMENT', null, [u], () => true)).toMatch(/Payments module switched off/);
   });
 });

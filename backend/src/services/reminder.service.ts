@@ -97,19 +97,27 @@ export const MODULE_SWITCH: Partial<Record<PendingModule, string>> = {
 
 export const own = (u: Candidate) => u.extraPermissions.filter((p) => p !== '*');
 
+/** The steps still waiting on someone, by the same rules the approval itself follows. */
+export function openSteps(wf: Workflow | null): Step[] {
+  if (!wf) return [];
+  // Once one head has signed off, the policy no longer needs the other head's step, though it stays open in the data.
+  const headDone = (wf.approvalPolicy === 'HEAD_THEN_ADMIN' || wf.approvalPolicy === 'HEAD_GROUPS') &&
+    wf.steps.some((s) => s.status === 'APPROVED' && isFirstLevelApproverRole(s.approverRole));
+  return wf.steps.filter(
+    (step) =>
+      step.status === 'PENDING' &&
+      !(headDone && isFirstLevelApproverRole(step.approverRole)) &&
+      // An admin step stays hidden until a head has approved (HEAD_THEN_ADMIN).
+      isWorkflowOpenToRole(wf, step.approverRole, []),
+  );
+}
+
 /** People holding a step that is open for them now, following the same rules as the approval itself. */
 export function approversOf(wf: Workflow | null): (users: Candidate[]) => Candidate[] {
   return (users) => {
-    if (!wf) return [];
-    const decided = new Set(wf.steps.filter((s) => s.approverUserId && s.status !== 'PENDING').map((s) => s.approverUserId));
+    const decided = new Set((wf?.steps ?? []).filter((s) => s.approverUserId && s.status !== 'PENDING').map((s) => s.approverUserId));
     const out = new Map<string, Candidate>();
-    // Once one head has signed off, the policy no longer needs the other head's step, though it stays open in the data.
-    const headDone = (wf.approvalPolicy === 'HEAD_THEN_ADMIN' || wf.approvalPolicy === 'HEAD_GROUPS') &&
-      wf.steps.some((s) => s.status === 'APPROVED' && isFirstLevelApproverRole(s.approverRole));
-    for (const step of wf.steps.filter((s) => s.status === 'PENDING')) {
-      if (headDone && isFirstLevelApproverRole(step.approverRole)) continue;
-      // An admin step stays hidden until a head has approved (HEAD_THEN_ADMIN).
-      if (!isWorkflowOpenToRole(wf, step.approverRole, [])) continue;
+    for (const step of openSteps(wf)) {
       for (const u of users) {
         const holds = step.approverUserId ? u.id === step.approverUserId : u.role === step.approverRole;
         if (holds && !decided.has(u.id)) out.set(u.id, u);

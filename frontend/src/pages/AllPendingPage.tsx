@@ -48,6 +48,8 @@ interface Row {
   requestedBy: string | null;
   requestedAt: string;
   pendingOn: Person[];
+  /** Why nobody is named, when pendingOn is empty. */
+  unassignedReason: string | null;
   since: string;
   pendingDays: number;
   status: Status;
@@ -418,7 +420,7 @@ export default function AllPendingPage() {
                           <TableCell data-label={t('amount')} align="right" sx={{ whiteSpace: 'nowrap' }}>{r.amount == null ? dash : formatCurrency(r.amount)}</TableCell>
                           <TableCell data-label={t('requestedBy')} sx={ellipsis}>{r.requestedBy ?? dash}</TableCell>
                           <TableCell data-label={t('requestedDate')} sx={{ whiteSpace: 'nowrap' }}>{date(r.requestedAt)}</TableCell>
-                          <TableCell data-label={t('pendingOn')} title={r.pendingOn.map((p) => p.name).join(', ')} sx={{ ...ellipsis, fontWeight: 600 }}>
+                          <TableCell data-label={t('pendingOn')} title={r.pendingOn.length ? r.pendingOn.map((p) => p.name).join(', ') : r.unassignedReason ?? ''} sx={{ ...ellipsis, fontWeight: 600 }}>
                             {r.pendingOn.length ? r.pendingOn.map((p) => p.name).join(', ') : t('unassigned')}
                           </TableCell>
                           <TableCell data-label={t('pendingSince')} sx={{ whiteSpace: 'nowrap' }}>{date(r.since)}</TableCell>

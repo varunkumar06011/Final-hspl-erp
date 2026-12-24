@@ -4,7 +4,7 @@
 import { prisma } from '../config/prisma';
 import { isModuleSwitchedOff } from '@hospital-erp/shared';
 import { getPending, type PendingViewer } from './pending.service';
-import { REMINDER_SWITCH, STAGE_OF, accountants, approversOf, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
+import { REMINDER_SWITCH, STAGE_OF, accountants, approversOf, openSteps, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
 
 export type PendingType = 'APPROVAL' | 'PAYMENT';
 export interface Person { id: string; name: string }
@@ -22,6 +22,8 @@ export interface PendingTableRow {
   requestedAt: string;
   /** The people who have to act now (the same people a reminder goes to); empty when nobody can be identified. */
   pendingOn: Person[];
+  /** Why nobody is named, when pendingOn is empty: the exact missing data or configuration. */
+  unassignedReason: string | null;
   since: string;
   pendingDays: number;
   status: PendingStatus;
@@ -122,6 +124,9 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
       .filter((u) => !isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, REMINDER_SWITCH[module]))
       .map((u): Person => ({ id: u.id, name: u.name }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    const off = (u: Candidate) => isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, REMINDER_SWITCH[module]);
+    const wf = workflowOf.get(i.id) ?? null;
+    const unassignedReason = pendingOn.length ? null : whyNobody(module, wf, responsible, off);
     const c = created.get(i.id);
     return {
       key: `${module}:${i.id}`,
@@ -134,6 +139,7 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
       requestedBy: c ? nameOf.get(c.createdBy) ?? null : null,
       requestedAt: (c?.createdAt ?? new Date(i.since)).toISOString(),
       pendingOn,
+      unassignedReason,
       since: i.since,
       pendingDays: daysPending(i.since, now),
       status: module === 'PAYMENT' ? 'APPROVED_UNPAID' : 'PENDING_APPROVAL',
@@ -178,6 +184,21 @@ const sortKey = (r: PendingTableRow, f: SortField): string | number => {
     default: return norm(String(r[f] ?? ''));
   }
 };
+
+/** The exact reason nobody can be named for a record, from the workflow and the user list. */
+export function whyNobody(module: ReminderModule, wf: Workflow | null, holders: Candidate[], switchedOff: (u: Candidate) => boolean): string {
+  if (module === 'PAYMENT') {
+    return holders.length
+      ? `The people who can record payments (${holders.map((u) => u.name).join(', ')}) have the Payments module switched off.`
+      : 'No active user has the Accountant role or the create-payment permission, and a payment request has no assignee of its own.';
+  }
+  if (!wf) return 'No approval workflow exists for this record, so no approval step can be matched to a person.';
+  const steps = openSteps(wf);
+  if (steps.length === 0) return 'The approval workflow has no step left open, although the record still shows as waiting.';
+  const roles = [...new Set(steps.map((s) => s.approverRole))];
+  if (holders.length && holders.every(switchedOff)) return `The holders of ${roles.join(' / ')} (${holders.map((u) => u.name).join(', ')}) have this module switched off.`;
+  return `Waiting for ${roles.join(' / ')}: no active user holds ${roles.length > 1 ? 'any of those roles' : 'that role'}.`;
+}
 
 /** Everyone any record is pending on (by id), then "unassigned" (id '') when some record has nobody. */
 function pendingOnOptions(rows: PendingTableRow[]): Person[] {
