@@ -4,6 +4,7 @@ const db = vi.hoisted(() => ({
   materialPurchaseRequest: { findMany: vi.fn() },
   purchaseOrder: { findMany: vi.fn() },
   paymentRequest: { findMany: vi.fn() },
+  approvalWorkflow: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
 }));
 vi.mock('../src/config/prisma', () => ({ prisma: db }));
@@ -37,6 +38,7 @@ beforeEach(() => {
   ]);
   db.paymentRequest.findMany.mockResolvedValue([{ id: 'pay1', createdAt: new Date(day(4)), createdBy: 'u5' }]);
   db.user.findMany.mockResolvedValue(users);
+  db.approvalWorkflow.findMany.mockResolvedValue([]);
 });
 
 describe('getPendingTable', () => {
@@ -46,8 +48,8 @@ describe('getPendingTable', () => {
     const by = Object.fromEntries(r.rows.map((x) => [x.number, x]));
     expect(by['VGH-PO001'].pendingOn).toEqual([{ id: 'u1', name: 'Nagarjuna' }]);
     expect(by['VGH-PO002'].pendingOn).toEqual([{ id: 'u2', name: 'Ashok' }]);
-    // Nothing assigns an approved payment to a person, so it is Unassigned (the Accountant is not guessed).
-    expect(by['VGH-PAY001'].pendingOn).toEqual([]);
+    // An approved payment waits on the payment processors, not on whoever raised it.
+    expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u4', name: 'Meena' }]);
     expect(by['VGH-PAY001'].requestedBy).toBe('Ravi');
     expect(by['VGH-PO001'].requestedBy).toBe('Ravi');
     // The MPR was created by Meena but raised by Ravi: Requested By is the person it was raised by.
@@ -55,6 +57,16 @@ describe('getPendingTable', () => {
     expect(by['VGH-PO002'].requestedBy).toBe('Meena');
     expect(by['VGH-PAY001']).toMatchObject({ status: 'APPROVED_UNPAID', pendingType: 'PAYMENT', module: 'PAYMENT' });
     expect(by['VGH-PO001']).toMatchObject({ status: 'PENDING_APPROVAL', pendingType: 'APPROVAL', pendingDays: 14 });
+  });
+
+  it('uses the latest workflow raised for a record whose workflow is not linked on it', async () => {
+    db.purchaseOrder.findMany.mockResolvedValue([{ id: 'po1', createdAt: new Date(day(15)), createdBy: 'u5', approvalWorkflow: null }]);
+    db.approvalWorkflow.findMany.mockResolvedValue([
+      { entityId: 'po1', approvalPolicy: null, steps: [{ approverRole: 'ADMIN', approverUserId: null, status: 'APPROVED' }] },
+      { entityId: 'po1', approvalPolicy: null, steps: [{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }] },
+    ]);
+    const po = (await getPendingTable('p1', viewer, {})).rows.find((x) => x.number === 'VGH-PO001')!;
+    expect(po.pendingOn.map((p) => p.name)).toEqual(['Nagarjuna']);
   });
 
   it('after one head signs a PO, the other head is no longer pending, only the admin is', async () => {
@@ -110,8 +122,8 @@ describe('getPendingTable', () => {
   });
 
   it('options come from the real data', async () => {
-    const r = await getPendingTable('p1', viewer, { pendingOn: [''] });
-    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Nagarjuna', '']);
+    const r = await getPendingTable('p1', viewer, { pendingOn: ['u4'] });
+    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Meena', 'Nagarjuna']);
     expect(r.options.requestedBy).toEqual(['Meena', 'Ravi']);
     expect(r.options.vendor).toEqual(['Balaji Cements', 'Sri Lakshmi Steels']);
     expect(r.options.module).toEqual(['MPR', 'PO', 'PAYMENT']);
@@ -129,7 +141,7 @@ describe('getPendingTable', () => {
   it('offers "unassigned" and filters on it when nobody can be identified ', async () => {
     db.user.findMany.mockResolvedValue([users[1], users[3]]);
     const r = await getPendingTable('p1', viewer, { pendingOn: [''] });
-    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001', 'VGH-PAY001']);
+    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
     expect(r.options.pendingOn.at(-1)).toEqual({ id: '', name: '' });
   });
 

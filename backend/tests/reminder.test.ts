@@ -137,12 +137,18 @@ describe('sendReminder', () => {
     ).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403 });
   });
 
-  it('does not guess a recipient for an approved payment: nothing assigns it to anyone', async () => {
+  it('reminds the payment processors for an approved payment waiting to be paid, and no one else', async () => {
     pending.getPending.mockResolvedValue([row('PAYMENT', 'pay1', 'VGH-PAY001')]);
-    await expect(
-      sendReminder('p1', { id: 'head1', name: 'Head', role: 'PROJECT_HEAD', extraPermissions: [], moduleAccess: null }, { module: 'PAYMENT', id: 'pay1' }),
-    ).rejects.toMatchObject({ code: 'NO_RECIPIENT', status: 422 });
-    expect(db.pendingReminder.create).not.toHaveBeenCalled();
+    const res = await sendReminder('p1', { id: 'head1', name: 'Head', role: 'PROJECT_HEAD', extraPermissions: [], moduleAccess: null }, { module: 'PAYMENT', id: 'pay1' });
+    expect(res.sent.map((s) => s.recipientId)).toEqual(['acc']);
+  });
+
+  it('finds the workflow by record id when it is not linked on the record', async () => {
+    pendingPo();
+    db.purchaseOrder.findFirst.mockResolvedValue({ approvalWorkflow: null });
+    db.approvalWorkflow.findFirst.mockResolvedValue({ approvalPolicy: null, steps: [{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }] });
+    const res = await sendReminder('p1', sender, { module: 'PO', id: 'po1' });
+    expect(res.sent.map((s) => s.recipientId)).toEqual(['head1']);
   });
 
   it('does not remind the other head once a head has approved; only the admin', async () => {

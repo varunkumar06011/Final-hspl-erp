@@ -141,7 +141,10 @@ async function workflowOf(projectId: string, module: 'MPR' | 'PO', id: string): 
   const rec = module === 'MPR'
     ? await prisma.materialPurchaseRequest.findFirst({ where: { id, projectId }, select })
     : await prisma.purchaseOrder.findFirst({ where: { id, projectId }, select });
-  return (rec?.approvalWorkflow as Workflow | null | undefined) ?? null;
+  if (rec?.approvalWorkflow) return rec.approvalWorkflow as Workflow;
+  // Records whose workflow was never linked on the record: the latest workflow raised for this record.
+  const wf = await prisma.approvalWorkflow.findFirst({ where: { projectId, entityId: id }, orderBy: { createdAt: 'desc' }, select: WORKFLOW_SELECT });
+  return (wf as Workflow | null) ?? null;
 }
 
 export const hasOpenStep = (wf: Workflow | null) => !!wf && wf.steps.some((s) => s.status === 'PENDING');
@@ -161,9 +164,7 @@ export async function loadTarget(projectId: string, module: ReminderModule, id: 
   const path = allPendingPath(module, id);
   const since = new Date(hit.since);
   if (module === 'PAYMENT') {
-    // Nothing in the data says who will record this payment (no assignee on a payment request, and no approval step
-    // is left once it is approved), so nobody is named and no role holder is guessed.
-    return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: () => [] };
+    return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: accountants };
   }
   return { number: hit.number, action: 'APPROVE', kind: 'APPROVAL', path, since, responsible: approversOf(await workflowOf(projectId, module, id)) };
 }
