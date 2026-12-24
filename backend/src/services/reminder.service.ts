@@ -156,7 +156,9 @@ export async function loadTarget(projectId: string, module: ReminderModule, id: 
   const path = allPendingPath(module, id);
   const since = new Date(hit.since);
   if (module === 'PAYMENT') {
-    return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: accountants };
+    // Nothing in the data says who will record this payment (no assignee on a payment request, and no approval step
+    // is left once it is approved), so nobody is named and no role holder is guessed.
+    return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: () => [] };
   }
   return { number: hit.number, action: 'APPROVE', kind: 'APPROVAL', path, since, responsible: approversOf(await workflowOf(projectId, module, id)) };
 }

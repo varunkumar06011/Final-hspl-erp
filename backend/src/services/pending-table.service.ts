@@ -4,7 +4,7 @@
 import { prisma } from '../config/prisma';
 import { isModuleSwitchedOff } from '@hospital-erp/shared';
 import { getPending, type PendingViewer } from './pending.service';
-import { REMINDER_SWITCH, STAGE_OF, accountants, approversOf, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
+import { REMINDER_SWITCH, STAGE_OF, approversOf, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
 
 export type PendingType = 'APPROVAL' | 'PAYMENT';
 export interface Person { id: string; name: string }
@@ -106,7 +106,8 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
   const now = Date.now();
   return items.map((i): PendingTableRow => {
     const module = moduleOf(i.stage);
-    const responsible = module === 'PAYMENT' ? accountants(people) : approversOf(workflowOf.get(i.id) ?? null)(people);
+    // An approved payment has no open approval step and no assignee, so it is Unassigned rather than a guessed role holder.
+    const responsible = module === 'PAYMENT' ? [] : approversOf(workflowOf.get(i.id) ?? null)(people);
     const pendingOn = responsible
       .filter((u) => !isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, REMINDER_SWITCH[module]))
       .map((u): Person => ({ id: u.id, name: u.name }))

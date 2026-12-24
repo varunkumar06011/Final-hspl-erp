@@ -46,8 +46,8 @@ describe('getPendingTable', () => {
     const by = Object.fromEntries(r.rows.map((x) => [x.number, x]));
     expect(by['VGH-PO001'].pendingOn).toEqual([{ id: 'u1', name: 'Nagarjuna' }]);
     expect(by['VGH-PO002'].pendingOn).toEqual([{ id: 'u2', name: 'Ashok' }]);
-    // An approved payment is pending on whoever records payments (here the Accountant), not on who raised it.
-    expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u4', name: 'Meena' }]);
+    // Nothing assigns an approved payment to a person, so it is Unassigned (the Accountant is not guessed).
+    expect(by['VGH-PAY001'].pendingOn).toEqual([]);
     expect(by['VGH-PAY001'].requestedBy).toBe('Ravi');
     expect(by['VGH-PO001'].requestedBy).toBe('Ravi');
     // The MPR was created by Meena but raised by Ravi: Requested By is the person it was raised by.
@@ -98,8 +98,8 @@ describe('getPendingTable', () => {
   });
 
   it('options come from the real data', async () => {
-    const r = await getPendingTable('p1', viewer, { pendingOn: ['u4'] });
-    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Meena', 'Nagarjuna']);
+    const r = await getPendingTable('p1', viewer, { pendingOn: [''] });
+    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Nagarjuna', '']);
     expect(r.options.requestedBy).toEqual(['Meena', 'Ravi']);
     expect(r.options.vendor).toEqual(['Balaji Cements', 'Sri Lakshmi Steels']);
     expect(r.options.module).toEqual(['MPR', 'PO', 'PAYMENT']);
@@ -117,7 +117,7 @@ describe('getPendingTable', () => {
   it('offers "unassigned" and filters on it when nobody can be identified ', async () => {
     db.user.findMany.mockResolvedValue([users[1], users[3]]);
     const r = await getPendingTable('p1', viewer, { pendingOn: [''] });
-    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
+    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001', 'VGH-PAY001']);
     expect(r.options.pendingOn.at(-1)).toEqual({ id: '', name: '' });
   });
 
