@@ -464,8 +464,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   // Prefetch the dashboard summary the moment the shell mounts — the request
   // overlaps the lazy dashboard chunk download instead of starting after it.
+  // Only when the dashboard is what is opening: it is the heaviest read of the app
+  // and would compete with the page the person actually asked for.
+  const onDashboard = location.pathname === '/';
   useEffect(() => {
-    if (!user) return;
+    if (!user || !onDashboard) return;
     const admin = isAdminRole(user.role ?? '') || user.role === UserRole.ACCOUNTANT;
     const path = admin ? '/dashboard/admin-summary' : '/dashboard/summary';
     void queryClient.prefetchQuery({
@@ -473,7 +476,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       queryFn: async () => (await api.get(path)).data,
       staleTime: 30_000,
     });
-  }, [queryClient, user]);
+  }, [queryClient, user, onDashboard]);
 
   // Update favicon to the project logo when it changes
   useEffect(() => {

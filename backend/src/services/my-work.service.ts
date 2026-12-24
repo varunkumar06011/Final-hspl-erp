@@ -15,7 +15,7 @@ import {
 } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { EXCLUDE_PART_POS } from './part-po.service';
-import { getInvoicePaymentSummary } from './invoice-payment.service';
+import { getInvoicePaymentSummaries } from './invoice-payment.service';
 import { recordPath } from './edit-access.service';
 
 // ═══════════════════════════════════════════════════════════
@@ -202,6 +202,13 @@ const LINE_SELECT = { materialName: true, quantity: true, unit: true } as const;
 
 export async function getMyWork(projectId: string, viewer: Viewer): Promise<MyWork> {
   const receiver = isGoodsReceiver(viewer);
+  // Edit access: admins decide on requests; a Supervisor sees their own still waiting. Independent of
+  // everything below, so it is asked at the same time.
+  // A side feature: if it ever fails, My Work still opens.
+  const editAccessLoading = editAccessWork(projectId, viewer).catch((err) => {
+    console.error('[MyWork] edit access failed:', err);
+    return { decide: [] as WorkItem[], waiting: [] as WorkItem[] };
+  });
   const [mprs, quotations, pos, invoices, toReceive, openReceipts] = await Promise.all([
     prisma.materialPurchaseRequest.findMany({
       where: {
@@ -541,12 +548,7 @@ export async function getMyWork(projectId: string, viewer: Viewer): Promise<MyWo
   }
   if (viewer.role === UserRole.ACCOUNTS_HEAD) needsAction.push(...(await accountsHeadWork(projectId)));
 
-  // Edit access: admins decide on requests; a Supervisor sees their own still waiting.
-  // A side feature: if it ever fails, My Work still opens.
-  const editAccess = await editAccessWork(projectId, viewer).catch((err) => {
-    console.error('[MyWork] edit access failed:', err);
-    return { decide: [] as WorkItem[], waiting: [] as WorkItem[] };
-  });
+  const editAccess = await editAccessLoading;
   needsAction.push(...editAccess.decide);
   waiting.push(...editAccess.waiting);
 
@@ -700,14 +702,11 @@ async function accountantWork(projectId: string): Promise<{ todo: WorkItem[]; wa
   }
 
   // An approved bill already covered by an advance on its order has nothing left to request.
-  for (let i = 0; i < needsOutstanding.length; i += 5) {
-    const batch = needsOutstanding.slice(i, i + 5);
-    const summaries = await Promise.all(batch.map(({ inv }) => getInvoicePaymentSummary(inv.id)));
-    batch.forEach(({ card }, n) => {
-      const outstanding = summaries[n].outstanding;
-      if (outstanding <= 1) return;
-      todo.push({ ...card, amount: outstanding, action: 'REQUEST_PAYMENT', path: '/payments', steps: stepsAt('REQUEST_PAYMENT') });
-    });
+  const summaries = await getInvoicePaymentSummaries(needsOutstanding.map(({ inv }) => inv.id));
+  for (const { inv, card } of needsOutstanding) {
+    const outstanding = summaries.get(inv.id)?.outstanding ?? 0;
+    if (outstanding <= 1) continue;
+    todo.push({ ...card, amount: outstanding, action: 'REQUEST_PAYMENT', path: '/payments', steps: stepsAt('REQUEST_PAYMENT') });
   }
 
   // Requests with no bill behind them (advances, expenses): the only step is paying.

@@ -287,6 +287,26 @@ router.get(
   }
 );
 
+// GET /my-approved — the signed-in person's own POs among the 100 newest approved ones, for the
+// "your PO was approved" pop-up. Only the few fields it shows; the list above carries whole PO chains.
+router.get(
+  '/my-approved',
+  rbacMiddleware(Permission.VIEW_FINANCIALS),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const rows = await prisma.purchaseOrder.findMany({
+        where: { projectId: requireProjectId(req), deletedAt: null, status: POStatus.APPROVED },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        select: { id: true, poNumber: true, grandTotal: true, createdBy: true, vendor: { select: { name: true } } },
+      });
+      res.json({ data: rows.filter((po) => po.createdBy === req.user!.id) });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 // GET /:id — get single PO
 router.get(
   '/:id',

@@ -12,7 +12,9 @@ const db = vi.hoisted(() => ({
   user: { findMany: vi.fn() },
 }));
 const paymentSummary = vi.hoisted(() => vi.fn());
-vi.mock('../src/services/invoice-payment.service', () => ({ getInvoicePaymentSummary: paymentSummary }));
+vi.mock('../src/services/invoice-payment.service', () => ({
+  getInvoicePaymentSummaries: async (ids: string[]) => new Map(await Promise.all(ids.map(async (id) => [id, await paymentSummary(id)] as const))),
+}));
 vi.mock('../src/config/prisma', () => ({ prisma: db }));
 
 import { buildFlags, describeWaiting, getMyWork, summarizeLines } from '../src/services/my-work.service';

@@ -16,11 +16,12 @@ export interface VendorOption {
 }
 
 /** Vendors for pickers: one cached request shared by every picker on screen. */
-export function useVendorPickerOptions(): VendorOption[] {
+export function useVendorPickerOptions(enabled = true): VendorOption[] {
   const { data } = useQuery({
     queryKey: ['/vendors', 'picker'],
     queryFn: async () => (await api.get('/vendors', { params: { pageSize: 500 } })).data,
     staleTime: 30_000,
+    enabled,
   });
   return useMemo(() => (data?.data ?? []) as VendorOption[], [data]);
 }

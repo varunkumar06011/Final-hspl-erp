@@ -88,13 +88,20 @@ export async function activeProjectId(
   return userProjectId;
 }
 
-// Every API call passes through here, so the user row is kept for a few seconds
+// Every API call passes through here, so the user row is kept for a minute
 // instead of costing a database round trip per click. Any write to a user made
 // through this server (role, deactivation, terms, module access…) clears it at
 // once; the TTL bounds staleness from other writers. Off under vitest, whose
 // mocked users change between tests.
-const USER_CACHE_MS = process.env.VITEST ? 0 : 10_000;
+const USER_CACHE_MS = process.env.VITEST ? 0 : 60_000;
 const userCache = new Map<string, { user: User | null; expiresAt: number }>();
+// A page opens with several requests at once: they share one lookup instead of each doing their own.
+const userLoading = new Map<string, Promise<User | null>>();
+
+function clearUserCache(): void {
+  userCache.clear();
+  userLoading.clear(); // a lookup already under way may have read the old row: it must not be reused or kept
+}
 
 async function cachedUser(key: string, load: () => Promise<User | null>): Promise<User | null> {
   if (USER_CACHE_MS === 0) return load();
@@ -104,10 +111,21 @@ async function cachedUser(key: string, load: () => Promise<User | null>): Promis
     return hit.user;
   }
   recordCache('authUser', false);
-  const user = await load();
-  if (userCache.size > 5_000) userCache.clear();
-  userCache.set(key, { user, expiresAt: Date.now() + USER_CACHE_MS });
-  return user;
+  const underWay = userLoading.get(key);
+  if (underWay) return underWay;
+  const loading = load();
+  userLoading.set(key, loading);
+  try {
+    const user = await loading;
+    // Kept only if no user was written while it was loading (clearUserCache drops the entry).
+    if (userLoading.get(key) === loading) {
+      if (userCache.size > 5_000) userCache.clear();
+      userCache.set(key, { user, expiresAt: Date.now() + USER_CACHE_MS });
+    }
+    return user;
+  } finally {
+    if (userLoading.get(key) === loading) userLoading.delete(key);
+  }
 }
 
 type UserWriteMiddleware = (
@@ -119,7 +137,7 @@ const prismaWithMiddleware = prisma as unknown as { $use?: (fn: UserWriteMiddlew
 if (USER_CACHE_MS > 0 && typeof prismaWithMiddleware.$use === 'function') {
   prismaWithMiddleware.$use(async (params, next) => {
     const result = await next(params);
-    if (params.model === 'User' && USER_WRITE_ACTIONS.has(params.action)) userCache.clear();
+    if (params.model === 'User' && USER_WRITE_ACTIONS.has(params.action)) clearUserCache();
     return result;
   });
 }

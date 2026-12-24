@@ -55,7 +55,7 @@ import { getStorageService, serveFile } from '../services/storage.service';
 import { postVoucher, generateVoucherNumber } from './voucher.routes';
 import { LINK_CHECK_INCLUDE, LINKABLE_VOUCHER_TYPES, isVoucherLinked } from '../services/voucher-link.service';
 import { ensureVendorLedger, ensureBankLedger, ensureCashLedger, findLedgerByName } from './ledger.routes';
-import { getInvoicePaymentSummary, recalcInvoicePaymentStatus } from '../services/invoice-payment.service';
+import { getInvoicePaymentSummaries, getInvoicePaymentSummary, recalcInvoicePaymentStatus } from '../services/invoice-payment.service';
 import multer from 'multer';
 import { chainDescription, syncChainDescription } from '../services/description-sync.service';
 
@@ -243,39 +243,39 @@ router.get(
       });
 
       // Keep invoices visible while an installment request is pending so the remaining balance is not hidden.
-      const result = await Promise.all(
-        verifiedInvoices.map(async (inv) => {
-          const activeRequest = inv.paymentRequests.find(
-            (pr) => pr.status === PaymentStatus.PENDING || pr.status === PaymentStatus.APPROVED
-          );
-          const summary = await getInvoicePaymentSummary(inv.id);
-          return {
-            id: inv.id,
-            invoiceCode: inv.invoiceCode,
-            invoiceNumber: inv.invoiceNumber,
-            vendorId: inv.vendorId,
-            vendor: inv.vendor,
-            budgetHead: inv.purchaseOrder?.budgetHead ?? null,
-            totalAmount: summary.totalAmount,
-            advancePaid: summary.advancePaid,
-            installmentsPaid: summary.installmentsPaid,
-            paidToDate: summary.paidToDate,
-            outstanding: summary.outstanding,
-            poAdvancePaid: summary.poAdvancePaid,
-            unclaimedAdvance: summary.unclaimedAdvance,
-            activePaymentRequest: activeRequest
-              ? {
-                  id: activeRequest.id,
-                  status: activeRequest.status,
-                  amount: Number(activeRequest.amount),
-                  requestNumber: activeRequest.requestNumber,
-                }
-              : null,
-            createdBy: inv.createdByUser?.name ?? '—',
-            createdAt: inv.createdAt,
-          };
-        })
-      );
+      const summaries = await getInvoicePaymentSummaries(verifiedInvoices.map((inv) => inv.id));
+      const result = verifiedInvoices.flatMap((inv) => {
+        const activeRequest = inv.paymentRequests.find(
+          (pr) => pr.status === PaymentStatus.PENDING || pr.status === PaymentStatus.APPROVED
+        );
+        const summary = summaries.get(inv.id);
+        if (!summary) return []; // deleted while the list was being put together
+        return [{
+          id: inv.id,
+          invoiceCode: inv.invoiceCode,
+          invoiceNumber: inv.invoiceNumber,
+          vendorId: inv.vendorId,
+          vendor: inv.vendor,
+          budgetHead: inv.purchaseOrder?.budgetHead ?? null,
+          totalAmount: summary.totalAmount,
+          advancePaid: summary.advancePaid,
+          installmentsPaid: summary.installmentsPaid,
+          paidToDate: summary.paidToDate,
+          outstanding: summary.outstanding,
+          poAdvancePaid: summary.poAdvancePaid,
+          unclaimedAdvance: summary.unclaimedAdvance,
+          activePaymentRequest: activeRequest
+            ? {
+                id: activeRequest.id,
+                status: activeRequest.status,
+                amount: Number(activeRequest.amount),
+                requestNumber: activeRequest.requestNumber,
+              }
+            : null,
+          createdBy: inv.createdByUser?.name ?? '—',
+          createdAt: inv.createdAt,
+        }];
+      });
 
       res.json({ data: result });
     } catch (error) {

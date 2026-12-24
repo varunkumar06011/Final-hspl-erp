@@ -437,6 +437,8 @@ model PurchaseOrder {
   @@index([vendorId])
   @@index([budgetHeadId])
   @@index([projectId, createdAt])
+  @@index([parentPoId])
+  @@index([quotationId])
   @@map("purchase_orders")
 }
 
@@ -884,6 +886,7 @@ model GoodsReceipt {
   @@index([projectId, status])
   @@index([poId])
   @@index([projectId, createdAt])
+  @@index([gatePassId])
   @@map("goods_receipts")
 }
 

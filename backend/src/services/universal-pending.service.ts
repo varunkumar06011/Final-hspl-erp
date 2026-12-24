@@ -16,7 +16,7 @@ import {
 import { prisma } from '../config/prisma';
 import { canDecide, summarizeLines } from './my-work.service';
 import { isPartPo } from './part-po.service';
-import { getInvoicePaymentSummary } from './invoice-payment.service';
+import { getInvoicePaymentSummaries } from './invoice-payment.service';
 
 // ═══════════════════════════════════════════════════════════
 // Universal Pending (a tab of My Work): every approval this person can decide
@@ -76,7 +76,6 @@ const LINES = { select: { materialName: true, quantity: true, unit: true } } as 
 const DEAD: string[] = [PaymentStatus.REJECTED, PaymentStatus.CANCELLED];
 const OPEN_REQUEST: string[] = [PaymentStatus.PENDING, PaymentStatus.APPROVED, PaymentStatus.DELAYED, PaymentStatus.PARTIALLY_PAID];
 const PAYABLE_PO: string[] = [POStatus.APPROVED, POStatus.PARTIALLY_DELIVERED, POStatus.DELIVERED];
-const BATCH = 10;
 
 const paise = (n: unknown) => Math.round(Number(n ?? 0) * 100);
 const text = (...values: (string | null | undefined)[]): string | null =>
@@ -225,7 +224,7 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
   if (!may(viewer, Permission.VIEW_FINANCIALS)) return [];
   const where = { projectId, deletedAt: null };
 
-  const [requests, pos, invoices, siteBills, settlements] = await Promise.all([
+  const [requests, pos, invoices, siteBills, settlements, partPos] = await Promise.all([
     prisma.paymentRequest.findMany({
       where,
       select: {
@@ -259,13 +258,13 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
       where: { invoice: { projectId }, journalVoucher: { status: 'POSTED', deletedAt: null, payments: { none: {} } } },
       select: { invoiceId: true, amount: true },
     }),
+    // A balance sub-PO's money belongs to its main PO.
+    prisma.purchaseOrder.findMany({
+      where: { projectId, parentPoId: { not: null }, regenerationNumber: 0 },
+      select: { id: true, parentPoId: true },
+    }),
   ]);
 
-  // A balance sub-PO's money belongs to its main PO.
-  const partPos = await prisma.purchaseOrder.findMany({
-    where: { projectId, parentPoId: { not: null }, regenerationNumber: 0 },
-    select: { id: true, parentPoId: true },
-  });
   const mainOf = new Map(partPos.map((p) => [p.id, p.parentPoId as string]));
   const root = (poId: string) => mainOf.get(poId) ?? poId;
   const poOfInvoice = new Map(invoices.map((i) => [i.id, i.poId ? root(i.poId) : null]));
@@ -337,20 +336,14 @@ async function payments(projectId: string, viewer: UniversalViewer): Promise<Pen
 
   // 2. Invoices. Each one's balance also comes off its PO's balance below.
   const needed = invoices.filter((i) => i.paymentStatus !== PaymentStatus.PAID || poLeft.has(poOfInvoice.get(i.id) ?? ''));
-  const balance = new Map<string, { outstanding: number; paid: number }>();
-  for (let at = 0; at < needed.length; at += BATCH) {
-    await Promise.all(
-      needed.slice(at, at + BATCH).map(async (i) => {
-        const s = await getInvoicePaymentSummary(i.id);
-        balance.set(i.id, { outstanding: paise(s.outstanding), paid: paise(s.paidToDate) });
-      }),
-    );
-  }
+  const summaries = await getInvoicePaymentSummaries(needed.map((i) => i.id));
 
   const onInvoices = new Map<string, number>();
   for (const i of needed) {
     const po = poOfInvoice.get(i.id);
-    const b = balance.get(i.id)!;
+    const s = summaries.get(i.id);
+    if (!s) continue; // deleted while the page was being put together
+    const b = { outstanding: paise(s.outstanding), paid: paise(s.paidToDate) };
     let left = Math.max(0, b.outstanding - (heldOnInvoice.get(i.id) ?? 0) - (settled.get(i.id) ?? 0));
     if (po) {
       const fromPool = Math.min(left, heldOnPo.get(po) ?? 0);

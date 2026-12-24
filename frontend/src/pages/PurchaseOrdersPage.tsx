@@ -64,7 +64,7 @@ import LedgerAutocomplete, { LedgerOption } from '../components/LedgerAutocomple
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import CopyText from '../components/CopyText';
 import ApprovalTiming from '../components/ApprovalTiming';
-import VendorAutocomplete from '../components/VendorAutocomplete';
+import VendorAutocomplete, { useVendorPickerOptions } from '../components/VendorAutocomplete';
 import { isUmbrellaContract, Permission, hasPermission, POStatus, UserRole, POPaymentType, GST_RATES, ApprovalStatus, isAdminRole, isWorkflowOpenToRole, canOverrideApprovals, findApprovableStep, findLine, PO_SIGNING_ROLES } from '@hospital-erp/shared';
 import { formatCurrency, formatDate, formatDateTime, formatIndianNumber, STATUS_COLORS, QTY_UNIT_OPTIONS, enumLabel, unitLabel } from '../utils/enumOptions';
 import { useTranslation, Trans } from 'react-i18next';
@@ -148,6 +148,14 @@ interface ApprovalStep {
   comments?: string | null;
   decidedAt?: string | null;
   digitallySigned?: boolean;
+}
+
+/** One of my approved POs, as GET /purchase-orders/my-approved sends it (the "PO approved" pop-up). */
+interface ApprovedNotice {
+  id: string;
+  poNumber: string;
+  grandTotal: number;
+  vendor: { name: string } | null;
 }
 
 interface PORow {
@@ -254,7 +262,7 @@ export default function PurchaseOrdersPage() {
   const toast = useToast();
   // Set when an approval was refused for going over budget: the dialog then asks for a reason and an explicit yes.
   const [overBudget, setOverBudget] = useState<BudgetOverrun | null>(null);
-  const [approvalPopup, setApprovalPopup] = useState<PORow | null>(null);
+  const [approvalPopup, setApprovalPopup] = useState<ApprovedNotice | null>(null);
   const [trailRow, setTrailRow] = useState<PORow | null>(null);
   const [editRow, setEditRow] = useState<PORow | null>(null);
   const [editUnapprovedRow, setEditUnapprovedRow] = useState<PORow | null>(null);
@@ -312,19 +320,19 @@ export default function PurchaseOrdersPage() {
   const { data: approvedPOs } = useQuery({
     queryKey: ['/pos', 'approved-notifications'],
     queryFn: async () => {
-      const response = await api.get('/purchase-orders', { params: { pageSize: 100, status: 'APPROVED' } });
-      return response.data;
+      const response = await api.get('/purchase-orders/my-approved');
+      return response.data as { data: ApprovedNotice[] };
     },
     refetchOnMount: true,
   });
 
   useEffect(() => {
     if (approvedPOs?.data && user) {
-      const myApprovedPOs = approvedPOs.data.filter((po: PORow) => po.createdBy === user.id);
+      const myApprovedPOs = approvedPOs.data;
       if (myApprovedPOs.length > 0) {
         const dismissedKey = `po-approval-dismissed`;
         const dismissed = JSON.parse(sessionStorage.getItem(dismissedKey) || '[]');
-        const newApprovals = myApprovedPOs.filter((po: PORow) => !dismissed.includes(po.id));
+        const newApprovals = myApprovedPOs.filter((po) => !dismissed.includes(po.id));
         if (newApprovals.length > 0) {
           setApprovalPopup(newApprovals[0]);
         }
@@ -342,13 +350,8 @@ export default function PurchaseOrdersPage() {
     setApprovalPopup(null);
   }
 
-  const { data: vendorsData } = useQuery({
-    queryKey: ['/vendors', 'for-po'],
-    queryFn: async () => {
-      const response = await api.get('/vendors', { params: { pageSize: 500 } });
-      return response.data;
-    },
-  });
+  // Only the create form needs the vendors: loaded when it opens (the same request as its vendor picker).
+  const vendors = useVendorPickerOptions(createOpen);
 
   // Fetch approved quotations for the selected vendor
   const { data: approvedQuotations } = useQuery<Quotation[]>({
@@ -361,7 +364,7 @@ export default function PurchaseOrdersPage() {
     enabled: !!selectedVendorId,
   });
 
-  const isNonVendor = (vendorsData?.data ?? []).find((v: { id: string }) => v.id === selectedVendorId)?.vendorType === 'NON_VENDOR';
+  const isNonVendor = vendors.find((v) => v.id === selectedVendorId)?.vendorType === 'NON_VENDOR';
 
   // Non-vendor suppliers have no quotation — list their approved material
   // requests that don't have a live PO yet.
@@ -380,6 +383,8 @@ export default function PurchaseOrdersPage() {
       const response = await api.get('/budget-heads', { params: { page: 1, pageSize: 100 } });
       return response.data;
     },
+    // Used by the create form and "Change budget head" only.
+    enabled: createOpen || budgetHeadRow !== null,
     refetchOnMount: 'always',
   });
   const budgetHeads: { id: string; particulars: string }[] = budgetHeadsData?.data ?? [];
@@ -400,7 +405,7 @@ export default function PurchaseOrdersPage() {
   // What is sent is worked out when the person confirms, so the request never reads the form later
   // (the dialog closes at once and the form stays untouched until the server has answered).
   function createPoVars(): CreatePoVars {
-    const vendorName = (vendorsData?.data ?? []).find((v: { id: string; name?: string }) => v.id === selectedVendorId)?.name ?? '';
+    const vendorName = vendors.find((v) => v.id === selectedVendorId)?.name ?? '';
     if (isNonVendor) {
       const mprNo = (approvedMprs ?? []).find((m) => m.id === selectedMprId)?.mprNumber ?? '';
       return {
@@ -2857,6 +2862,7 @@ function EditUnapprovedPODialog({ row, onClose, onSuccess }: { row: PORow | null
       const response = await api.get('/budget-heads', { params: { page: 1, pageSize: 100 } });
       return response.data;
     },
+    enabled: !!row,
   });
   const budgetHeads: { id: string; particulars: string }[] = budgetHeadsData?.data ?? [];
 

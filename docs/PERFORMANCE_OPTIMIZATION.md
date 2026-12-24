@@ -131,3 +131,42 @@ Run on a clean checkout of the pull request branch (base `claude/unified-data-sy
   were there before; the 3 extra passes are `tests/perf-optimizations.test.ts`.
 * Not run: real-DB suites, frontend (none exist), any load or concurrency test, financial-report
   numeric comparison against a real ledger. The migration has not been applied to any database.
+
+## 7. Second pass (2026-12-23): lists that asked the database once per row
+
+Cause: the Payments page (`/payments/pending-invoices`), the Goods Receipts form
+(`/goods-receipts/available-pos`), My Work and Universal Pending ran 1 to 7 queries **per invoice or PO**.
+With the server and the database in different regions those queries also filled the connection pool, so
+every other screen (Purchase Orders included) waited behind them, and past 10 s failed with
+"Timed out fetching a new connection from the connection pool".
+
+| Change | Before | After |
+|---|---|---|
+| `getInvoicePaymentSummaries(ids)` (`services/invoice-payment.service.ts`) used by every list | 3 to 7 queries per invoice | 6 queries in total |
+| `/goods-receipts/available-pos` | 1 query per PO | 2 queries in total |
+| `/dashboard/admin-summary` | 6 waits one after another | everything independent asked together, bank/cash totals grouped |
+| Purchase Orders page on opening | list + 100 whole POs + all vendors with money + budget heads | list + `GET /purchase-orders/my-approved` (4 fields); vendors and budget heads load with the form that needs them |
+| Dashboard prefetch in `AppShell` | on every page opened first | only on the dashboard |
+| Signed-in user cache | 10 s, one lookup per parallel request | 60 s (still cleared on any user write), one shared lookup |
+| Indexes | none on these | `purchase_orders(parentPoId)`, `(quotationId)`, `goods_receipts(gatePassId)` |
+
+Measured on a local PostgreSQL 16 with made-up data (600 POs, 500 invoices, 150 vendors), a pool of 9 and
+**60 ms added to every round trip** to stand in for Singapore to Mumbai. Not production numbers.
+
+| | Before | After |
+|---|---|---|
+| Purchase Orders page, list visible | 200-276 ms | 153 ms |
+| Same page while someone else opens Payments | 3,342 ms | 154 ms |
+| Purchase Orders page, data sent (before gzip) | 942 KB, 16 queries | 144 KB, 4 queries |
+| `/payments/pending-invoices` | 17,849 ms, 3,011 queries | 245 ms, 7 queries |
+| `/my-work/universal-pending` | 24,797 ms, 3,284 queries | 454 ms, 19 queries |
+| `/goods-receipts/available-pos` | 2,952 ms, 395 queries | 247 ms, 2 queries |
+| `/dashboard/admin-summary` | 1,125 ms, 46 queries | 494 ms, 37 queries |
+
+Old and new code were run side by side on the same data; the answers of the changed endpoints were identical.
+
+**Rule for new lists:** never call a per-record service inside `map` / `for`. Add a bulk version that takes ids.
+
+**Distance.** `GET /api/perf` now returns `databaseDistance` (`roundTripMs`, `connectionLimit`, `serverRegion`).
+In one region the round trip is about 1-3 ms. Railway has no Mumbai region, so the two ways to bring the
+server and the database together are to move the database to Singapore or to host the backend in Mumbai elsewhere.

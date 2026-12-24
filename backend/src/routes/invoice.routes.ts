@@ -214,19 +214,19 @@ router.get(
       // Batch-query posted PURCHASE vouchers for these invoices so the list
       // can show "Posted" status without a per-row API call.
       const invoiceIds = data.map((inv) => inv.id);
-      const postedVouchers = invoiceIds.length > 0
-        ? await prisma.journalVoucher.findMany({
-            where: { sourceInvoiceId: { in: invoiceIds }, projectId, status: 'POSTED', deletedAt: null },
-            select: { sourceInvoiceId: true, jvNumber: true },
-          })
-        : [];
+      const [postedVouchers, held] = invoiceIds.length > 0
+        ? await Promise.all([
+            prisma.journalVoucher.findMany({
+              where: { sourceInvoiceId: { in: invoiceIds }, projectId, status: 'POSTED', deletedAt: null },
+              select: { sourceInvoiceId: true, jvNumber: true },
+            }),
+            prisma.billIdentity.findMany({
+              where: { sourceType: 'VENDOR_INVOICE', sourceId: { in: invoiceIds }, status: { in: ['REVIEW', 'CONFIRMED'] } },
+              select: { sourceId: true, status: true },
+            }),
+          ])
+        : [[], []];
       const postedMap = new Map(postedVouchers.map((v) => [v.sourceInvoiceId, v.jvNumber]));
-      const held = invoiceIds.length > 0
-        ? await prisma.billIdentity.findMany({
-            where: { sourceType: 'VENDOR_INVOICE', sourceId: { in: invoiceIds }, status: { in: ['REVIEW', 'CONFIRMED'] } },
-            select: { sourceId: true, status: true },
-          })
-        : [];
       const heldMap = new Map(held.map((h) => [h.sourceId, h.status]));
 
       res.json({

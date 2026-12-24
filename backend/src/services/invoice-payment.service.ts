@@ -75,27 +75,119 @@ export async function getInvoicePaymentSummary(invoiceId: string, tx?: Prisma.Tr
         select: { id: true, totalAmount: true, advancePaid: true, date: true },
         orderBy: { date: 'asc' },
       });
-      let remainingPool = unclaimedAdvance;
-      for (const inv of poInvoices) {
-        if (remainingPool <= 0) break;
-        const cap = Math.max(0, Number(inv.totalAmount) - Number(inv.advancePaid));
-        const share = Math.min(remainingPool, cap);
-        if (inv.id === invoiceId) {
-          allocatedUnclaimed = share;
-          break;
-        }
-        remainingPool -= share;
-      }
+      allocatedUnclaimed = shareOfUnclaimedAdvance(invoiceId, unclaimedAdvance, poInvoices);
     }
   }
 
+  return summarize({ totalAmount, advancePaid, installmentsPaid, allocationsPaid, poAdvancePaid, unclaimedAdvance, allocatedUnclaimed });
+}
+
+interface PoInvoiceRow {
+  id: string;
+  totalAmount: unknown;
+  advancePaid: unknown;
+}
+
+/** This invoice's part of the PO's unclaimed advance; `poInvoices` must be in date order. */
+function shareOfUnclaimedAdvance(invoiceId: string, unclaimedAdvance: number, poInvoices: PoInvoiceRow[]): number {
+  let remainingPool = unclaimedAdvance;
+  for (const inv of poInvoices) {
+    if (remainingPool <= 0) break;
+    const cap = Math.max(0, Number(inv.totalAmount) - Number(inv.advancePaid));
+    const share = Math.min(remainingPool, cap);
+    if (inv.id === invoiceId) return share;
+    remainingPool -= share;
+  }
+  return 0;
+}
+
+function summarize(v: {
+  totalAmount: number;
+  advancePaid: number;
+  installmentsPaid: number;
+  allocationsPaid: number;
+  poAdvancePaid: number;
+  unclaimedAdvance: number;
+  allocatedUnclaimed: number;
+}) {
+  const { allocatedUnclaimed, ...rest } = v;
   // This invoice's effective advance = its own claimed advance + its allocated
   // share of unclaimed PO advances, capped at the invoice total.
-  const effectiveAdvance = Math.min(totalAmount, advancePaid + allocatedUnclaimed);
-  const paidToDate = effectiveAdvance + installmentsPaid;
-  const outstanding = totalAmount - paidToDate;
+  const effectiveAdvance = Math.min(v.totalAmount, v.advancePaid + allocatedUnclaimed);
+  const paidToDate = effectiveAdvance + v.installmentsPaid;
+  return { ...rest, paidToDate, outstanding: v.totalAmount - paidToDate };
+}
 
-  return { totalAmount, advancePaid, installmentsPaid, paidToDate, outstanding, poAdvancePaid, unclaimedAdvance, allocationsPaid };
+export type InvoicePaymentSummary = ReturnType<typeof summarize>;
+
+/**
+ * `getInvoicePaymentSummary` for many invoices at once: the same numbers in 6 queries (2 round
+ * trips) however many invoices there are, instead of 3 to 7 queries for each one. Use this for
+ * every list; the single version is for one invoice, and inside money transactions.
+ */
+export async function getInvoicePaymentSummaries(invoiceIds: string[]): Promise<Map<string, InvoicePaymentSummary>> {
+  const out = new Map<string, InvoicePaymentSummary>();
+  const ids = [...new Set(invoiceIds)];
+  if (ids.length === 0) return out;
+
+  const paid = { status: PaymentStatus.PAID, deletedAt: null };
+  const [invoices, paidByInvoice, allocatedByInvoice] = await Promise.all([
+    prisma.vendorInvoice.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, totalAmount: true, advancePaid: true, poId: true },
+    }),
+    prisma.paymentRequest.groupBy({ by: ['invoiceId'], where: { invoiceId: { in: ids }, ...paid }, _sum: { amount: true } }),
+    prisma.paymentAllocation.groupBy({ by: ['invoiceId'], where: { invoiceId: { in: ids }, paymentRequest: paid }, _sum: { amount: true } }),
+  ]);
+
+  const poIds = [...new Set(invoices.map((i) => i.poId).filter((id): id is string => !!id))];
+  const [advancesByPo, invoicesOfPos, allocatedByPo] = poIds.length
+    ? await Promise.all([
+        prisma.paymentRequest.groupBy({ by: ['poId'], where: { poId: { in: poIds }, type: 'ADVANCE', ...paid }, _sum: { amount: true } }),
+        prisma.vendorInvoice.findMany({
+          where: { poId: { in: poIds }, deletedAt: null },
+          select: { id: true, poId: true, totalAmount: true, advancePaid: true },
+          orderBy: { date: 'asc' },
+        }),
+        prisma.paymentAllocation.groupBy({ by: ['poId'], where: { poId: { in: poIds }, paymentRequest: paid }, _sum: { amount: true } }),
+      ])
+    : [[], [], []];
+
+  const sums = (rows: { _sum: { amount: unknown } }[], key: 'invoiceId' | 'poId') =>
+    new Map(rows.map((r) => [(r as unknown as Record<string, string>)[key], Number(r._sum.amount) || 0]));
+  const requestsPaid = sums(paidByInvoice, 'invoiceId');
+  const allocations = sums(allocatedByInvoice, 'invoiceId');
+  const poAdvances = sums(advancesByPo, 'poId');
+  const poAllocations = sums(allocatedByPo, 'poId');
+  const invoicesByPo = new Map<string, typeof invoicesOfPos>();
+  for (const i of invoicesOfPos) {
+    const list = invoicesByPo.get(i.poId as string);
+    if (list) list.push(i);
+    else invoicesByPo.set(i.poId as string, [i]);
+  }
+
+  for (const i of invoices) {
+    const allocationsPaid = allocations.get(i.id) ?? 0;
+    let poAdvancePaid = 0;
+    let unclaimedAdvance = 0;
+    let allocatedUnclaimed = 0;
+    if (i.poId) {
+      const siblings = invoicesByPo.get(i.poId) ?? [];
+      poAdvancePaid = (poAdvances.get(i.poId) ?? 0) + (poAllocations.get(i.poId) ?? 0);
+      unclaimedAdvance = Math.max(0, poAdvancePaid - siblings.reduce((sum, s) => sum + (Number(s.advancePaid) || 0), 0));
+      allocatedUnclaimed = shareOfUnclaimedAdvance(i.id, unclaimedAdvance, siblings);
+    }
+    out.set(i.id, summarize({
+      totalAmount: Number(i.totalAmount) || 0,
+      advancePaid: Number(i.advancePaid) || 0,
+      installmentsPaid: (requestsPaid.get(i.id) ?? 0) + allocationsPaid,
+      allocationsPaid,
+      poAdvancePaid,
+      unclaimedAdvance,
+      allocatedUnclaimed,
+    }));
+  }
+  return out;
 }
 
 /**
