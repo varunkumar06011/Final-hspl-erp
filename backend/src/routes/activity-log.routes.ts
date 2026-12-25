@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from 'express';
 import { Prisma } from '@prisma/client';
 import { Permission, hasPermission } from '@hospital-erp/shared';
+import { PAYROLL_ADVANCE_ENTITY, PAYROLL_SKIP_ENTITY, canViewPayroll } from '@hospital-erp/shared';
 import { authMiddleware, AuthenticatedRequest } from '../middleware/auth';
 import { prisma } from '../config/prisma';
 
@@ -95,6 +96,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response, next: NextFunct
     const auditWhere: Prisma.AuditLogWhereInput = {
       ...(projectId && { projectId }),
       ...(entityTypeFilter ? { entityType: entityTypeFilter } : canAudit ? {} : { entityType: { notIn: HIDDEN_AUDIT_ENTITIES } }),
+      ...(!canViewPayroll(req.user!.role, req.user!.extraPermissions) && { NOT: { entityType: { in: [PAYROLL_ADVANCE_ENTITY, PAYROLL_SKIP_ENTITY] } } }),
       ...(q.userId && { userId: q.userId }),
       ...(q.action && q.action !== 'COMMENT' && { action: q.action }),
       ...(hasRange && { timestamp: range }),

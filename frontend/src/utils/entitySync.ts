@@ -28,12 +28,12 @@ const COMMERCE_ROOTS = [
 ];
 
 /** Site work. Linked to purchases only through tasks that reference quotations / POs. */
-const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/photos', '/inspections', '/issues', '/activities'];
+const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/payroll', '/photos', '/inspections', '/issues', '/activities'];
 
 const DOCUMENT_ROOTS = ['/documents', '/document-library'];
 
 /** Shown on top of everything: refreshed after any change. */
-const ALWAYS_ROOTS = ['/dashboard', '/my-work', 'activity-log', '/audit-logs', '/notifications'];
+const ALWAYS_ROOTS = ['/dashboard', '/my-work', '/pending', 'activity-log', '/audit-logs', '/notifications'];
 
 const COMMERCE_MODELS = new Set([
   'Vendor', 'VendorBankAccount', 'VendorMaterial', 'Quotation', 'QuotationItem', 'PurchaseOrder', 'POItem',

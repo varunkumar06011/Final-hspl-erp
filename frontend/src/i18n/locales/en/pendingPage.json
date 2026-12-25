@@ -1,0 +1,50 @@
+{
+  "title": "All Pending",
+  "subtitle": "Requests and POs to approve, and payments to make",
+  "all": "All",
+  "loadError": "Could not load pending items",
+  "open": "Open",
+  "sno": "S.No",
+  "reference": "Reference Number",
+  "module": "Module",
+  "description": "Description",
+  "vendor": "Vendor Name",
+  "amount": "Amount",
+  "requestedBy": "Requested By",
+  "requestedDate": "Requested Date",
+  "pendingOn": "Pending On",
+  "pendingSince": "Pending Since",
+  "pendingDays": "Pending Days",
+  "status": "Status",
+  "action": "Action",
+  "reminder": "Send Reminder",
+  "lastReminder": "Last reminder {{time}}",
+  "unassigned": "Unassigned",
+  "pendingType": "Pending Type",
+  "type": {
+    "APPROVAL": "Approval",
+    "PAYMENT": "Payment"
+  },
+  "statusLabel": {
+    "PENDING_APPROVAL": "Pending Approval",
+    "APPROVED_UNPAID": "Approved but Unpaid"
+  },
+  "modules": {
+    "MPR": "Purchase Requests",
+    "PO": "Purchase Orders",
+    "PAYMENT": "Payments"
+  },
+  "dateFrom": "Requested from",
+  "dateTo": "Requested to",
+  "daysAny": "Any duration",
+  "daysMin": "{{n}}+ days",
+  "searchAll": "Search all columns…",
+  "clearAll": "Clear all filters",
+  "summary": "{{count}} pending · {{approvals}} approvals · {{payments}} payments",
+  "totalAmount": "Total amount",
+  "toBePaid": "To be paid",
+  "rowsPerPage": "Rows",
+  "noRows": "Nothing is pending",
+  "noMatchRows": "No pending records match these filters.",
+  "dash": "—"
+}

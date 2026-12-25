@@ -1,12 +1,11 @@
 import { useState } from 'react';
-import { Alert, Box, Button, ButtonBase, Checkbox, Chip, CircularProgress, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Typography } from '@mui/material';
-import { ChevronLeft as PrevIcon, ChevronRight as NextIcon, Close as CloseIcon } from '@mui/icons-material';
+import { Alert, Box, Button, ButtonBase, Checkbox, Chip, CircularProgress, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import api, { extractErrorMessage } from '../config/api';
 import { dateLocale } from '../i18n';
 import type { ProgressPhotoRow, Stage } from '../utils/progressStages';
-import { RemoteMediaViewer } from './MediaViewer';
+import { useFileViewer } from './FileViewerDialog';
 import ResponsiveDialog from './ResponsiveDialog';
 import { SecureImage } from './SecureImage';
 import StageItemPicker from './StageItemPicker';
@@ -25,7 +24,7 @@ export default function ProgressPhotoGrid({ filter, stages, canFile }: Props) {
   const { t } = useTranslation('progress');
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [viewing, setViewing] = useState<number | null>(null);
+  const { openGallery, viewer } = useFileViewer();
   const [fileOpen, setFileOpen] = useState(false);
   const [place, setPlace] = useState({ stageId: '', itemId: '' });
   const [error, setError] = useState('');
@@ -65,8 +64,18 @@ export default function ProgressPhotoGrid({ filter, stages, canFile }: Props) {
       else next.add(id);
       return next;
     });
-  const current = viewing === null ? null : photos[viewing];
   const day = (p: ProgressPhotoRow) => new Date(p.takenAt).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
+
+  const view = (photo: ProgressPhotoRow) =>
+    openGallery(
+      photos.map((p) => ({
+        path: `/progress-photos/${p.id}/file`,
+        fileName: `${p.caption || 'photo'}.jpg`,
+        title: p.caption || day(p),
+        subtitle: p.fileSource === 'DESCRIPTION' ? t('autoFiledHint') : day(p),
+      })),
+      `/progress-photos/${photo.id}/file`
+    );
 
   if (query.isLoading) return <Box sx={{ py: 2, textAlign: 'center' }}><CircularProgress size={22} /></Box>;
   if (query.error) return <Alert severity="error">{extractErrorMessage(query.error)}</Alert>;
@@ -90,9 +99,9 @@ export default function ProgressPhotoGrid({ filter, stages, canFile }: Props) {
         </Stack>
       )}
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 0.75 }}>
-        {photos.map((p, i) => (
+        {photos.map((p) => (
           <Box key={p.id} sx={{ position: 'relative' }}>
-            <ButtonBase onClick={() => setViewing(i)} aria-label={t('openPhoto', { caption: p.caption ?? day(p) })} sx={{ display: 'block', width: '100%', borderRadius: 1, overflow: 'hidden' }}>
+            <ButtonBase onClick={() => view(p)} aria-label={t('openPhoto', { caption: p.caption ?? day(p) })} sx={{ display: 'block', width: '100%', borderRadius: 1, overflow: 'hidden' }}>
               <SecureImage route="progress-photos" variant="thumb" id={p.id} alt={p.caption ?? ''} sx={{ width: '100%', aspectRatio: '1', height: 'auto' }} />
             </ButtonBase>
             {p.fileSource === 'DESCRIPTION' && (
@@ -118,23 +127,7 @@ export default function ProgressPhotoGrid({ filter, stages, canFile }: Props) {
         </Box>
       )}
 
-      <ResponsiveDialog hideCloseButton open={!!current} onClose={() => setViewing(null)} maxWidth="lg" fullWidth>
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, pr: 1 }}>
-          <Typography variant="h6" component="span" fontWeight={600}>{current ? current.caption || day(current) : ''}</Typography>
-          <IconButton onClick={() => setViewing(null)} size="small" aria-label={t('closePhoto')}><CloseIcon /></IconButton>
-        </DialogTitle>
-        <DialogContent dividers>
-          {current?.fileSource === 'DESCRIPTION' && <Alert severity="info" sx={{ mb: 1 }}>{t('autoFiledHint')}</Alert>}
-          {current && <RemoteMediaViewer key={current.id} route="progress-photos" id={current.id} fileName={`${current.caption || 'photo'}.jpg`} maxHeight="65vh" />}
-        </DialogContent>
-        {viewing !== null && (
-          <DialogActions sx={{ justifyContent: 'center', gap: 2 }}>
-            <IconButton onClick={() => setViewing(viewing - 1)} disabled={viewing === 0} aria-label={t('prevPhoto')}><PrevIcon /></IconButton>
-            <Typography variant="body2">{viewing + 1} / {photos.length}</Typography>
-            <IconButton onClick={() => setViewing(viewing + 1)} disabled={viewing >= photos.length - 1} aria-label={t('nextPhoto')}><NextIcon /></IconButton>
-          </DialogActions>
-        )}
-      </ResponsiveDialog>
+      {viewer}
 
       <ResponsiveDialog open={fileOpen} onClose={() => setFileOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('fileUnderTitle', { count: selected.size })}</DialogTitle>

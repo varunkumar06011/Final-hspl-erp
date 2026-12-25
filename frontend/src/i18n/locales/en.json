@@ -306,6 +306,8 @@
     "Budget Heads": "Budget Heads",
     "Owner Account": "Owner Account",
     "Accounting Vouchers": "Accounting Vouchers",
+    "Payroll": "Payroll",
+
     "Payments": "Payments",
     "Expenditure": "Expenditure",
     "Sales (Invoices)": "Sales (Invoices)",
@@ -335,6 +337,7 @@
     "Module Access": "Module Access",
     "Miko Assistant": "Miko Assistant",
     "My Work": "My Work",
+    "All Pending": "All Pending",
     "Pending": "Pending",
     "Possible Duplicates": "Possible Duplicates",
     "Add Inventory": "Add Inventory"
@@ -498,6 +501,23 @@
       "PAYMENT": "Payment"
     },
     "viewer": {
+      "previous": "Previous image",
+      "next": "Next image",
+      "saveRotation": "Save rotation",
+      "replaceOriginal": "Replace original",
+      "replaceHint": "Everyone sees the rotated image. The original stays in the history.",
+      "saveAsNew": "Save as new",
+      "saveAsNewHint": "Keeps this image and adds a rotated copy.",
+      "downloadCopy": "Download copy",
+      "rotationReplaced": "Rotation saved. The image now opens this way everywhere.",
+      "rotationCopied": "Saved as a new image. The original is unchanged.",
+      "unsavedTitle": "Rotation not saved",
+      "unsavedText": "You rotated this image but did not save it. Discard the rotation?",
+      "keepEditing": "Keep editing",
+      "discard": "Discard",
+      "rotatedBy": "Rotation saved by {{name}}, {{date}}.",
+      "viewOriginal": "View original",
+      "originalTitle": "Original image",
       "rotateLeft": "Rotate left",
       "rotateRight": "Rotate right",
       "draw": "Draw",
@@ -577,6 +597,8 @@
   "newMaterialHint": "New material. It will get a new code.",
   "optimistic": {
     "notSaved": "Not saved: {{error}} Your change was undone.",
+    "notDone": "Not done: {{error}} Nothing was changed.",
+    "saving": "Saving…",
     "retry": "Retry"
   }
 }

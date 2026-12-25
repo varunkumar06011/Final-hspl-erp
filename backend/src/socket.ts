@@ -162,3 +162,24 @@ export async function userIdsViewingChat(conversationId: string): Promise<Set<st
   const sockets = await io.in(`chat:${conversationId}`).fetchSockets();
   return new Set(sockets.map((s) => s.data?.user?.id as string).filter(Boolean));
 }
+
+/**
+ * Sends an event to one user's live sessions in the given project only (a user can be signed
+ * in to another project in a second tab). Resolves to how many sessions got it.
+ */
+export async function emitToUserInProject(userId: string, projectId: string, event: string, data: unknown): Promise<number> {
+  if (!io) return 0;
+  try {
+    const sockets = await io.in(`user:${userId}`).fetchSockets();
+    let count = 0;
+    for (const s of sockets) {
+      if (s.data?.user?.projectId === projectId) {
+        s.emit(event, data);
+        count += 1;
+      }
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}

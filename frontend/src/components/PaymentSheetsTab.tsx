@@ -151,7 +151,7 @@ const voucherParty = (v: VoucherOption | null | undefined): string => {
 };
 
 export default function PaymentSheetsTab() {
-  const { openFile, viewer } = useFileViewer();
+  const { openGallery, viewer } = useFileViewer();
   const { t } = useTranslation('psheets');
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
@@ -527,7 +527,7 @@ export default function PaymentSheetsTab() {
                         </IconButton>
                       )}
                       {r.fileName && (
-                        <IconButton size="small" title={r.fileName} onClick={() => openFile('payment-sheets', r.id, r.fileName as string)}>
+                        <IconButton size="small" title={r.fileName} onClick={() => openGallery(rows.filter((x) => x.fileName).map((x) => ({ path: `/payment-sheets/${x.id}/file`, fileName: x.fileName as string })), `/payment-sheets/${r.id}/file`)}>
                           <AttachFileIcon fontSize="small" />
                         </IconButton>
                       )}

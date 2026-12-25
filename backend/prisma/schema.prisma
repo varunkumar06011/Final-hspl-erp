@@ -1,5 +1,8 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // Lets a read ask for `relationLoadStrategy: 'join'`: one SQL query for a whole `include`
+  // instead of one round trip per relation (the database is far from the server).
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {
@@ -2566,4 +2569,38 @@ model EditAccessRequest {
   @@index([entityType, entityId, status])
   @@index([requestedById, status])
   @@map("edit_access_requests")
+}
+
+// ═══════════════════════════════════════════════════════════
+// Manual reminders: someone nudges the person who has to act on a pending
+// request / approval / payment. One row per reminder per recipient; also the
+// audit trail and the cooldown check. Never changes the record it points at.
+// ═══════════════════════════════════════════════════════════
+model PendingReminder {
+  id             String    @id @default(uuid()) @db.Uuid
+  projectId      String    @db.Uuid
+  // Module of the pending record (MPR, PO, INVOICE, PAYMENT, VOUCHER, ...) and its id (a string: a voucher row can be "id:vendorId").
+  entityType     String
+  entityId       String
+  entityNumber   String
+  // APPROVAL or PAYMENT: which list of Universal Pending the record sits in.
+  kind           String
+  // What the recipient has to do (APPROVE, FINALIZE, RECORD_PAYMENT ...).
+  action         String
+  path           String
+  senderId       String    @db.Uuid
+  recipientId    String    @db.Uuid
+  // When the record started waiting (so the pop-up can say "pending for 3 days").
+  pendingSince   DateTime?
+  // Recipient had a live app session when it was sent / a push was handed to Firebase.
+  deliveredLive  Boolean   @default(false)
+  pushSent       Boolean   @default(false)
+  acknowledgedAt DateTime?
+  dismissedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([projectId, entityType, entityId, createdAt])
+  @@index([recipientId, acknowledgedAt, dismissedAt])
+  @@index([entityType, entityId, recipientId, createdAt])
+  @@map("pending_reminders")
 }

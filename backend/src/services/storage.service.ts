@@ -224,6 +224,12 @@ export function getSafeDeleteService(): SafeDeleteStorageService | null {
   return safeDelete;
 }
 
+/** For copies the app derives from a stored file (rotations): no fingerprint or duplicate check. */
+export function getDerivedStorageService(): StorageService {
+  getStorageService();
+  return safeDelete ?? getLegacyStorageService();
+}
+
 export function getStorageService(): StorageService {
   if (!storageService) {
     const legacy = getLegacyStorageService();

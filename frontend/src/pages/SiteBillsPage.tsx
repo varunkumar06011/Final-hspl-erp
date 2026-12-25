@@ -119,7 +119,7 @@ export default function SiteBillsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { openPath, viewer } = useFileViewer();
+  const { openGallery, viewer } = useFileViewer();
   const budgetHeads = useBudgetHeads(true);
   const editLocked = useEditLock();
   const [filter, setFilter] = useState<Filter>('open');
@@ -138,6 +138,11 @@ export default function SiteBillsPage() {
       (await api.get('/site-bills', { params: { filter, search: search || undefined, paymentMode: paymentMode || undefined } })).data as ListResponse,
   });
   const rows = useMemo(() => data?.data ?? [], [data]);
+  /** Every file of one bill, to walk through in the viewer. */
+  const billFiles = (row: (typeof rows)[number]) => [
+    ...(row.hasFile ? [{ path: `/material-purchase-requests/${row.id}/receipt`, fileName: row.fileName ?? 'bill' }] : []),
+    ...row.extraFiles.map((f) => ({ path: `/attachments/${f.id}/file`, fileName: f.fileName })),
+  ];
   const openRows = rows.filter((r) => !r.po);
   const selectedRows = rows.filter((r) => selected.has(r.id));
   const selectedTotal = selectedRows.reduce((s, r) => s + r.total, 0);
@@ -270,12 +275,12 @@ export default function SiteBillsPage() {
                         <Typography variant="caption" color={row.budgetHead ? 'text.secondary' : 'warning.main'}>{row.budgetHead?.particulars ?? t('budgetHeadNotAssigned')}</Typography>
                       )}
                       {row.hasFile && (
-                        <Button size="small" startIcon={<ViewIcon />} onClick={() => openPath(`/material-purchase-requests/${row.id}/receipt`, row.fileName ?? 'bill')}>
+                        <Button size="small" startIcon={<ViewIcon />} onClick={() => openGallery(billFiles(row), `/material-purchase-requests/${row.id}/receipt`)}>
                           {row.extraFiles.length ? t('billFileN', { n: 1 }) : t('viewBill')}
                         </Button>
                       )}
                       {row.extraFiles.map((f, i) => (
-                        <Button key={f.id} size="small" startIcon={<ViewIcon />} onClick={() => openPath(`/attachments/${f.id}/file`, f.fileName)}>{t('billFileN', { n: i + 2 })}</Button>
+                        <Button key={f.id} size="small" startIcon={<ViewIcon />} onClick={() => openGallery(billFiles(row), `/attachments/${f.id}/file`)}>{t('billFileN', { n: i + 2 })}</Button>
                       ))}
                       {!row.po && (
                         <span data-edit-keep="" style={{ display: 'contents' }}>

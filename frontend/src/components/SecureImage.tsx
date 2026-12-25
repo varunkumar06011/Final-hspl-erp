@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, type SxProps, type Theme } from '@mui/material';
 import { fetchFileUrl } from '../utils/file';
+import { useFileRevision } from '../utils/fileRevision';
 
 interface SecureImageProps {
   route: string;
@@ -14,6 +15,7 @@ interface SecureImageProps {
 /** Renders an <img> that fetches from an authenticated GET /:id/file endpoint. */
 export function SecureImage({ route, id, alt, variant, sx }: SecureImageProps) {
   const [url, setUrl] = useState<string | null>(null);
+  const revision = useFileRevision((s) => s.revision);
 
   useEffect(() => {
     let active = true;
@@ -32,7 +34,7 @@ export function SecureImage({ route, id, alt, variant, sx }: SecureImageProps) {
       active = false;
       if (objectUrl) window.URL.revokeObjectURL(objectUrl);
     };
-  }, [route, id, variant]);
+  }, [route, id, variant, revision]);
 
   if (!url) {
     return <Box sx={{ width: 60, height: 60, bgcolor: 'grey.200', borderRadius: 1, ...sx }} />;

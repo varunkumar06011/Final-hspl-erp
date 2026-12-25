@@ -44,12 +44,13 @@ import {
   Edit as EditIcon,
   WhatsApp as WhatsAppIcon,
   Link as LinkIcon,
+  LinkOff as LinkOffIcon,
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import VoucherPaymentDialog, { type VoucherPaymentDraft } from '../components/payments/VoucherPaymentDialog';
 import { useAuthStore } from '../stores/authStore';
-import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE, PAYMENT_MATCH_TOLERANCE } from '@hospital-erp/shared';
+import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE, PAYMENT_MATCH_TOLERANCE, isLinkedAfterwards } from '@hospital-erp/shared';
 import { enumLabel, formatCurrency, formatIndianNumber, STATUS_COLORS, todayLocalDate } from '../utils/enumOptions';
 import { dateLocale } from '../i18n';
 import api, { extractErrorMessage } from '../config/api';
@@ -70,6 +71,9 @@ import { type GistItem } from '../components/ItemsGist';
 import { useTranslation, Trans } from 'react-i18next';
 import FilePicker from '../components/FilePicker';
 import { useCreateReview } from '../components/CreateReview';
+import { SavingCard } from '../components/SavingCard';
+import { useToast } from '../components/ToastProvider';
+import { useSavingCards, type SavingCardData } from '../utils/savingCards';
 /** The PO's payment terms / the request's requirements behind a payment (direct PO, else through its invoice). */
 const poTerms = (r: { purchaseOrder?: { paymentTerms?: string | null } | null; invoice?: { purchaseOrder?: { paymentTerms?: string | null } | null } | null }) =>
   r.purchaseOrder?.paymentTerms ?? r.invoice?.purchaseOrder?.paymentTerms ?? null;
@@ -99,7 +103,7 @@ interface PaymentRequestRow {
   purchaseOrder: { id: string; poNumber: string; grandTotal: number; paymentType: string; paymentTerms?: string | null; mpr?: { technicalRequirements?: string | null } | null; items?: GistItem[] } | null;
   createdBy: string;
   createdByUser: { id: string; name: string };
-  payments: { id: string; amount: number; mode: string; reference: string | null; date: string; bankAccountId: string | null; cashAccountId: string | null; bankAccount: { id: string; accountName: string } | null; cashAccount: { id: string; name: string } | null; journalVoucherId: string | null; journalVoucher: { jvNumber: string } | null }[];
+  payments: { id: string; amount: number; mode: string; reference: string | null; date: string; bankAccountId: string | null; cashAccountId: string | null; bankAccount: { id: string; accountName: string } | null; cashAccount: { id: string; name: string } | null; journalVoucherId: string | null; journalVoucher: { jvNumber: string; createdAt?: string } | null; createdAt?: string; status?: string }[];
   budgetHeadId: string | null;
   budgetHead: { id: string; particulars: string } | null;
   vendorBankAccountId?: string | null;
@@ -182,6 +186,10 @@ const PAYMENT_MODES = Object.values(PaymentMode);
 
 export default function PaymentsPage() {
   const { t: tr } = useTranslation('payments');
+  const { t: tc } = useTranslation();
+  const toast = useToast();
+  // Payment requests sent and not yet confirmed (page state, not the query cache: a refetch would make them vanish).
+  const saving = useSavingCards();
   const [tab, setTab] = useState(0);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(20);
@@ -219,6 +227,7 @@ export default function PaymentsPage() {
   // "Link Vouchers": null = closed, 'new', or a saved voucher payment being edited / posted.
   const [voucherPay, setVoucherPay] = useState<'new' | PaymentRequestRow | null>(null);
   const [reverseRow, setReverseRow] = useState<PaymentRequestRow | null>(null);
+  const [unlinkRow, setUnlinkRow] = useState<PaymentRequestRow | null>(null);
   const user = useAuthStore((s) => s.user);
   const canReverse = !!user && hasPermission(user.role as UserRole, Permission.REVERSE_VOUCHER, user.extraPermissions);
   const queryClient = useQueryClient();
@@ -280,49 +289,53 @@ export default function PaymentsPage() {
   const budgetHeads: { id: string; particulars: string }[] = budgetHeadsData?.data ?? [];
 
   const review = useCreateReview();
+  type CardOf = Omit<SavingCardData, 'id'>;
+  // Each of the three forms below closes the moment its button is pressed. What is sent is built then, so the
+  // request never reads the form later; the form is left as it was until the server answers, and a refused save
+  // reopens it with everything typed and the reason on top.
   const createInvoicePaymentMutation = useMutation({
-    mutationFn: async (payload: Record<string, unknown>) => {
+    mutationFn: async ({ payload }: { payload: Record<string, unknown>; card: CardOf }) => {
       const response = await api.post('/payments/invoice-payment', payload);
       return response.data;
     },
+    onMutate: ({ card }) => {
+      const saved = invoicePayOpen;
+      setInvoicePayOpen(null);
+      setError('');
+      return { pendingId: saving.add(card), saved };
+    },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/payments'] });
       queryClient.invalidateQueries({ queryKey: ['/invoices'] });
       queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
-      setInvoicePayOpen(null);
       setInvoicePayForm({});
       setSuccessMsg('Payment request created for invoice.');
       setTimeout(() => setSuccessMsg(''), 3000);
     },
-    onError: (err: unknown) => setError(extractErrorMessage(err)),
+    onError: (err: unknown, _vars, context) => {
+      saving.remove(context?.pendingId);
+      setInvoicePayOpen(context?.saved ?? null);
+      setError(extractErrorMessage(err));
+    },
+    onSettled: (_data, _err, _vars, context) => {
+      saving.removeAfter(context?.pendingId, queryClient.invalidateQueries({ queryKey: ['/payments'] }));
+    },
   });
 
   const createAdvancePaymentMutation = useMutation({
-    mutationFn: async () => {
-      const formData = new FormData();
-      formData.append('poId', String(advancePayOpen?.id ?? ''));
-      formData.append('vendorId', String(advancePayOpen?.vendor.id ?? ''));
-      formData.append('requestNumber', String(advancePayForm.requestNumber ?? ''));
-      formData.append('amount', String(advancePayForm.amount ?? ''));
-      if (advancePayForm.paymentMode) formData.append('paymentMode', String(advancePayForm.paymentMode));
-      if ((advancePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER) {
-        Object.entries(payeePayload(advancePayee)).forEach(([k, v]) => formData.append(k, String(v)));
-      }
-      if (advancePayForm.chequeNumber) formData.append('chequeNumber', String(advancePayForm.chequeNumber));
-      if (advancePayForm.notes) formData.append('notes', String(advancePayForm.notes));
-      if (advancePayForm.budgetHeadId) formData.append('budgetHeadId', String(advancePayForm.budgetHeadId));
-      // ── E07: Only append acknowledged when the user actually checks the box ──
-      if (advanceAcknowledged) formData.append('acknowledged', 'true');
-      if (advanceFile) formData.append('file', advanceFile);
+    mutationFn: async ({ formData }: { formData: FormData; card: CardOf }) => {
       const response = await api.post('/payments/po-advance', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       return response.data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/payments'] });
-      queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
+    onMutate: ({ card }) => {
+      const saved = advancePayOpen;
       setAdvancePayOpen(null);
+      setError('');
+      return { pendingId: saving.add(card), saved };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
       setAdvancePayForm({});
       setAdvanceFile(null);
       setAdvanceAcknowledged(false);
@@ -330,39 +343,89 @@ export default function PaymentsPage() {
       setSuccessMsg('Advance payment request created and sent for approval.');
       setTimeout(() => setSuccessMsg(''), 3000);
     },
-    onError: (err: unknown) => setError(extractErrorMessage(err)),
+    onError: (err: unknown, _vars, context) => {
+      saving.remove(context?.pendingId);
+      setAdvancePayOpen(context?.saved ?? null);
+      setError(extractErrorMessage(err));
+    },
+    onSettled: (_data, _err, _vars, context) => {
+      saving.removeAfter(context?.pendingId, queryClient.invalidateQueries({ queryKey: ['/payments'] }));
+    },
   });
 
   const createExpenseMutation = useMutation({
-    mutationFn: async () => {
-      const formData = new FormData();
-      const payee = String(expenseForm.payee ?? '').trim();
-      const item = String(expenseForm.item ?? '').trim();
-      const ref = String(expenseForm.ref ?? '').trim();
-      const description = ref ? `${payee} · ${item} · ${ref}` : `${payee} · ${item}`;
-      formData.append('description', description);
-      formData.append('amount', String(expenseForm.amount ?? ''));
-      formData.append('category', String(expenseForm.category ?? ''));
-      if (expenseForm.expenseDate) formData.append('expenseDate', String(expenseForm.expenseDate));
-      if (expenseForm.paymentMode) formData.append('paymentMode', String(expenseForm.paymentMode));
-      if (expenseForm.budgetHeadId) formData.append('budgetHeadId', String(expenseForm.budgetHeadId));
-      if (expenseFile) formData.append('file', expenseFile);
+    mutationFn: async ({ formData }: { formData: FormData; card: CardOf }) => {
       const response = await api.post('/payments/expense', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       return response.data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/payments'] });
-      queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
+    onMutate: ({ card }) => {
       setExpenseOpen(false);
+      setError('');
+      return { pendingId: saving.add(card) };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
       setExpenseForm({});
       setExpenseFile(null);
       setSuccessMsg('Daily expense created and sent for approval.');
       setTimeout(() => setSuccessMsg(''), 3000);
     },
-    onError: (err: unknown) => setError(extractErrorMessage(err)),
+    onError: (err: unknown, _vars, context) => {
+      saving.remove(context?.pendingId);
+      setExpenseOpen(true);
+      setError(extractErrorMessage(err));
+    },
+    onSettled: (_data, _err, _vars, context) => {
+      saving.removeAfter(context?.pendingId, queryClient.invalidateQueries({ queryKey: ['/payments'] }));
+    },
   });
+
+  function advanceVars(): { formData: FormData; card: CardOf } {
+    const formData = new FormData();
+    formData.append('poId', String(advancePayOpen?.id ?? ''));
+    formData.append('vendorId', String(advancePayOpen?.vendor.id ?? ''));
+    formData.append('requestNumber', String(advancePayForm.requestNumber ?? ''));
+    formData.append('amount', String(advancePayForm.amount ?? ''));
+    if (advancePayForm.paymentMode) formData.append('paymentMode', String(advancePayForm.paymentMode));
+    if ((advancePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER) {
+      Object.entries(payeePayload(advancePayee)).forEach(([k, v]) => formData.append(k, String(v)));
+    }
+    if (advancePayForm.chequeNumber) formData.append('chequeNumber', String(advancePayForm.chequeNumber));
+    if (advancePayForm.notes) formData.append('notes', String(advancePayForm.notes));
+    if (advancePayForm.budgetHeadId) formData.append('budgetHeadId', String(advancePayForm.budgetHeadId));
+    // ── E07: Only append acknowledged when the user actually checks the box ──
+    if (advanceAcknowledged) formData.append('acknowledged', 'true');
+    if (advanceFile) formData.append('file', advanceFile);
+    return {
+      formData,
+      card: {
+        heading: advancePayOpen?.vendor.name,
+        chips: [tr('recordPayment')],
+        lines: [[advancePayOpen?.poNumber, formatCurrency(Number(advancePayForm.amount) || 0)].filter(Boolean).join(' · ')],
+      },
+    };
+  }
+
+  function expenseVars(): { formData: FormData; card: CardOf } {
+    const formData = new FormData();
+    const payee = String(expenseForm.payee ?? '').trim();
+    const item = String(expenseForm.item ?? '').trim();
+    const ref = String(expenseForm.ref ?? '').trim();
+    const description = ref ? `${payee} · ${item} · ${ref}` : `${payee} · ${item}`;
+    formData.append('description', description);
+    formData.append('amount', String(expenseForm.amount ?? ''));
+    formData.append('category', String(expenseForm.category ?? ''));
+    if (expenseForm.expenseDate) formData.append('expenseDate', String(expenseForm.expenseDate));
+    if (expenseForm.paymentMode) formData.append('paymentMode', String(expenseForm.paymentMode));
+    if (expenseForm.budgetHeadId) formData.append('budgetHeadId', String(expenseForm.budgetHeadId));
+    if (expenseFile) formData.append('file', expenseFile);
+    return {
+      formData,
+      card: { heading: payee || undefined, chips: [tr('createExpense')], lines: [[item, formatCurrency(Number(expenseForm.amount) || 0)].filter(Boolean).join(' · ')] },
+    };
+  }
 
   const [deleteRow, setDeleteRow] = useState<PaymentRequestRow | null>(null);
   const deleteMutation = useMutation({
@@ -486,6 +549,30 @@ export default function PaymentsPage() {
     },
     onError: (err: unknown) => setError(extractErrorMessage(err)),
   });
+
+  // Undo a wrong "link voucher": the request goes back to Approved, the vouchers stay posted.
+  const unlinkMutation = useMutation({
+    mutationFn: async (row: PaymentRequestRow) => {
+      await api.post(`/payments/${row.id}/unlink-vouchers`);
+      return row.paymentCode;
+    },
+    onSuccess: () => {
+      setUnlinkRow(null);
+      queryClient.invalidateQueries({ queryKey: ['/payments'] });
+      queryClient.invalidateQueries({ queryKey: ['/vouchers'] });
+      queryClient.invalidateQueries({ queryKey: ['/invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
+      setSuccessMsg(tr('unlinkDone'));
+      setTimeout(() => setSuccessMsg(''), 3000);
+    },
+    onError: (err: unknown) => { setUnlinkRow(null); setError(extractErrorMessage(err)); },
+  });
+  // Only a link made to an already-posted voucher can be undone; a payment that made its own voucher is cancelled via that voucher.
+  const canUnlink = (row: PaymentRequestRow) =>
+    row.type !== VOUCHER_PAYMENT_TYPE &&
+    row.status === PaymentStatus.PAID &&
+    row.payments.length > 0 &&
+    row.payments.every((p) => !!p.createdAt && !!p.journalVoucher?.createdAt && isLinkedAfterwards(p.createdAt, p.journalVoucher.createdAt));
 
   // Reversing = cancelling the voucher that recorded it; the server reopens the linked vouchers.
   const reverseMutation = useMutation({
@@ -611,12 +698,13 @@ export default function PaymentsPage() {
           <Button variant="outlined" startIcon={<ReceiptIcon />} onClick={() => setTab(0)}>{tr('pendingInvoices')}</Button>
           <Button variant="outlined" startIcon={<LinkIcon />} onClick={() => { setError(''); setMultiLinkOpen(true); }}>{tr('linkOneToMany')}</Button>
           <Button variant="contained" startIcon={<PaymentsIcon />} onClick={() => { setError(''); setVoucherPay('new'); }}>{tr('vpPayVouchers')}</Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setExpenseForm({}); setExpenseFile(null); setExpenseOpen(true); }}>{tr('addDailyExpense')}</Button>
+          <Button variant="contained" startIcon={<AddIcon />} disabled={createExpenseMutation.isPending} onClick={() => { setExpenseForm({}); setExpenseFile(null); setExpenseOpen(true); }}>{createExpenseMutation.isPending ? tc('optimistic.saving') : tr('addDailyExpense')}</Button>
         </Box>
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {successMsg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccessMsg('')}>{successMsg}</Alert>}
+      {saving.cards.map((card) => <SavingCard key={card.id} card={card} />)}
 
       <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ mb: 2 }} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
         <Tab label={tr('tabPending', { n: pendingInvoicesData.length })} />
@@ -684,6 +772,7 @@ export default function PaymentsPage() {
                               variant="outlined"
                               startIcon={<PaymentsIcon />}
                               onClick={() => {
+                                if (createInvoicePaymentMutation.isPending) { toast.info(tc('optimistic.saving')); return; }
                                 setInvoicePayOpen(inv);
                                 setInvoicePayee(NO_PAYEE);
                                 setInvoicePayForm({
@@ -720,6 +809,7 @@ export default function PaymentsPage() {
             <AdvancePaymentsPanel
               pos={pendingPOsData}
               onRecord={(po) => {
+                if (createAdvancePaymentMutation.isPending) { toast.info(tc('optimistic.saving')); return; }
                 setAdvancePayOpen(po);
                 setAdvancePayee(NO_PAYEE);
                 setAdvancePayForm({
@@ -903,6 +993,12 @@ export default function PaymentsPage() {
                               )}
                             </Box>
                           )}
+                          {canUnlink(row) && (
+                            <Button size="small" color="warning" variant="outlined" startIcon={<LinkOffIcon />}
+                              onClick={() => { setError(''); setUnlinkRow(row); }}>
+                              {tr('unlinkVoucher')}
+                            </Button>
+                          )}
                           {row.type === VOUCHER_PAYMENT_TYPE && row.status === PaymentStatus.PAID && canReverse && row.payments[0]?.journalVoucherId && (
                             <Button size="small" color="error" variant="outlined" onClick={() => { setError(''); setReverseRow(row); }}>
                               {tr('vpReverse')}
@@ -1075,17 +1171,25 @@ export default function PaymentsPage() {
               if (!invoicePayOpen) return;
               setError('');
               const payFor = invoicePayOpen;
-              review(() => createInvoicePaymentMutation.mutate({
-                invoiceId: payFor.id,
-                vendorId: payFor.vendorId,
-                requestNumber: invoicePayForm.requestNumber,
-                amount: Number(invoicePayForm.amount),
-                paymentMode: invoicePayForm.paymentMode || undefined,
-                chequeNumber: invoicePayForm.chequeNumber || undefined,
-                notes: invoicePayForm.notes || undefined,
-                budgetHeadId: invoicePayForm.budgetHeadId || undefined,
-                ...((invoicePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER ? payeePayload(invoicePayee) : {}),
-              }));
+              const vars = {
+                payload: {
+                  invoiceId: payFor.id,
+                  vendorId: payFor.vendorId,
+                  requestNumber: invoicePayForm.requestNumber,
+                  amount: Number(invoicePayForm.amount),
+                  paymentMode: invoicePayForm.paymentMode || undefined,
+                  chequeNumber: invoicePayForm.chequeNumber || undefined,
+                  notes: invoicePayForm.notes || undefined,
+                  budgetHeadId: invoicePayForm.budgetHeadId || undefined,
+                  ...((invoicePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER ? payeePayload(invoicePayee) : {}),
+                },
+                card: {
+                  heading: payFor.vendor?.name,
+                  chips: [tr('createRequest')],
+                  lines: [[payFor.invoiceNumber || payFor.invoiceCode, formatCurrency(Number(invoicePayForm.amount) || 0)].filter(Boolean).join(' · ')],
+                },
+              };
+              review(() => createInvoicePaymentMutation.mutate(vars));
             }}
             disabled={createInvoicePaymentMutation.isPending || (invoicePayForm.paymentMode === PaymentMode.BANK_TRANSFER && !invoicePayee.ready) || !invoicePayForm.amount || Number(invoicePayForm.amount) <= 0 || (invoicePayForm.paymentMode === PaymentMode.CHEQUE && !String(invoicePayForm.chequeNumber ?? '').trim())}
           >
@@ -1238,7 +1342,8 @@ export default function PaymentsPage() {
             variant="contained"
             onClick={() => {
               setError('');
-              review(() => createAdvancePaymentMutation.mutate());
+              const vars = advanceVars();
+              review(() => createAdvancePaymentMutation.mutate(vars));
             }}
             disabled={createAdvancePaymentMutation.isPending || ((advancePayForm.paymentMode ?? PaymentMode.BANK_TRANSFER) === PaymentMode.BANK_TRANSFER && !advancePayee.ready) || !advancePayForm.amount || Number(advancePayForm.amount) <= 0 || !advanceAcknowledged || (advancePayForm.paymentMode === PaymentMode.CHEQUE && !String(advancePayForm.chequeNumber ?? '').trim())}
           >
@@ -1251,6 +1356,7 @@ export default function PaymentsPage() {
       <ResponsiveDialog open={expenseOpen} onClose={() => setExpenseOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{tr('addDailyExpense')}</DialogTitle>
         <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
             <Box>
               <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 1 }}>
@@ -1369,7 +1475,7 @@ export default function PaymentsPage() {
           <Button onClick={() => setExpenseOpen(false)}>{tr('cancel')}</Button>
           <Button
             variant="contained"
-            onClick={() => { setError(''); if (validateExpenseForm()) review(() => createExpenseMutation.mutate()); }}
+            onClick={() => { setError(''); if (validateExpenseForm()) { const vars = expenseVars(); review(() => createExpenseMutation.mutate(vars)); } }}
             disabled={createExpenseMutation.isPending}
           >
             {createExpenseMutation.isPending ? <CircularProgress size={20} /> : tr('createExpense')}
@@ -1649,6 +1755,24 @@ export default function PaymentsPage() {
       )}
 
       {justPaid.length > 0 && <PaymentConfirmDialog paymentIds={justPaid} onClose={() => setJustPaid([])} />}
+
+      <ResponsiveDialog open={unlinkRow !== null} onClose={() => setUnlinkRow(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{tr('unlinkTitle', { code: unlinkRow?.paymentCode })}</DialogTitle>
+        <DialogContent>
+          <Typography>
+            {tr('unlinkNote', {
+              v: formatCurrency(Number(unlinkRow?.amount ?? 0)),
+              vouchers: [...new Set((unlinkRow?.payments ?? []).map((p) => p.journalVoucher?.jvNumber).filter(Boolean))].join(', '),
+            })}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUnlinkRow(null)}>{tr('cancel')}</Button>
+          <Button color="warning" variant="contained" disabled={unlinkMutation.isPending} onClick={() => unlinkRow && unlinkMutation.mutate(unlinkRow)}>
+            {unlinkMutation.isPending ? <CircularProgress size={20} /> : tr('unlinkVoucher')}
+          </Button>
+        </DialogActions>
+      </ResponsiveDialog>
 
       <ResponsiveDialog open={reverseRow !== null} onClose={() => setReverseRow(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{tr('vpReverseTitle', { code: reverseRow?.paymentCode })}</DialogTitle>

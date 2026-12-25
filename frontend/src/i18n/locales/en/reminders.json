@@ -1,0 +1,48 @@
+{
+  "send": "Send reminder",
+  "sendShort": "Remind",
+  "sent": "Reminder sent to {{names}}",
+  "cooldown": "A reminder was sent recently. You can send the next one at {{time}}.",
+  "lastBy": "Last reminder by {{name}} on {{time}}",
+  "to": "Sent to: {{names}}",
+  "count": "Reminders sent: {{n}}",
+  "nextAt": "Next reminder possible at {{time}}",
+  "history": "Reminder history",
+  "noHistory": "No reminders have been sent for this record.",
+  "when": "Sent",
+  "from": "From",
+  "toCol": "To",
+  "statusCol": "Status",
+  "close": "Close",
+  "status": {
+    "ACKNOWLEDGED": "Acknowledged",
+    "DISMISSED": "Dismissed",
+    "DELIVERED": "Delivered",
+    "SENT": "Push sent",
+    "QUEUED": "Queued"
+  },
+  "title": "Reminder from {{sender}}",
+  "action": "Pending action",
+  "pendingFor": "Pending for {{time}}",
+  "pendingMinutes": "{{n}} min",
+  "pendingHours": "{{n}} hours",
+  "pendingDays": "{{n}} days",
+  "more": "{{n}} more reminder(s) waiting",
+  "soundBlocked": "Sound is blocked by this browser until you tap the page once.",
+  "dismiss": "Dismiss",
+  "acknowledge": "Acknowledge",
+  "view": "View request",
+  "soundTitle": "Reminder sound",
+  "soundLabel": "Play a ringing sound when a reminder arrives",
+  "soundTest": "Test sound",
+  "soundNote": "Applies to this device only. If the sound stays silent, tap anywhere on the page once and test again.",
+  "modules": {
+    "MPR": "Purchase Request",
+    "PO": "Purchase Order",
+    "PAYMENT": "Payment"
+  },
+  "actions": {
+    "APPROVE": "Approve",
+    "RECORD_PAYMENT": "Record payment"
+  }
+}

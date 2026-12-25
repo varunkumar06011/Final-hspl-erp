@@ -85,6 +85,7 @@ const IssuesPage = lazyWithRetry(() => import('./pages/IssuesPage'));
 const InspectionsPage = lazyWithRetry(() => import('./pages/InspectionsPage'));
 const DocumentsPage = lazyWithRetry(() => import('./pages/DocumentsPage'));
 const LabourPage = lazyWithRetry(() => import('./pages/LabourPage'));
+const PayrollPage = lazyWithRetry(() => import('./pages/PayrollPage'));
 const SettingsPage = lazyWithRetry(() => import('./pages/SettingsPage'));
 const UsersPage = lazyWithRetry(() => import('./pages/UsersPage'));
 const DuplicatesPage = lazyWithRetry(() => import('./pages/DuplicatesPage'));
@@ -96,6 +97,7 @@ const MaterialPurchaseRequestsPage = lazyWithRetry(() => import('./pages/Materia
 const CombinedRecordsPage = lazyWithRetry(() => import('./pages/CombinedRecordsPage'));
 const MyWorkPage = lazyWithRetry(() => import('./pages/MyWorkPage'));
 const PendingPage = lazyWithRetry(() => import('./pages/PendingPage'));
+const AllPendingPage = lazyWithRetry(() => import('./pages/AllPendingPage'));
 const SiteBillsPage = lazyWithRetry(() => import('./pages/SiteBillsPage'));
 const TransactionRegisterPage = lazyWithRetry(() => import('./pages/TransactionRegisterPage'));
 const CommentsPage = lazyWithRetry(() => import('./pages/CommentsPage'));
@@ -151,6 +153,7 @@ const ROUTES = [
   { path: '/assets', element: <AssetsPage /> },
   { path: '/assets/:itemId', element: <AssetDetailPage /> },
   { path: '/labour', element: <LabourPage /> },
+  { path: '/payroll', element: <PayrollPage /> },
   { path: '/construction-progress', element: <ConstructionProgressPage /> },
   { path: '/photos', element: <PhotosPage /> },
   { path: '/issues', element: <IssuesPage /> },
@@ -178,6 +181,7 @@ const ROUTES = [
   { path: '/combined-records', element: <CombinedRecordsPage /> },
   { path: '/my-work', element: <MyWorkPage /> },
   { path: '/pending', element: <PendingPage /> },
+  { path: '/all-pending', element: <AllPendingPage /> },
   { path: '/site-bills', element: <SiteBillsPage /> },
 ];
 

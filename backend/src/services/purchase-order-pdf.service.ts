@@ -7,7 +7,16 @@ import { prisma } from '../config/prisma';
 import { getRoleLabel } from '@hospital-erp/shared';
 import { PO_SIGNING_ROLES, signatureBuffer } from './signature.service';
 
+/**
+ * One-off internal adjustments: these POs are printed with a different bill-to / vendor
+ * (the PO record itself is untouched). Keyed by PO number.
+ */
+const INTERNAL_PDF_OVERRIDES: Record<string, { billToName: string; vendorName: string }> = {
+  'VGH-PO263': { billToName: 'Vgrand Infra', vendorName: 'Vgrand Infra' },
+};
+
 export async function streamPurchaseOrderPdf(res: NodeJS.WritableStream, po: any) {
+  const override = INTERNAL_PDF_OVERRIDES[String(po.poNumber ?? '').toUpperCase()];
   const doc = new PDFDocument({ margin: 0, size: 'A4', bufferPages: true });
   doc.pipe(res as unknown as any);
 
@@ -162,10 +171,10 @@ export async function streamPurchaseOrderPdf(res: NodeJS.WritableStream, po: any
   doc.fillColor('#fff').font('Helvetica-Bold').fontSize(9.5).text('VENDOR DETAILS:', rightCol + 8, vBoxTop + 5);
 
   const vData = [
-    ['Name', text(po.vendor?.name)],
-    ['Contact', text(po.vendor?.phone ?? po.vendor?.contactPersonPhone)],
-    ['Bank A/C', text(po.vendor?.bankAccountNumber)],
-    ['IFSC', text(po.vendor?.ifscCode)],
+    ['Name', text(override ? override.vendorName : po.vendor?.name)],
+    ['Contact', text(override ? null : (po.vendor?.phone ?? po.vendor?.contactPersonPhone))],
+    ['Bank A/C', text(override ? null : po.vendor?.bankAccountNumber)],
+    ['IFSC', text(override ? null : po.vendor?.ifscCode)],
   ];
 
   let vy = vBoxTop + 29;
@@ -201,7 +210,7 @@ export async function streamPurchaseOrderPdf(res: NodeJS.WritableStream, po: any
   doc.roundedRect(billBoxX, y, boxW, boxH, 4).stroke(border);
   doc.rect(billBoxX, y, boxW, 24).fill(primary);
   doc.fillColor('#fff').font('Helvetica-Bold').fontSize(11).text('BILL TO:', billBoxX + 10, y + 6);
-  doc.fillColor(dark).font('Helvetica-Bold').fontSize(9.5).text(text(po.project?.name), billBoxX + 10, y + 32);
+  doc.fillColor(dark).font('Helvetica-Bold').fontSize(9.5).text(text(override ? override.billToName : po.project?.name), billBoxX + 10, y + 32);
   doc.fillColor(dark).font('Helvetica').fontSize(8.5).text(billAddress, billBoxX + 10, y + 46, { width: boxW - 28 });
   doc.fillColor(muted).font('Helvetica').fontSize(7.5).text(billMeta, billBoxX + 10, y + 46 + billAddrH + 6, { width: boxW - 26 });
 

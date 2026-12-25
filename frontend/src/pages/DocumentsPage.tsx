@@ -180,10 +180,14 @@ function GeneralDocumentsTab() {
     return ids.map((id) => resolveToOptions.find((o) => o.id === id)?.name ?? tr('unknown')).join(', ');
   }
 
-  const { openFile, viewer } = useFileViewer();
+  const { openGallery, viewer } = useFileViewer();
   function handleDownload(row: DocumentRow) {
-    const unlock = unlocks[row.id];
-    openFile('documents', row.id, row.fileName ?? row.name ?? '', unlock && unlock.until > Date.now() ? { 'x-doc-unlock': unlock.token } : undefined);
+    const tokenOf = (id: string) => (unlocks[id] && unlocks[id].until > Date.now() ? { 'x-doc-unlock': unlocks[id].token } : undefined);
+    // the arrows walk the documents of this page, skipping any that is still locked
+    const files = rows
+      .filter((r) => r.id === row.id || (!r.locked && r.fileName))
+      .map((r) => ({ path: `/documents/${r.id}/file`, fileName: r.fileName ?? r.name ?? '', headers: tokenOf(r.id) }));
+    openGallery(files, `/documents/${row.id}/file`);
   }
 
   async function submitUnlock(pin: string) {

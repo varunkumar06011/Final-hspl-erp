@@ -58,9 +58,11 @@ import { APP_MODULES, UserRole, isAdminRole, moduleForPath, type UserResponse } 
 import { canManageModuleAccess, canUseModule } from '../utils/moduleAccess';
 import { useSessionProfile } from '../hooks/useSessionProfile';
 import { useDataSync } from '../hooks/useDataSync';
+import { usePayrollAccess } from '../hooks/usePayrollAccess';
 import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
 import { DuplicateBillGuard } from './DuplicateBill';
 import ApprovalPopup from './ApprovalPopup';
+import ReminderPopupHost from './ReminderPopupHost';
 import { useEditLock } from '../hooks/useEditLock';
 import { onForegroundMessage, enableNotifications, isPushSupported, getPermissionState, PUSH_DEEP_LINK_KEY } from '../config/notifications';
 import NotificationBell from './NotificationBell';
@@ -145,6 +147,7 @@ const ADMIN_NAV_ITEMS = [
   { label: 'Expenditure', icon: <VouchersIcon />, path: '/expenditure', section: 'Accounting' },
   { label: 'Bank & Cash', icon: <BankIcon />, path: '/bank-accounts', section: 'Accounting' },
   { label: 'Payments', icon: <PaymentIcon />, path: '/payments', section: 'Accounting' },
+  { label: 'Payroll', icon: <PeopleIcon />, path: '/payroll', section: 'Accounting' },
   { label: 'Vouchers', icon: <VouchersIcon />, path: '/vouchers', section: 'Accounting' },
   { label: 'GST Records', icon: <ReceiptIcon />, path: '/gst-records', section: 'Accounting' },
   { label: 'Chart of Accounts', icon: <LedgersIcon />, path: '/ledgers', section: 'Accounting' },
@@ -201,7 +204,7 @@ const ICON_BY_PATH = new Map<string, React.ReactElement>(
  * set on the Module Access page); a module switched on that the layout lacks is
  * added to its section.
  */
-function navItemsFor(user: UserResponse | null): NavItem[] {
+function navItemsFor(user: UserResponse | null, payroll: boolean): NavItem[] {
   if (!user) return [];
   const layout: NavItem[] =
     isAdminRole(user.role) || user.role === UserRole.ACCOUNTANT ? ADMIN_NAV_ITEMS : NAV_ITEMS;
@@ -225,11 +228,20 @@ function navItemsFor(user: UserResponse | null): NavItem[] {
     items.splice(items.findIndex((i) => i.path === '/my-work') + 1, 0, { label: 'Pending', icon: <PendingIcon />, path: '/pending', section: '' });
   }
 
+  // All Pending sits under My Work (and the Supervisor's Pending).
+  const allAt = items.findIndex((i) => i.path === '/all-pending');
+  if (allAt >= 0) {
+    const [all] = items.splice(allAt, 1);
+    const after = items.findIndex((i) => i.path === '/pending');
+    items.splice((after >= 0 ? after : items.findIndex((i) => i.path === '/my-work')) + 1, 0, { ...all, icon: <PendingIcon /> });
+  }
+
   if (canManageModuleAccess(user)) {
     const usersAt = items.findIndex((i) => i.path === '/users');
     items.splice(usersAt >= 0 ? usersAt + 1 : items.length, 0, MODULE_ACCESS_ITEM);
   }
-  return items;
+  // Admins and the Accountant, in the hospital project only.
+  return payroll ? items : items.filter((i) => i.path !== '/payroll');
 }
 
 const ROLE_COLORS: Record<string, string> = {
@@ -346,6 +358,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     document.documentElement.toggleAttribute('data-no-edit', editLocked);
     return () => document.documentElement.removeAttribute('data-no-edit');
   }, [editLocked]);
+  const { allowed: payroll } = usePayrollAccess();
   const chatOn = canUseModule(user, 'chat');
   const assistantOn = !!assistantStatus?.enabled && canUseModule(user, 'assistant');
 
@@ -355,7 +368,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     queryKey: ['chat', 'unread'],
     queryFn: async () => (await api.get('/chat/unread-count')).data?.count ?? 0,
     enabled: !!user && chatOn,
-    refetchInterval: 60000,
+    // Live updates arrive over the chat socket; the timer is only a safety net (each call costs a slow database trip).
+    refetchInterval: 180000,
   });
 
   // Things waiting on this user, shown next to "My Work" in the sidebar.
@@ -366,7 +380,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       return { all: items.length, pending: items.filter((i) => ['RECEIVE', 'INSPECT', 'POST_STOCK'].includes(i.action)).length };
     },
     enabled: !!user && canUseModule(user, 'myWork'),
-    refetchInterval: 60000,
+    // Refreshed at once by every data change (entitySync); the timer is only a safety net.
+    refetchInterval: 180000,
   });
   const myWorkCount = workCounts?.all ?? 0;
   const pendingCount = workCounts?.pending ?? 0;
@@ -376,7 +391,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     queryKey: ['/comments/unread-count'],
     queryFn: async () => (await api.get('/comments/unread-count')).data?.count ?? 0,
     enabled: !!user,
-    refetchInterval: 30000,
+    // Refreshed by comment / attachment changes (entitySync); the timer is only a safety net.
+    refetchInterval: 90000,
   });
   // Opening the Comments page counts as reading them.
   useEffect(() => {
@@ -545,7 +561,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <Box sx={{ overflow: 'auto' }}>
         <List>
           {(() => {
-            const items = navItemsFor(user);
+            const items = navItemsFor(user, payroll);
             const groups: { section: string; items: NavItem[] }[] = [];
             for (const item of items) {
               const last = groups[groups.length - 1];
@@ -854,6 +870,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       {/* Approve / reject pop-up for users it is switched on for (Module Access) */}
       <ApprovalPopup />
       <DuplicateBillGuard />
+      {/* Reminders someone sent this user for a pending request: pop-up + ringing sound */}
+      <ReminderPopupHost />
 
       {/* Real-time presence — shows other users viewing the same page */}
       <PresenceBar />

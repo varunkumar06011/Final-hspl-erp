@@ -66,6 +66,8 @@ export const SocketEvents = {
 
   // Notifications
   NOTIFICATION: 'notification',
+  // Someone sent this user a manual reminder for a pending request (see ReminderPayload).
+  REMINDER_RECEIVED: 'reminder:received',
 
   // An admin changed this user's module access — refresh the session profile.
   MODULE_ACCESS_CHANGED: 'user:module-access:changed',
@@ -86,4 +88,17 @@ export interface DataChangePayload {
   /** The user whose request made the change (null for background jobs). */
   by: string | null;
   at: number;
+}
+
+/** Pushed to the one person a manual reminder is for (`SocketEvents.REMINDER_RECEIVED`). */
+export interface ReminderPayload {
+  id: string;
+  senderName: string;
+  module: string;
+  number: string;
+  action: string;
+  path: string;
+  /** ISO time the record started waiting, when known. */
+  pendingSince: string | null;
+  sentAt: string;
 }

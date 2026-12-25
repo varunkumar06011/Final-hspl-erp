@@ -10,7 +10,7 @@ import {
   type BillInput,
 } from '../services/bill-registry.service';
 import { Router, Response, NextFunction } from 'express';
-import { Permission, AuditAction, PaymentStatus, InvoiceVerificationStatus, VoucherType, PAYMENT_MATCH_TOLERANCE, splitPaidAmount } from '@hospital-erp/shared';
+import { Permission, AuditAction, PaymentStatus, InvoiceVerificationStatus, VoucherType, PAYMENT_MATCH_TOLERANCE, splitPaidAmount, isLinkedAfterwards } from '@hospital-erp/shared';
 import {
   createPaymentRequestSchema,
   listPaymentRequestsSchema,
@@ -18,6 +18,7 @@ import {
   linkPaymentVoucherSchema,
   linkPaymentVoucherMultiSchema,
   linkPaymentVouchersSchema,
+  unlinkPaymentVouchersSchema,
   createExpenseSchema,
   createAdvancePaymentSchema,
   updatePaymentRequestSchema,
@@ -98,7 +99,8 @@ const prInclude = {
       bankAccount: { select: { id: true, accountName: true } },
       cashAccount: { select: { id: true, name: true } },
       journalVoucherId: true,
-      journalVoucher: { select: { jvNumber: true } },
+      journalVoucher: { select: { jvNumber: true, createdAt: true } },
+      createdAt: true,
       status: true,
     },
   },
@@ -2041,6 +2043,84 @@ router.post(
       next(error);
     }
   },
+);
+
+// POST /:id/unlink-vouchers — undo a wrong "link voucher" (single, instalments, or one of
+// several requests sharing a voucher). Only the link is removed: the Payment rows go, the
+// request returns to APPROVED and the invoice status is recalculated. The vouchers stay
+// posted (books, bank/cash and budget heads are untouched) and can be linked again.
+// A payment that made its own voucher (Pay / post to ledgers) is refused: cancel that voucher.
+router.post(
+  '/:id/unlink-vouchers',
+  idempotent,
+  rbacMiddleware(Permission.VIEW_FINANCIALS),
+  validateMiddleware(unlinkPaymentVouchersSchema),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const projectId = requireProjectId(req);
+      const pr = await prisma.paymentRequest.findFirst({
+        where: { id: req.params.id, projectId, deletedAt: null },
+        include: {
+          payments: {
+            select: { id: true, status: true, createdAt: true, journalVoucherId: true, journalVoucher: { select: { jvNumber: true, createdAt: true } } },
+          },
+        },
+      });
+      if (!pr) {
+        res.status(404).json({ error: 'Payment request not found' });
+        return;
+      }
+      if (pr.type === VOUCHER_PAYMENT_TYPE) {
+        res.status(400).json({ error: 'A payment against vouchers is undone with Reverse, not Unlink' });
+        return;
+      }
+      if (pr.status !== PaymentStatus.PAID) {
+        res.status(400).json({ error: `Only a PAID request can be unlinked. Current status: ${pr.status}` });
+        return;
+      }
+      const live = pr.payments.filter((p) => p.status === PaymentStatus.PAID);
+      if (live.length === 0) {
+        res.status(400).json({ error: 'This request has no linked voucher' });
+        return;
+      }
+      const own = live.filter((p) => !p.journalVoucher || !isLinkedAfterwards(p.createdAt, p.journalVoucher.createdAt));
+      if (own.length > 0) {
+        res.status(409).json({
+          error: `Voucher ${own.map((p) => p.journalVoucher?.jvNumber ?? '—').join(', ')} was created by this payment, so it cannot be unlinked. Cancel that voucher instead.`,
+        });
+        return;
+      }
+
+      await prisma.$transaction(async (tx) => {
+        const claimed = await tx.paymentRequest.updateMany({
+          where: { id: pr.id, status: PaymentStatus.PAID },
+          data: { status: PaymentStatus.APPROVED },
+        });
+        if (claimed.count !== 1) {
+          const err = new Error('This request was already changed by someone else. Refresh and try again.');
+          (err as Error & { status: number }).status = 409;
+          throw err;
+        }
+        await tx.payment.deleteMany({ where: { id: { in: live.map((p) => p.id) } } });
+        if (pr.invoiceId) await recalcInvoicePaymentStatus(pr.invoiceId, tx);
+      });
+
+      const voucherNumbers = [...new Set(live.map((p) => p.journalVoucher?.jvNumber).filter(Boolean))];
+      await logAudit({
+        userId: req.user!.id,
+        action: AuditAction.UPDATE,
+        entityType: 'PAYMENT_REQUEST',
+        entityId: pr.id,
+        projectId,
+        oldValue: { status: PaymentStatus.PAID, linkedVouchers: voucherNumbers },
+        newValue: { status: PaymentStatus.APPROVED, unlinkedVouchers: voucherNumbers },
+      });
+
+      res.json({ id: pr.id, status: PaymentStatus.APPROVED, unlinkedVouchers: voucherNumbers });
+    } catch (error) {
+      next(error);
+    }
+  }
 );
 
 // POST /link-voucher-multi — settle several approved requests (e.g. 4 POs to the

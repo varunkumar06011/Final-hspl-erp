@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, IconButton, Snackbar, Stack, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, IconButton, Menu, MenuItem, Snackbar, Stack, Tooltip, Typography } from '@mui/material';
 import {
   ContentCopy as CopyIcon,
   Create as DrawIcon,
@@ -13,10 +13,12 @@ import {
   ZoomOutMap as FitIcon,
 } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
-import api from '../config/api';
 import { saveBlobAs } from '../utils/file';
 
 export type MediaKind = 'image' | 'pdf' | 'other';
+export type RotationMode = 'REPLACE' | 'NEW';
+
+const SWIPE_PX = 60;
 
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|bmp|heic|heif)$/i;
 
@@ -122,10 +124,12 @@ interface PageViewProps {
   drawing: boolean;
   color: string;
   onStroke: (s: Stroke) => void;
+  /** Widest the page may be drawn (a photo is kept small enough to be seen whole). */
+  width?: string;
 }
 
 /** One page: the picture plus a layer you can draw on. Drawing is repainted imperatively for speed. */
-function PageView({ page, index, rot, strokes, drawing, color, onStroke }: PageViewProps) {
+function PageView({ page, index, rot, strokes, drawing, color, onStroke, width = '100%' }: PageViewProps) {
   const ref = useRef<HTMLCanvasElement>(null);
   const draft = useRef<Stroke | null>(null);
 
@@ -171,7 +175,7 @@ function PageView({ page, index, rot, strokes, drawing, color, onStroke }: PageV
       onPointerUp={up}
       onPointerCancel={up}
       style={{
-        width: '100%',
+        width,
         height: 'auto',
         display: 'block',
         background: '#fff',
@@ -206,17 +210,25 @@ interface MediaViewerProps {
   kind: Exclude<MediaKind, 'other'>;
   fileName: string;
   maxHeight?: string | number;
+  /** Given when this person may save the turned image on the server. */
+  onSaveRotation?: (degrees: number, mode: RotationMode) => void;
+  saving?: boolean;
+  /** True while there is a turn that could be saved but has not been. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Sideways swipe on a touch screen: -1 previous, 1 next. */
+  onSwipe?: (step: 1 | -1) => void;
 }
 
 /**
  * A photo or PDF with the tools to read it properly: rotate, zoom in/out and draw on it.
  * Once something is drawn (or the page is turned) Save and Copy appear: Save downloads the
  * marked-up copy (image, or a PDF of the pages), Copy puts the marked-up picture on the
- * clipboard. The original file on the server is never changed.
+ * clipboard. Those two leave the server alone; "Save rotation" (images only, when
+ * `onSaveRotation` is given) stores the turned picture for everyone.
  *
  * PDFs are drawn page by page with pdf.js (an iframe on a blob link shows nothing in the iOS app).
  */
-export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh' }: MediaViewerProps) {
+export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh', onSaveRotation, saving, onDirtyChange, onSwipe }: MediaViewerProps) {
   const { t } = useTranslation();
   const [pages, setPages] = useState<PageSrc[]>([]);
   const [loading, setLoading] = useState(true);
@@ -295,6 +307,34 @@ export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh' }
 
   const edited = strokes.length > 0 || rot !== 0;
   const baseName = fileName.replace(/\.[^.]+$/, '') || 'file';
+  const canPersist = kind === 'image' && !!onSaveRotation && rot !== 0 && !loading && !failed;
+  const [saveMenu, setSaveMenu] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    onDirtyChange?.(canPersist);
+  }, [canPersist, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  // swipe to the previous / next file, unless the finger is drawing or panning a zoomed picture
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStart = (e: React.TouchEvent) => {
+    touch.current = onSwipe && !drawing && zoom <= 1 && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length > 1) touch.current = null; // pinching
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const from = touch.current;
+    touch.current = null;
+    if (!from) return;
+    const dx = e.changedTouches[0].clientX - from.x;
+    const dy = e.changedTouches[0].clientY - from.y;
+    if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) onSwipe?.(dx < 0 ? 1 : -1);
+  };
+  const choose = (mode: RotationMode) => {
+    setSaveMenu(null);
+    onSaveRotation?.(rot * 90, mode);
+  };
 
   const exportPage = (index: number): HTMLCanvasElement => {
     const canvas = document.createElement('canvas');
@@ -388,14 +428,31 @@ export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh' }
           </>
         )}
         {edited && (
-          <Stack direction="row" gap={0.5} sx={{ ml: 'auto' }}>
-            <Button size="small" variant="contained" startIcon={<SaveIcon />} disabled={busy || loading} onClick={() => void save()}>{t('shared.viewer.save')}</Button>
+          <Stack direction="row" flexWrap="wrap" gap={0.5} sx={{ ml: 'auto' }}>
+            {canPersist && (
+              <Button size="small" variant="contained" color="success" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <SaveIcon />} disabled={saving} onClick={(e) => setSaveMenu(e.currentTarget)}>
+                {t('shared.viewer.saveRotation')}
+              </Button>
+            )}
+            {/* downloads a marked-up copy; not needed when only a turn that can be saved was made */}
+            {(!canPersist || strokes.length > 0) && (
+              <Button size="small" variant="contained" startIcon={<SaveIcon />} disabled={busy || loading} onClick={() => void save()}>{t(canPersist ? 'shared.viewer.downloadCopy' : 'shared.viewer.save')}</Button>
+            )}
             <Button size="small" variant="outlined" startIcon={<CopyIcon />} disabled={busy || loading} onClick={() => void copy()}>{t('shared.viewer.copy')}</Button>
           </Stack>
         )}
       </Stack>
 
-      <Box sx={{ maxHeight, overflow: 'auto', WebkitOverflowScrolling: 'touch', bgcolor: 'action.hover', borderRadius: 1, p: 0.5 }}>
+      <Menu anchorEl={saveMenu} open={!!saveMenu} onClose={() => setSaveMenu(null)}>
+        {(['REPLACE', 'NEW'] as const).map((mode) => (
+          <MenuItem key={mode} onClick={() => choose(mode)} sx={{ display: 'block', whiteSpace: 'normal', maxWidth: 320 }}>
+            <Typography variant="body2" fontWeight={700}>{t(mode === 'NEW' ? 'shared.viewer.saveAsNew' : 'shared.viewer.replaceOriginal')}</Typography>
+            <Typography variant="caption" color="text.secondary">{t(mode === 'NEW' ? 'shared.viewer.saveAsNewHint' : 'shared.viewer.replaceHint')}</Typography>
+          </MenuItem>
+        ))}
+      </Menu>
+
+      <Box onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} sx={{ maxHeight, overflow: 'auto', WebkitOverflowScrolling: 'touch', bgcolor: 'action.hover', borderRadius: 1, p: 0.5 }}>
         {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}
         {failed && <Alert severity="error" sx={{ m: 2 }}>{t('shared.errOpenFile')}</Alert>}
         <Box sx={{ width: `${zoom * 100}%`, mx: zoom < 1 ? 'auto' : 0 }}>
@@ -408,6 +465,8 @@ export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh' }
               strokes={byPage.get(i) ?? []}
               drawing={drawing}
               color={color}
+              // at 100% a photo fits the frame both ways, so a turned picture is seen whole
+              width={kind === 'image' ? `min(100%, calc((${typeof maxHeight === 'number' ? `${maxHeight}px` : maxHeight} - 16px) * ${(zoom * (rot % 2 ? p.h / p.w : p.w / p.h)).toFixed(4)}))` : undefined}
               onStroke={(s) => setStrokes((prev) => [...prev, s])}
             />
           ))}
@@ -419,31 +478,4 @@ export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh' }
       </Snackbar>
     </Box>
   );
-}
-
-/** Fetches an authenticated `/:route/:id/file` and shows it in the viewer (photos, chat pictures). */
-export function RemoteMediaViewer({ route, id, fileName, maxHeight }: { route: string; id: string; fileName: string; maxHeight?: string | number }) {
-  const { t } = useTranslation();
-  const [state, setState] = useState<{ blob: Blob; kind: Exclude<MediaKind, 'other'> } | 'failed' | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setState(null);
-    api
-      .get(`/${route}/${id}/file`, { responseType: 'blob' })
-      .then((res) => {
-        if (cancelled) return;
-        const blob = res.data as Blob;
-        const kind = detectMediaKind(blob.type || '', fileName);
-        setState(kind === 'other' ? 'failed' : { blob, kind });
-      })
-      .catch(() => !cancelled && setState('failed'));
-    return () => {
-      cancelled = true;
-    };
-  }, [route, id, fileName]);
-
-  if (state === 'failed') return <Alert severity="error" sx={{ m: 2 }}>{t('shared.errOpenFile')}</Alert>;
-  if (!state) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
-  return <MediaViewer blob={state.blob} kind={state.kind} fileName={fileName} maxHeight={maxHeight} />;
 }

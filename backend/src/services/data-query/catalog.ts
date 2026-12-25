@@ -30,6 +30,7 @@ export const DATA_EXCLUDED: Record<string, string> = {
   ProgressAiPhoto: 'AI answers are for supervisors and admins only',
   PushSubscription: 'device tokens',
   AppNotification: 'per-user inbox',
+  PendingReminder: 'reminder audit trail',
   AuditLog: 'raw before/after snapshots; has its own page',
   AssistantAction: "Miko's own log (proposals, stored photos)",
   ChatConversation: 'private conversations',

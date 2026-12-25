@@ -41,7 +41,7 @@ export default function AttachmentUpload({
   const queryClient = useQueryClient();
   const [error, setError] = useState('');
   const [description, setDescription] = useState('');
-  const { openFile, viewer } = useFileViewer();
+  const { openGallery, viewer } = useFileViewer();
 
   const { data: attachments, isLoading } = useQuery({
     queryKey: ['attachments', entityType, entityId],
@@ -154,7 +154,7 @@ export default function AttachmentUpload({
                 <ListItemSecondaryAction>
                   <IconButton
                     size="small"
-                    onClick={() => openFile('attachments', row.id as string, String(row.fileName))}
+                    onClick={() => openGallery(rows.map((r) => ({ path: `/attachments/${r.id as string}/file`, fileName: String(r.fileName) })), `/attachments/${row.id as string}/file`)}
                   >
                     <ViewIcon fontSize="small" />
                   </IconButton>

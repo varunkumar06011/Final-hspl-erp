@@ -1,6 +1,6 @@
 import { billableQuantity } from '@hospital-erp/shared';
 ﻿import { useState, useMemo, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTheme } from '@mui/material/styles';
 import {
   Box,
@@ -68,6 +68,7 @@ import VendorAutocomplete from '../components/VendorAutocomplete';
 import { isUmbrellaContract, Permission, hasPermission, POStatus, UserRole, POPaymentType, GST_RATES, ApprovalStatus, isAdminRole, isWorkflowOpenToRole, canOverrideApprovals, findApprovableStep, findLine, PO_SIGNING_ROLES } from '@hospital-erp/shared';
 import { formatCurrency, formatDate, formatDateTime, formatIndianNumber, STATUS_COLORS, QTY_UNIT_OPTIONS, enumLabel, unitLabel } from '../utils/enumOptions';
 import { useTranslation, Trans } from 'react-i18next';
+import { useToast } from '../components/ToastProvider';
 import { num, toIncGst, round2 } from '../utils/taxCalc';
 import api, { extractErrorMessage, budgetOverrunOf, type BudgetOverrun } from '../config/api';
 import { patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optimistic';
@@ -155,7 +156,7 @@ interface PORow {
   updatedAt?: string;
   poNumber: string;
   vendorId: string;
-  vendor: { id: string; name: string; vendorCode: string; phone?: string; address?: string };
+  vendor: { id: string; name: string; vendorCode: string; vendorType?: string; phone?: string; address?: string };
   quotationId: string;
   quotation: QuotationSummary;
   mpr?: { id: string; mprNumber: string; technicalRequirements?: string | null } | null;
@@ -227,6 +228,9 @@ export default function PurchaseOrdersPage() {
   const [maxAmount, setMaxAmount] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  // POs sent and not yet confirmed. Kept here, not in the query cache: any refetch would replace the cache
+  // and make the PO vanish from the screen while it is still being saved.
+  const [savingPos, setSavingPos] = useState<{ id: string; vendorName: string; source: string; total: number; paymentType: string }[]>([]);
   const [error, setError] = useState('');
   const [selectedVendorId, setSelectedVendorId] = useState('');
   const [selectedQuotationId, setSelectedQuotationId] = useState('');
@@ -241,6 +245,13 @@ export default function PurchaseOrdersPage() {
   const [poNotes, setPoNotes] = useState('');
   const [referredBy, setReferredBy] = useState('');
   const [approvalAction, setApprovalAction] = useState<{ row: PORow; action: 'approve' | 'reject' } | null>(null);
+  // A decision closes its dialog at once; if the server refuses it the dialog comes back with the
+  // error and what was typed (unless another dialog was opened meanwhile: then a message is shown).
+  const approvalActionRef = useRef(approvalAction);
+  approvalActionRef.current = approvalAction;
+  const [dialogRestore, setDialogRestore] = useState<{ notes: string } | null>(null);
+  const { t: tc } = useTranslation();
+  const toast = useToast();
   // Set when an approval was refused for going over budget: the dialog then asks for a reason and an explicit yes.
   const [overBudget, setOverBudget] = useState<BudgetOverrun | null>(null);
   const [approvalPopup, setApprovalPopup] = useState<PORow | null>(null);
@@ -255,6 +266,13 @@ export default function PurchaseOrdersPage() {
   const [budgetHeadRow, setBudgetHeadRow] = useState<PORow | null>(null);
   const [newBudgetHeadId, setNewBudgetHeadId] = useState('');
   const [budgetHeadReason, setBudgetHeadReason] = useState('');
+  const [vendorRow, setVendorRow] = useState<PORow | null>(null);
+  const [newVendorId, setNewVendorId] = useState('');
+  const [vendorReason, setVendorReason] = useState('');
+  const [addingVendor, setAddingVendor] = useState(false);
+  const [newVendorName, setNewVendorName] = useState('');
+  const [newVendorPhone, setNewVendorPhone] = useState('');
+  const [vendorError, setVendorError] = useState('');
   const [postLedgerRow, setPostLedgerRow] = useState<PORow | null>(null);
   const [expandedPoId, setExpandedPoId] = useState<string | null>(null);
   const [contractOpen, setContractOpen] = useState(false);
@@ -378,19 +396,21 @@ export default function PurchaseOrdersPage() {
   });
 
   const review = useCreateReview();
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      if (isNonVendor) {
+  type CreatePoVars = { body: Record<string, unknown>; card: { vendorName: string; source: string; total: number; paymentType: string } };
+  // What is sent is worked out when the person confirms, so the request never reads the form later
+  // (the dialog closes at once and the form stays untouched until the server has answered).
+  function createPoVars(): CreatePoVars {
+    const vendorName = (vendorsData?.data ?? []).find((v: { id: string; name?: string }) => v.id === selectedVendorId)?.name ?? '';
+    if (isNonVendor) {
+      const mprNo = (approvedMprs ?? []).find((m) => m.id === selectedMprId)?.mprNumber ?? '';
+      return {
         // No quotation: PO is raised from the approved MPR at amount 0; prices are filled in via Edit.
-        const response = await api.post('/purchase-orders', {
-          vendorId: selectedVendorId,
-          mprId: selectedMprId,
-          paymentType: POPaymentType.AFTER_DELIVERY,
-          acknowledged,
-        });
-        return response.data;
-      }
-      const response = await api.post('/purchase-orders', {
+        body: { vendorId: selectedVendorId, mprId: selectedMprId, paymentType: POPaymentType.AFTER_DELIVERY, acknowledged },
+        card: { vendorName, source: mprNo, total: 0, paymentType: POPaymentType.AFTER_DELIVERY },
+      };
+    }
+    return {
+      body: {
         vendorId: selectedVendorId,
         quotationId: selectedQuotationId,
         paymentType,
@@ -404,19 +424,39 @@ export default function PurchaseOrdersPage() {
         deductions: deductions
           .filter((d) => d.amount && Number(d.amount) > 0 && d.reason.trim())
           .map((d) => ({ amount: Number(d.amount), reason: d.reason.trim() })),
-      });
-      return response.data;
+      },
+      card: { vendorName, source: selectedQuotation?.quotationNumber ?? '', total: netPayable, paymentType },
+    };
+  }
+
+  const createMutation = useMutation({
+    mutationFn: async ({ body }: CreatePoVars) => (await api.post('/purchase-orders', body)).data,
+    // The dialog closes and a "Saving…" card shows at once; the save runs behind it.
+    onMutate: ({ card }) => {
+      const pendingId = `pending-${Date.now()}`;
+      setSavingPos((cards) => [{ id: pendingId, ...card }, ...cards]);
+      setCreateOpen(false);
+      setError('');
+      return { pendingId };
     },
     onSuccess: () => {
       createSubmissionLocked.current = false;
-      queryClient.invalidateQueries({ queryKey: ['/pos'] });
       queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
-      setCreateOpen(false);
       resetForm();
     },
-    onError: (err: unknown) => {
+    // Refused: the dialog comes back with everything as it was, and the reason.
+    onError: (err: unknown, _vars, context) => {
       createSubmissionLocked.current = false;
+      if (context?.pendingId) setSavingPos((cards) => cards.filter((c) => c.id !== context.pendingId));
+      setCreateOpen(true);
       setError(extractErrorMessage(err));
+    },
+    // The card leaves only once the refreshed list is in, so the PO never disappears and reappears.
+    onSettled: (_data, _err, _vars, context) => {
+      const pendingId = context?.pendingId;
+      void queryClient.invalidateQueries({ queryKey: ['/pos'] }).then(() => {
+        if (pendingId) setSavingPos((cards) => cards.filter((c) => c.id !== pendingId));
+      });
     },
   });
 
@@ -433,7 +473,10 @@ export default function PurchaseOrdersPage() {
       const response = await api.post(`/purchase-orders/${poId}/approve`, { comments, acknowledged });
       return response.data;
     },
-    onMutate: async ({ poId }) => {
+    onMutate: async ({ poId, comments }) => {
+      // The dialog closes now; the request runs behind it.
+      const saved = approvalAction;
+      setApprovalAction(null);
       // Optimistic update — flip the approval step to APPROVED instantly.
       await queryClient.cancelQueries({ queryKey: ['/pos'] });
       const prevQueries = queryClient.getQueriesData<{ data: PORow[] }>({ queryKey: ['/pos'] });
@@ -453,23 +496,29 @@ export default function PurchaseOrdersPage() {
           ),
         };
       });
-      return { prevQueries };
+      return { prevQueries, saved, notes: comments ?? '' };
     },
     onError: (err: unknown, _vars, context) => {
       // Roll back on error.
       context?.prevQueries.forEach(([key, data]) => {
         queryClient.setQueryData(key, data);
       });
-      setOverBudget(budgetOverrunOf(err));
-      setError(extractErrorMessage(err));
+      if (context?.saved && approvalActionRef.current === null) {
+        // Back to the dialog, with the reason (over budget asks for a reason and a yes) and what was typed.
+        setOverBudget(budgetOverrunOf(err));
+        setError(extractErrorMessage(err));
+        setDialogRestore({ notes: context.notes });
+        setApprovalAction(context.saved);
+      } else {
+        toast.error(tc('optimistic.notDone', { error: extractErrorMessage(err) }));
+      }
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['/pos'] });
       queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
     },
     onSuccess: () => {
-      setApprovalAction(null);
-      setOverBudget(null);
+      if (approvalActionRef.current === null) setOverBudget(null);
     },
   });
 
@@ -478,7 +527,9 @@ export default function PurchaseOrdersPage() {
       const response = await api.post(`/purchase-orders/${poId}/reject`, { reason, acknowledged });
       return response.data;
     },
-    onMutate: async ({ poId }) => {
+    onMutate: async ({ poId, reason }) => {
+      const saved = approvalAction;
+      setApprovalAction(null);
       await queryClient.cancelQueries({ queryKey: ['/pos'] });
       const prevQueries = queryClient.getQueriesData<{ data: PORow[] }>({ queryKey: ['/pos'] });
       queryClient.setQueriesData<{ data: PORow[] }>({ queryKey: ['/pos'] }, (old) => {
@@ -497,20 +548,23 @@ export default function PurchaseOrdersPage() {
           ),
         };
       });
-      return { prevQueries };
+      return { prevQueries, saved, notes: reason };
     },
     onError: (err: unknown, _vars, context) => {
       context?.prevQueries.forEach(([key, data]) => {
         queryClient.setQueryData(key, data);
       });
-      setError(extractErrorMessage(err));
+      if (context?.saved && approvalActionRef.current === null) {
+        setError(extractErrorMessage(err));
+        setDialogRestore({ notes: context.notes });
+        setApprovalAction(context.saved);
+      } else {
+        toast.error(tc('optimistic.notDone', { error: extractErrorMessage(err) }));
+      }
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['/pos'] });
       queryClient.invalidateQueries({ queryKey: ['/dashboard'] });
-    },
-    onSuccess: () => {
-      setApprovalAction(null);
     },
   });
 
@@ -614,6 +668,32 @@ export default function PurchaseOrdersPage() {
     onError: (err: unknown) => setError(extractErrorMessage(err)),
   });
 
+  function closeVendorDialog() {
+    setVendorRow(null); setNewVendorId(''); setVendorReason(''); setAddingVendor(false);
+    setNewVendorName(''); setNewVendorPhone(''); setVendorError('');
+  }
+  const changeVendorMutation = useMutation({
+    mutationFn: async () => {
+      let vendorId = newVendorId;
+      if (addingVendor) {
+        const created = (await api.post('/vendors', {
+          name: newVendorName.trim(),
+          phone: newVendorPhone.trim() || undefined,
+          vendorType: vendorRow?.vendor?.vendorType ?? 'VENDOR',
+        })).data;
+        vendorId = created.id;
+        queryClient.invalidateQueries({ queryKey: ['/vendors'] });
+      }
+      return (await api.post(`/purchase-orders/${vendorRow!.id}/change-vendor`, { vendorId, reason: vendorReason.trim() || undefined })).data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/pos'] });
+      queryClient.invalidateQueries({ queryKey: ['/vendors'] });
+      closeVendorDialog();
+    },
+    onError: (err: unknown) => setVendorError(extractErrorMessage(err)),
+  });
+
   const rows: PORow[] = data?.data ?? [];
   const pagination = data?.pagination ?? { page: 1, pageSize: 20, total: 0, totalPages: 0 };
 
@@ -646,6 +726,20 @@ export default function PurchaseOrdersPage() {
 
   const netPayable = grandTotal - totalDeductions;
 
+  // Payroll's "Raise PO": opens the usual Create PO form with that person picked.
+  const [linkParams, setLinkParams] = useSearchParams();
+  const payrollPayee = linkParams.get('payrollPayee');
+  useEffect(() => {
+    if (!payrollPayee) return;
+    resetForm();
+    setSelectedVendorId(payrollPayee);
+    setCreateOpen(true);
+    const rest = new URLSearchParams(linkParams);
+    rest.delete('payrollPayee');
+    setLinkParams(rest, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payrollPayee]);
+
   function resetForm() {
     setSelectedVendorId('');
     setSelectedQuotationId('');
@@ -668,6 +762,12 @@ export default function PurchaseOrdersPage() {
     return !editLocked && !!user && !isUmbrellaContract(row) && LIVE_FOR_CLASSIFY.includes(row.status) && hasPermission(user.role, Permission.CREATE_PO, user.extraPermissions);
   }
   // Any live PO that is not already a contract / sub-PO / site-bill batch can become a contract.
+  // The vendor can change while nothing is booked under it (the server checks payments, invoices, receipts).
+  function canChangeVendor(row: PORow): boolean {
+    return !editLocked && !!user && !row.isContract && !row.contractPoId && !row.parentPoId && !row.isSiteBillBatch
+      && [POStatus.PENDING_APPROVAL, POStatus.REJECTED, POStatus.APPROVED].includes(row.status as POStatus)
+      && hasPermission(user.role, Permission.CREATE_PO, user.extraPermissions);
+  }
   function canConvertToContract(row: PORow): boolean {
     return !editLocked && !!user && !row.isContract && !row.contractPoId && !row.isSiteBillBatch && LIVE_FOR_CLASSIFY.includes(row.status) && hasPermission(user.role, Permission.CREATE_PO, user.extraPermissions);
   }
@@ -706,7 +806,7 @@ export default function PurchaseOrdersPage() {
       if (createSubmissionLocked.current) return;
       createSubmissionLocked.current = true;
       setError('');
-      createMutation.mutate();
+      createMutation.mutate(createPoVars());
     });
   }
 
@@ -787,11 +887,35 @@ export default function PurchaseOrdersPage() {
           )}
           <RefreshButton onClick={() => refetch()} />
           <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setContractOpen(true)}>{t('newContract')}</Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { resetForm(); setCreateOpen(true); }}>{t('createPo')}</Button>
+          <Button
+            variant="contained"
+            startIcon={createMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <AddIcon />}
+            disabled={createMutation.isPending}
+            onClick={() => { resetForm(); setCreateOpen(true); }}
+          >
+            {createMutation.isPending ? tc('optimistic.saving') : t('createPo')}
+          </Button>
         </Box>
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+
+      {/* POs just sent and not yet confirmed by the server */}
+      {tab !== 'contract' && savingPos.map((card) => (
+        <Card key={card.id} data-pending="true" aria-busy sx={{ mb: 1, p: 1.5, border: '1px dashed', borderColor: 'primary.main', display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <CircularProgress size={14} />
+            <Typography component="span" sx={{ fontWeight: 600 }}>{tc('optimistic.saving')}</Typography>
+            {card.vendorName && <Typography component="span" sx={{ fontSize: '0.9rem' }}>{card.vendorName}</Typography>}
+            {card.source && <Typography component="span" variant="caption" color="text.secondary">{card.source}</Typography>}
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+            <Chip size="small" label={enumLabel(POStatus.PENDING_APPROVAL)} />
+            <Chip size="small" variant="outlined" label={enumLabel(card.paymentType)} />
+            {card.total > 0 && <Typography component="span" sx={{ fontWeight: 700 }}>{formatCurrency(card.total)}</Typography>}
+          </Box>
+        </Card>
+      ))}
 
       {/* Rotate instruction — shown when user tapped Table View but is still in portrait */}
       {showRotateHint ? (
@@ -1172,7 +1296,14 @@ export default function PurchaseOrdersPage() {
                                   <Typography component="span" variant="caption" color="secondary.main" sx={{ display: 'block' }}>{t('partPoLine', { list: row.childPos.filter((c) => c.regenerationNumber === 0).map((c) => c.poNumber).join(', ') })}</Typography>
                                 )}
                               </DetailField>
-                              <DetailField label={t('vendor')}>{row.vendor?.vendorCode} - {row.vendor?.name ?? '—'}</DetailField>
+                              <DetailField label={t('vendor')}>
+                                {row.vendor?.vendorCode} - {row.vendor?.name ?? '—'}
+                                {canChangeVendor(row) && (
+                                  <Button size="small" sx={{ minWidth: 0, py: 0, px: 0.75 }} onClick={() => { setVendorRow(row); setNewVendorId(''); setVendorError(''); }}>
+                                    {t('changeVendor')}
+                                  </Button>
+                                )}
+                              </DetailField>
                               <DetailField label={t('quotationNo')}>{row.quotation?.quotationNumber ?? row.mpr?.mprNumber ?? row.contractPo?.poNumber ?? '—'}</DetailField>
                               <DetailField label={t('poDate')}>
                                 {row.quotation && new Date(row.date) < new Date(row.quotation.date) ? (
@@ -1733,11 +1864,14 @@ export default function PurchaseOrdersPage() {
         pending={approveMutation.isPending || rejectMutation.isPending}
         error={error}
         onClearError={() => setError('')}
-        onClose={() => { setApprovalAction(null); setOverBudget(null); }}
+        onClose={() => { setApprovalAction(null); setOverBudget(null); setDialogRestore(null); }}
         overBudget={overBudget}
+        restore={dialogRestore}
         signature={canSign && mySignature ? (mySignature.hasSignature ? 'will_sign' : 'none') : undefined}
         onConfirm={(payload) => {
           if (!approvalAction) return;
+          setDialogRestore(null);
+          setError('');
           if (approvalAction.action === 'approve') {
             approveMutation.mutate({ poId: approvalAction.row.id, comments: payload.comments, acknowledged: true });
           } else {
@@ -1888,6 +2022,40 @@ export default function PurchaseOrdersPage() {
             onClick={() => changeBudgetHeadMutation.mutate()}
           >
             {changeBudgetHeadMutation.isPending ? <CircularProgress size={20} /> : t('changeBudgetBtn')}
+          </Button>
+        </DialogActions>
+      </ResponsiveDialog>
+
+      {/* Change vendor: pick another vendor or add a new one */}
+      <ResponsiveDialog open={vendorRow !== null} onClose={closeVendorDialog} maxWidth="sm" fullWidth>
+        <DialogTitle>{t('changeVendorTitle', { n: vendorRow?.poNumber })}</DialogTitle>
+        <DialogContent>
+          {vendorError && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setVendorError('')}>{vendorError}</Alert>}
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
+            <Alert severity="info">{t('changeVendorInfo', { name: vendorRow?.vendor?.name ?? '—' })}</Alert>
+            {addingVendor ? (
+              <>
+                <TextField label={t('newVendorName')} value={newVendorName} onChange={(e) => setNewVendorName(e.target.value)} fullWidth size="small" required autoFocus />
+                <TextField label={t('newVendorPhone')} value={newVendorPhone} onChange={(e) => setNewVendorPhone(e.target.value)} fullWidth size="small" />
+                <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setAddingVendor(false)}>{t('pickExistingVendor')}</Button>
+              </>
+            ) : (
+              <>
+                <VendorAutocomplete value={newVendorId} onChange={(id) => setNewVendorId(id)} label={t('newVendor')} required />
+                <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setAddingVendor(true)}>{t('addNewVendor')}</Button>
+              </>
+            )}
+            <TextField label={t('reasonOptional')} value={vendorReason} onChange={(e) => setVendorReason(e.target.value)} fullWidth size="small" multiline minRows={2} maxRows={4} />
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeVendorDialog}>{t('cancel')}</Button>
+          <Button
+            variant="contained"
+            disabled={(addingVendor ? !newVendorName.trim() : !newVendorId || newVendorId === vendorRow?.vendorId) || changeVendorMutation.isPending}
+            onClick={() => { setVendorError(''); changeVendorMutation.mutate(); }}
+          >
+            {changeVendorMutation.isPending ? <CircularProgress size={20} /> : t('changeVendorBtn')}
           </Button>
         </DialogActions>
       </ResponsiveDialog>

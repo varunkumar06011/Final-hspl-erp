@@ -230,7 +230,7 @@ router.get('/:id/thumb', async (req: AuthenticatedRequest, res: Response, next: 
       .resize({ width: 320, height: 320, fit: 'cover' })
       .jpeg({ quality: 70 })
       .toBuffer();
-    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' }).send(buffer);
+    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-cache' }).send(buffer);
   } catch (error) {
     next(error);
   }

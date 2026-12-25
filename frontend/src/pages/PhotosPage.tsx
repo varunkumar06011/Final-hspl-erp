@@ -17,17 +17,16 @@ import {
   DialogContent,
   DialogActions,
   Chip,
+  IconButton,
   Alert,
   CircularProgress,
   InputAdornment,
-  IconButton,
 } from '@mui/material';
 import ResponsiveDialog from '../components/ResponsiveDialog';
-import { RemoteMediaViewer } from '../components/MediaViewer';
+import { useFileViewer } from '../components/FileViewerDialog';
 import {
   Add as AddIcon,
   Search as SearchIcon,
-  Close as CloseIcon,
   Edit as EditIcon,
   PhotoLibrary as PhotosIcon,
 } from '@mui/icons-material';
@@ -63,7 +62,18 @@ export default function PhotosPage() {
   const [sent, setSent] = useState(0);
   const [editing, setEditing] = useState<{ id: string; caption: string; workDate: string; was: string } | null>(null);
   const [editError, setEditError] = useState('');
-  const [previewPhoto, setPreviewPhoto] = useState<Record<string, unknown> | null>(null);
+  const { openGallery, viewer } = useFileViewer();
+  function viewPhoto(row: Record<string, unknown>) {
+    openGallery(
+      rows.map((r: Record<string, unknown>) => ({
+        path: `/photos/${r.id as string}/file`,
+        fileName: `${String(r.caption ?? 'photo')}.jpg`,
+        title: String(r.caption ?? t('sitePhoto')),
+        subtitle: [r.tag ? enumLabel(r.tag) : '', r.zone ? String(r.zone) : '', formatDate(r.takenAt)].filter(Boolean).join(' · '),
+      })),
+      `/photos/${row.id as string}/file`
+    );
+  }
   const queryClient = useQueryClient();
 
   const { data, isLoading, refetch } = useQuery({
@@ -182,7 +192,7 @@ export default function PhotosPage() {
                   <TableRow key={row.id as string} hover {...pendingProps(row)}>
                     <TableCell data-label={t('image')}>
                       <Box
-                        onClick={() => setPreviewPhoto(row)}
+                        onClick={() => viewPhoto(row)}
                         sx={{ cursor: 'pointer', '&:hover': { opacity: 0.8 }, borderRadius: 1, overflow: 'hidden', display: 'inline-block' }}
                       >
                         <SecureImage route="photos" id={row.id as string} alt={String(row.caption ?? '')} sx={{ width: 60, height: 60 }} />
@@ -344,39 +354,7 @@ export default function PhotosPage() {
         </DialogActions>
       </ResponsiveDialog>
 
-      {/* Image preview dialog — click thumbnail to view full image */}
-      <ResponsiveDialog hideCloseButton
-        open={!!previewPhoto}
-        onClose={() => setPreviewPhoto(null)}
-        maxWidth="lg"
-        fullWidth
-        PaperProps={{ sx: { bgcolor: 'background.paper' } }}
-      >
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 1 }}>
-          <Typography variant="h6" component="span" fontWeight={600}>
-            {previewPhoto ? String(previewPhoto.caption ?? t('sitePhoto')) : ''}
-          </Typography>
-          <IconButton onClick={() => setPreviewPhoto(null)} size="small">
-            <CloseIcon />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent dividers sx={{ p: 0, textAlign: 'center', bgcolor: 'common.black' }}>
-          {previewPhoto && (
-            <Box sx={{ p: 1, bgcolor: 'background.paper', textAlign: 'left' }}>
-              <RemoteMediaViewer route="photos" id={previewPhoto.id as string} fileName={`${String(previewPhoto.caption ?? 'photo')}.jpg`} maxHeight="65vh" />
-            </Box>
-          )}
-        </DialogContent>
-        {previewPhoto && (
-          <DialogActions sx={{ flexWrap: 'wrap', gap: 1, p: 2, justifyContent: 'flex-start' }}>
-            <Chip label={String(previewPhoto.tag ?? '')} size="small" color={STATUS_COLORS[String(previewPhoto.tag)] ?? 'default'} />
-            {previewPhoto.zone ? <Chip label={String(previewPhoto.zone)} size="small" variant="outlined" /> : null}
-            <Typography variant="body2" color="text.secondary" sx={{ ml: 'auto' }}>
-              {formatDate(previewPhoto.takenAt)}
-            </Typography>
-          </DialogActions>
-        )}
-      </ResponsiveDialog>
+      {viewer}
     </Box>
   );
 }
