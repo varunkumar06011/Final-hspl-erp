@@ -11,8 +11,8 @@ const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
  *  - ANONYMOUS: no valid token, counted by address (login guessing, scanners).
  */
 export const READ_LIMIT = 20000;
-export const WRITE_LIMIT = 1500;
-export const ANONYMOUS_LIMIT = 500;
+export const WRITE_LIMIT = 3000;
+export const ANONYMOUS_LIMIT = 3000;
 
 export interface RateIdentity {
   key: string;

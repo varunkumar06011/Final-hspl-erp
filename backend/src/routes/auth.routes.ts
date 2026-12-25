@@ -10,10 +10,13 @@ import { verifyToken, register, createUser, updateUser, listUsers, getMe, getNex
 const router = Router();
 
 // Stricter rate limit on authentication endpoints to prevent brute-force
-// OTP/PIN guessing. 10 attempts per 15 minutes per IP.
+// OTP/PIN guessing. Only FAILED attempts count (successful logins are free), 100 per 15 minutes per IP.
+// The old 10-per-IP cap counted every login, so an office/site sharing one WiFi address locked itself out.
+// Per-phone PIN lockout (auth.controller pinAttempts) still stops guessing against one account.
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 100,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many authentication attempts. Please try again later.' },
