@@ -56,7 +56,7 @@ export const APP_MODULES: readonly AppModule[] = [
   { key: 'work', label: 'Work', section: 'General', path: '/work', permission: Permission.MANAGE_WORK_TASKS, grants: [Permission.MANAGE_WORK_TASKS], apiPrefixes: ['/work-tasks'] },
   { key: 'workCalendar', label: 'Work Calendar', section: 'General', path: '/work-calendar', permission: Permission.MANAGE_WORK_TASKS, grants: [Permission.MANAGE_WORK_TASKS], apiPrefixes: ['/work-tasks'] },
   // Road to opening: the plan, and where the supervisor enters today's work against it.
-  { key: 'sitePlan', label: 'Site Plan', section: 'General', path: '/site-plan', permission: Permission.LOG_SITE_WORK, grants: [Permission.LOG_SITE_WORK], apiPrefixes: ['/site-plan'] },
+  { key: 'sitePlan', label: 'Site Plan', section: 'General', path: '/site-plan', permission: Permission.LOG_SITE_WORK, defaultFor: (role) => isAdminRole(role) || role === UserRole.PROJECT_HEAD || role === UserRole.HEAD_OF_CONSTRUCTION, grants: [Permission.LOG_SITE_WORK], apiPrefixes: ['/site-plan'] },
   { key: 'todaysWork', label: "Today's Work", section: 'General', path: '/todays-work', permission: Permission.LOG_SITE_WORK, grants: [Permission.LOG_SITE_WORK], apiPrefixes: ['/site-work'] },
   // ── Procurement ──
   // One page for the whole MPR → quotation → PO → delivery → invoice → payment chain.

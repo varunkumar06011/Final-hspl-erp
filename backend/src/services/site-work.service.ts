@@ -62,7 +62,7 @@ const samePlanState = (x: PlanState, y: PlanState) =>
 const asJson = (v: unknown) => v as Prisma.InputJsonValue;
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000Z`);
 
-async function loadForReport(projectId: string) {
+export async function loadForReport(projectId: string) {
   const { activities, links } = await requirePlan(projectId);
   const items = activities.map(toItem);
   const wl: WorkLink[] = links.map((l) => ({ predKey: l.predKey, succKey: l.succKey, type: l.type }));
@@ -90,7 +90,7 @@ interface ApplyArgs {
 }
 
 /** Changes the plan item, its SITE_WORK task for that date, the history and the report line, in one transaction. */
-async function applyToActivity(a: ApplyArgs): Promise<void> {
+export async function applyToActivity(a: ApplyArgs): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const act = await tx.sitePlanActivity.findUnique({ where: { projectId_key: { projectId: a.projectId, key: a.key } } });
     if (!act || act.isRecord) return fail(404, 'That item is not in the plan.', 'NOT_FOUND');

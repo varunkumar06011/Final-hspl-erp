@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Box, Button, Chip, Paper, Stack, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Permission, UserRole, hasPermission } from '@hospital-erp/shared';
+import { isPlanHead } from '@hospital-erp/shared';
 import api from '../../config/api';
 import { useAuthStore } from '../../stores/authStore';
 
@@ -66,6 +66,6 @@ export default function SitePlanWarnings({ onOpen, compact }: { onOpen: (key: st
 export function MyWorkSiteWarnings() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
-  if (!user || !hasPermission(user.role as UserRole, Permission.LOG_SITE_WORK, user.extraPermissions)) return null;
+  if (!user || !isPlanHead(user.role, user.extraPermissions)) return null;
   return <SitePlanWarnings compact onOpen={(key) => navigate(`/site-plan?item=${encodeURIComponent(key)}`)} />;
 }

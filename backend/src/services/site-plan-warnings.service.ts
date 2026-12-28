@@ -10,15 +10,15 @@ import { logger } from '../utils/logger';
 import { notifyUsers } from './push.service';
 import { loadPlan, logEvent, recalculate } from './site-plan.service';
 
-const SUPERVISOR_ROLES: string[] = [UserRole.SUPERVISOR, UserRole.SITE_SUPERVISOR];
 const HEAD_ROLES: string[] = [UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION, UserRole.ADMIN, UserRole.ADMIN_2];
 
-/** Who hears about a warning: supervisors and heads for site items, heads only for the rest. */
-export async function recipientsFor(audience: 'SITE' | 'HEADS'): Promise<string[]> {
+/**
+ * Who hears about a warning: heads and admins, for site items and office items alike. Supervisors only upload photos and
+ * are not shown the plan, so they get no plan warnings (the audience argument is kept for the callers).
+ */
+export async function recipientsFor(_audience: 'SITE' | 'HEADS'): Promise<string[]> {
   const users = await prisma.user.findMany({ where: { isActive: true }, select: { id: true, role: true } });
-  return users
-    .filter((u) => HEAD_ROLES.includes(u.role) || isAdminRole(u.role) || (audience === 'SITE' && SUPERVISOR_ROLES.includes(u.role)))
-    .map((u) => u.id);
+  return users.filter((u) => HEAD_ROLES.includes(u.role) || isAdminRole(u.role)).map((u) => u.id);
 }
 
 async function tell(projectId: string, audience: 'SITE' | 'HEADS', title: string, body: string, entityId: string, kind: string, url = '/site-plan'): Promise<void> {
@@ -179,7 +179,8 @@ export async function sendDailySummary(projectId: string, now: Date = new Date()
 
 /** What the signed-in person should see: the open warnings for their audience, red first. */
 export async function listWarnings(projectId: string, role: string, extra?: readonly string[] | null) {
-  const head = HEAD_ROLES.includes(role) || isAdminRole(role) || !!extra?.includes('*') || role === UserRole.ACCOUNTS_HEAD;
+  const head = HEAD_ROLES.includes(role) || isAdminRole(role) || !!extra?.includes('*');
+  if (!head) return [];
   const rows = await prisma.sitePlanWarning.findMany({
     where: { projectId, status: 'OPEN', ...(head ? {} : { audience: 'SITE' }) },
     orderBy: [{ level: 'desc' }, { firstSeenAt: 'asc' }], // RED sorts after AMBER, so descending puts red first

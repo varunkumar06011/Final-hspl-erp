@@ -145,7 +145,9 @@
     "connections": "Connections",
     "floors": "Floors",
     "equipment": "Equipment",
-    "monitor": "Monitor"
+    "monitor": "Monitor",
+    "lookahead": "Look-ahead",
+    "photos": "Photos"
   },
   "why": {
     "title": "Why can't this start?",
@@ -323,5 +325,106 @@
     "saved": "Saved.",
     "comments": "Comments",
     "files": "Files and documents"
+  },
+  "lookAhead": {
+    "window": {
+      "14": "2 weeks",
+      "42": "6 weeks",
+      "84": "12 weeks"
+    },
+    "kpi": {
+      "float": "Opening float",
+      "late": "Opening late",
+      "done": "Items done",
+      "photos": "Photos waiting",
+      "book": "Book now",
+      "orders": "Orders overdue",
+      "days": "{{days}} working days"
+    },
+    "machines": {
+      "title": "Machines and crews to book",
+      "empty": "Nothing to book in this window.",
+      "needFrom": "Needed from {{date}}",
+      "bookBy": "book by {{date}}",
+      "lead": "{{count}} days ahead",
+      "state": {
+        "IN_USE": "In use",
+        "OVERDUE": "Overdue by {{count}} days",
+        "BOOK_NOW": "Book now ({{count}} days left)",
+        "UPCOMING": "Book in {{count}} days"
+      },
+      "resources": {
+        "EXCAVATOR": "JCB / excavator",
+        "PILING_SHORING": "Piling / shoring crew",
+        "TOWER_CRANE": "Tower crane / hoist",
+        "CONCRETE_PUMP": "Concrete pump and RMC",
+        "SHUTTERING_SETS": "Shuttering sets and scaffolding",
+        "BLOCK_HOIST": "Block hoist and masons",
+        "PLASTER_MACHINE": "Plastering machine and gang",
+        "SCISSOR_LIFT": "Scissor lift"
+      }
+    },
+    "orders": {
+      "title": "Orders and approvals to place",
+      "empty": "Nothing to order in this window.",
+      "LONG_LEAD": "Order",
+      "APPROVAL": "Apply",
+      "actBy": "by {{date}}",
+      "overdue": "Overdue",
+      "leadWeeks": "{{count}} weeks lead time",
+      "leadDays": "{{count}} days lead time",
+      "for": "for {{name}}"
+    },
+    "starting": {
+      "title": "Starting soon",
+      "empty": "Nothing starts in this window.",
+      "more": "+{{count}} more",
+      "critical": "Critical"
+    },
+    "leads": {
+      "title": "Booking lead times",
+      "note": "Typical days to book ahead. Change them to match your suppliers; a supplier's written quote always wins.",
+      "days": "Days",
+      "save": "Save",
+      "reset": "Reset",
+      "changed": "changed",
+      "saved": "Saved."
+    },
+    "noPlan": "Import the plan first."
+  },
+  "photoReview": {
+    "title": "Photo checks",
+    "waiting": "Needs a decision",
+    "applied": "AI-assessed",
+    "all": "All",
+    "empty": "No photos here.",
+    "reasons": {
+      "unclear_photo": "Photo not clear enough",
+      "no_task": "No matching task on this floor",
+      "which_task": "Which task is this?",
+      "big_jump": "Big jump: please check",
+      "out_of_order": "Work before it is not finished",
+      "ai_failed": "The AI could not read it",
+      "undone": "Undone"
+    },
+    "aiPercent": "AI reads {{percent}}%",
+    "signoff": "Needs a sign-off or test record before it can be done.",
+    "item": "Plan item",
+    "percent": "Percent done",
+    "apply": "Apply",
+    "reject": "Reject",
+    "reread": "Read again",
+    "undo": "Undo",
+    "appliedLine": "AI-assessed: {{name}} is now {{percent}}%",
+    "noChange": "No change",
+    "rejected": "Rejected",
+    "rejectedBy": "Rejected",
+    "received": "Checking...",
+    "note": "Note",
+    "by": "by {{name}}",
+    "was": "was {{percent}}%",
+    "none": "Choose an item",
+    "failed": "Could not do that.",
+    "done": "Done."
   }
 }

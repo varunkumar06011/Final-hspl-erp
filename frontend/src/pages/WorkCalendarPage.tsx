@@ -28,7 +28,7 @@ import {
   Alarm as DeadlineIcon,
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { WorkTaskType, WorkTaskStatus, WorkTaskPriority, Permission, UserRole, hasPermission } from '@hospital-erp/shared';
+import { WorkTaskType, WorkTaskStatus, WorkTaskPriority, isPlanHead } from '@hospital-erp/shared';
 import { enumToOptions, STATUS_COLORS } from '../utils/enumOptions';
 import { dateLocale } from '../i18n';
 import api, { extractErrorMessage } from '../config/api';
@@ -155,6 +155,7 @@ export default function WorkCalendarPage() {
   const { data: planData } = useQuery({
     queryKey: ['/site-work/calendar', rangeKey],
     retry: false,
+    enabled: (() => { const u = useAuthStore.getState().user; return !!u && isPlanHead(u.role, u.extraPermissions); })(),
     queryFn: async () => (await api.get('/site-work/calendar', { params: { startDate: toISODate(gridStart), endDate: toISODate(gridEnd) } })).data.data as { key: string; code: string | null; name: string; start: string; finish: string; critical: boolean }[],
   });
   const planByDate = useMemo(() => {
@@ -171,7 +172,8 @@ export default function WorkCalendarPage() {
     return map;
   }, [planData]);
   const authUser = useAuthStore((s) => s.user);
-  const canLogSiteWork = !!authUser && hasPermission(authUser.role as UserRole, Permission.LOG_SITE_WORK, authUser.extraPermissions);
+  // The plan is for heads and admins; supervisors upload photos on their own page.
+  const canLogSiteWork = !!authUser && isPlanHead(authUser.role, authUser.extraPermissions);
 
   // Group tasks by date key for O(1) cell lookups.
   const tasksByDate = useMemo(() => {

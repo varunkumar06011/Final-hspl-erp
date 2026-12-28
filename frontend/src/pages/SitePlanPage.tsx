@@ -29,6 +29,8 @@ import { useAuthStore } from '../stores/authStore';
 import { useToast } from '../components/ToastProvider';
 import { apiError, fmtPlanDate, STATUS_COLOR, type PlanItem } from '../utils/sitePlan';
 import SitePlanWarnings from '../components/siteplan/SitePlanWarnings';
+import LookAheadView from '../components/siteplan/LookAheadView';
+import PhotoReviewView from '../components/siteplan/PhotoReviewView';
 import ChecksView, { CheckCard, type PlanCheck } from '../components/siteplan/ChecksView';
 import OfficeView from '../components/siteplan/OfficeView';
 import ConnectionsView from '../components/siteplan/ConnectionsView';
@@ -58,7 +60,7 @@ export default function SitePlanPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const isAdmin = !!user && canAdminSitePlan(user.role, user.extraPermissions);
-  const [view, setView] = useState<'plan' | 'checks' | 'office' | 'equipment' | 'connections' | 'floors' | 'monitor'>('plan');
+  const [view, setView] = useState<'lookahead' | 'photos' | 'plan' | 'checks' | 'office' | 'equipment' | 'connections' | 'floors' | 'monitor'>('lookahead');
   const [ask, setAsk] = useState<{ open: boolean; q?: string }>({ open: false });
   const [tab, setTab] = useState<PlanTab>('today');
   const [floor, setFloor] = useState('');
@@ -147,11 +149,13 @@ export default function SitePlanPage() {
       <SitePlanWarnings onOpen={setOpenKey} />
 
       <ToggleButtonGroup exclusive size="small" value={view} onChange={(_e, v) => v && setView(v)} sx={{ mb: 1.5, display: 'flex', flexWrap: 'wrap' }}>
-        {(['plan', 'checks', 'office', 'equipment', 'connections', 'floors', ...(user && isPlanHead(user.role, user.extraPermissions) ? (['monitor'] as const) : [])] as const).map((v) => (
+        {(['lookahead', 'photos', 'plan', 'checks', 'office', 'equipment', 'connections', 'floors', ...(user && isPlanHead(user.role, user.extraPermissions) ? (['monitor'] as const) : [])] as const).map((v) => (
           <ToggleButton key={v} value={v} sx={{ flex: '1 1 auto', textTransform: 'none' }}>{t(`views.${v}`)}</ToggleButton>
         ))}
       </ToggleButtonGroup>
 
+      {view === 'lookahead' && <LookAheadView isAdmin={isAdmin} onOpen={setOpenKey} onPhotos={() => setView('photos')} />}
+      {view === 'photos' && <PhotoReviewView />}
       {view === 'checks' && <ChecksView canUndo={!!user && isPlanHead(user.role, user.extraPermissions)} />}
       {view === 'office' && <OfficeView canEdit={!!user && isPlanHead(user.role, user.extraPermissions)} />}
       {view === 'equipment' && <EquipmentView canEdit={!!user && isPlanHead(user.role, user.extraPermissions)} onAsk={(q) => setAsk({ open: true, q })} />}

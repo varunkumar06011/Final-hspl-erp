@@ -45,6 +45,7 @@ import {
   Permission,
   UserRole,
   hasPermission,
+  isPlanHead,
 } from '@hospital-erp/shared';
 import { enumToOptions, formatDate, STATUS_COLORS } from '../utils/enumOptions';
 import api, { extractErrorMessage } from '../config/api';
@@ -147,7 +148,8 @@ export default function WorkListPage() {
 
   const canCreateQuotation = !!user && hasPermission(user.role as UserRole, Permission.CREATE_QUOTATION, user.extraPermissions);
   const canManageWork = !!user && hasPermission(user.role as UserRole, Permission.MANAGE_WORK_TASKS, user.extraPermissions);
-  const canLogSiteWork = !!user && hasPermission(user.role as UserRole, Permission.LOG_SITE_WORK, user.extraPermissions);
+  // Typing today's work against the plan is for heads and admins; supervisors upload photos on their own page.
+  const canLogSiteWork = !!user && isPlanHead(user.role, user.extraPermissions);
 
   // Read NL query filters from URL on mount
   useUrlFilters({ search: (v) => { setSearch(v); setPage(0); }, status: (v) => { setStatusFilter(v); setPage(0); }, priority: (v) => { setPriorityFilter(v); setPage(0); }, type: (v) => { setTypeFilter(v); setPage(0); } });

@@ -67,13 +67,13 @@ describe('refreshWarnings', () => {
     expect(push.mock.calls.length).toBe(pushedAfterFirst);
   });
 
-  it('a new red warning is pushed once (to the site audience: supervisor and head, not the accountant)', async () => {
+  it('a new red warning is pushed once (to heads and admins only: supervisors are not shown the plan, and the accountant is not told)', async () => {
     await refreshWarnings('p', { now: MORNING });
     const red = S.warnings.find((w) => w.dedupeKey === 'NOT_FINISHED:POUR')!;
     expect(red).toMatchObject({ level: 'RED', pushedRed: true, audience: 'SITE' });
     expect(push).toHaveBeenCalledTimes(1);
     const ids = (push.mock.calls[0] as any[])[0] as string[];
-    expect(ids.sort()).toEqual(['head', 'sup']);
+    expect(ids.sort()).toEqual(['head']);
     // amber ones are not pushed
     expect(S.warnings.find((w) => w.dedupeKey === 'NOT_FINISHED:SHT')).toMatchObject({ level: 'AMBER', pushedRed: false });
   });

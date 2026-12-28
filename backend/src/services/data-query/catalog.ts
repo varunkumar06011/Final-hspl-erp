@@ -53,6 +53,7 @@ export const DATA_EXCLUDED: Record<string, string> = {
   SitePlanWarning: 'plan warnings are shown on the plan screen and in My Work',
   SitePlanReport: 'daily work reports have their own screen',
   SitePlanReportLine: 'daily work reports have their own screen',
+  SitePlanPhotoReport: 'site photo reports are reviewed on the plan screen',
 };
 
 /** Shared (not per-project) tables everyone may read. */

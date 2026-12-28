@@ -1,11 +1,14 @@
-// /api/site-work: the supervisor's daily entry against the plan. LOG_SITE_WORK for everything;
-// changing which item a line was matched to is for heads only. Writes are idempotent (a retried submit applies once).
+// /api/site-work: photos are the supervisor's only entry (LOG_SITE_WORK: upload photos, see that they were received).
+// The plan, the typed entry and its answers are for heads and admins only: a supervisor sees no task and sets no status.
+// Writes are idempotent (a retried submit applies once).
 import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { Permission, WORK_ACTIONS, todayIST } from '@hospital-erp/shared';
+import multer from 'multer';
+import { Permission, WORK_ACTIONS, isPlanHead, todayIST } from '@hospital-erp/shared';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
 import { idempotent } from '../middleware/idempotency';
+import { listPhotoReports, submitPhotos } from '../services/site-photo.service';
 import {
   answerLine,
   calendarPlanItems,
@@ -24,12 +27,35 @@ const router = Router();
 router.use(authMiddleware);
 router.use(rbacMiddleware(Permission.LOG_SITE_WORK));
 
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024, files: 6 } });
+
 type Handler = (req: AuthenticatedRequest, res: Response) => Promise<void>;
 const wrap = (fn: Handler) => (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   fn(req, res).catch(next);
 };
 const actor = (req: AuthenticatedRequest): Actor => ({ id: req.user!.id, role: req.user!.role, extraPermissions: req.user!.extraPermissions });
 const action = z.enum(WORK_ACTIONS as unknown as [string, ...string[]]);
+
+// ── Photos: the supervisor's only entry ──
+router.post('/photos', upload.array('photos', 6), wrap(async (req, res) => {
+  const body = z
+    .object({ floor: z.string(), workType: z.string(), area: z.string().max(120).optional(), note: z.string().max(300).optional(), reportDate: z.string().optional() })
+    .parse(req.body);
+  const files = ((req.files as Express.Multer.File[] | undefined) ?? []).map((f) => ({ buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname }));
+  res.status(201).json({ data: await submitPhotos(requireProjectId(req), actor(req), body, files) });
+}));
+router.get('/photos', wrap(async (req, res) => {
+  res.json({ data: await listPhotoReports(requireProjectId(req), actor(req)) });
+}));
+
+// Everything below shows or changes plan items: heads and admins only.
+router.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (!req.user || !isPlanHead(req.user.role, req.user.extraPermissions)) {
+    res.status(403).json({ error: 'Supervisors upload photos. The plan is for heads and admins.' });
+    return;
+  }
+  next();
+});
 
 router.get('/today', wrap(async (req, res) => {
   res.json({ data: await plannedToday(requireProjectId(req), actor(req)) });

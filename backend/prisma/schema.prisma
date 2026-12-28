@@ -227,24 +227,24 @@ model Vendor {
 // Vendor's own bankName / accountHolderName / bankAccountNumber / ifscCode columns (existing
 // readers keep working). Each material purchase request records which account it is paid to.
 model VendorBankAccount {
-  id                String    @id @default(uuid()) @db.Uuid
-  vendorId          String    @db.Uuid
-  bankName          String?
-  accountHolderName String?
-  accountNumber     String
-  ifscCode          String
-  isPrimary         Boolean   @default(false)
-  branchName        String?
-  accountType       String? // VendorBankAccountType enum: SAVINGS | CURRENT | OTHER
+  id                 String    @id @default(uuid()) @db.Uuid
+  vendorId           String    @db.Uuid
+  bankName           String?
+  accountHolderName  String?
+  accountNumber      String
+  ifscCode           String
+  isPrimary          Boolean   @default(false)
+  branchName         String?
+  accountType        String? // VendorBankAccountType enum: SAVINGS | CURRENT | OTHER
   // BankVerificationStatus: PENDING | VERIFIED | REJECTED. Only VERIFIED accounts can be paid to.
-  verificationStatus String   @default("VERIFIED")
-  verifiedById      String?   @db.Uuid
-  verifiedAt        DateTime?
-  createdById       String?   @db.Uuid
-  updatedById       String?   @db.Uuid
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-  deletedAt         DateTime? // removed accounts stay for the records that were paid to them
+  verificationStatus String    @default("VERIFIED")
+  verifiedById       String?   @db.Uuid
+  verifiedAt         DateTime?
+  createdById        String?   @db.Uuid
+  updatedById        String?   @db.Uuid
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime? // removed accounts stay for the records that were paid to them
 
   vendor          Vendor                    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   mprPaidTo       MaterialPurchaseRequest[] @relation("MprPayeeAccount")
@@ -319,21 +319,21 @@ model Quotation {
 }
 
 model QuotationItem {
-  id            String   @id @default(uuid()) @db.Uuid
-  quotationId   String   @db.Uuid
-  materialName  String
+  id                    String   @id @default(uuid()) @db.Uuid
+  quotationId           String   @db.Uuid
+  materialName          String
   // Item catalog link + chosen specification (same item + spec = same line across the chain).
-  itemId        String?  @db.Uuid
-  specification String?
+  itemId                String?  @db.Uuid
+  specification         String?
   // Wording a finalized document was approved with, kept when the item is renamed later.
   recordedName          String?
   recordedSpecification String?
-  quantity      Decimal  @db.Decimal(10, 2)
-  unit          String?
-  unitPrice     Decimal  @db.Decimal(15, 2)
-  amount        Decimal  @db.Decimal(15, 2)
-  gstRate       Decimal  @default(0) @db.Decimal(5, 2)
-  createdAt     DateTime @default(now())
+  quantity              Decimal  @db.Decimal(10, 2)
+  unit                  String?
+  unitPrice             Decimal  @db.Decimal(15, 2)
+  amount                Decimal  @db.Decimal(15, 2)
+  gstRate               Decimal  @default(0) @db.Decimal(5, 2)
+  createdAt             DateTime @default(now())
 
   quotation Quotation    @relation(fields: [quotationId], references: [id], onDelete: Cascade)
   item      CatalogItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
@@ -441,20 +441,20 @@ model PurchaseOrder {
 }
 
 model POItem {
-  id            String   @id @default(uuid()) @db.Uuid
-  poId          String   @db.Uuid
-  materialName  String
-  itemId        String?  @db.Uuid
-  specification String?
+  id                    String   @id @default(uuid()) @db.Uuid
+  poId                  String   @db.Uuid
+  materialName          String
+  itemId                String?  @db.Uuid
+  specification         String?
   // Wording a finalized document was approved with, kept when the item is renamed later.
   recordedName          String?
   recordedSpecification String?
-  quantity      Decimal  @db.Decimal(10, 2)
-  unit          String?
-  unitPrice     Decimal  @db.Decimal(15, 2)
-  amount        Decimal  @db.Decimal(15, 2)
-  gstRate       Decimal  @default(0) @db.Decimal(5, 2)
-  createdAt     DateTime @default(now())
+  quantity              Decimal  @db.Decimal(10, 2)
+  unit                  String?
+  unitPrice             Decimal  @db.Decimal(15, 2)
+  amount                Decimal  @db.Decimal(15, 2)
+  gstRate               Decimal  @default(0) @db.Decimal(5, 2)
+  createdAt             DateTime @default(now())
 
   purchaseOrder     PurchaseOrder      @relation(fields: [poId], references: [id], onDelete: Cascade)
   item              CatalogItem?       @relation(fields: [itemId], references: [id], onDelete: SetNull)
@@ -567,20 +567,20 @@ model PaymentRequest {
   updatedAt     DateTime  @updatedAt
   deletedAt     DateTime?
 
-  project            Project           @relation(fields: [projectId], references: [id])
-  invoice            VendorInvoice?    @relation(fields: [invoiceId], references: [id])
-  purchaseOrder      PurchaseOrder?    @relation(fields: [poId], references: [id])
-  vendor             Vendor?           @relation(fields: [vendorId], references: [id])
-  budgetHead         BudgetHead?       @relation(fields: [budgetHeadId], references: [id])
+  project             Project             @relation(fields: [projectId], references: [id])
+  invoice             VendorInvoice?      @relation(fields: [invoiceId], references: [id])
+  purchaseOrder       PurchaseOrder?      @relation(fields: [poId], references: [id])
+  vendor              Vendor?             @relation(fields: [vendorId], references: [id])
+  budgetHead          BudgetHead?         @relation(fields: [budgetHeadId], references: [id])
   // The vendor account confirmed for a bank transfer, and its details as confirmed.
-  vendorBankAccountId String?            @db.Uuid
+  vendorBankAccountId String?             @db.Uuid
   payeeSnapshot       Json?
-  vendorBankAccount   VendorBankAccount? @relation(fields: [vendorBankAccountId], references: [id], onDelete: SetNull)
-  createdByUser      User              @relation("PaymentRequestCreatedBy", fields: [createdBy], references: [id])
-  payments           Payment[]
-  allocations        PaymentAllocation[]
-  approvalWorkflowId String?           @unique @db.Uuid
-  approvalWorkflow   ApprovalWorkflow? @relation(fields: [approvalWorkflowId], references: [id])
+  vendorBankAccount   VendorBankAccount?  @relation(fields: [vendorBankAccountId], references: [id], onDelete: SetNull)
+  createdByUser       User                @relation("PaymentRequestCreatedBy", fields: [createdBy], references: [id])
+  payments            Payment[]
+  allocations         PaymentAllocation[]
+  approvalWorkflowId  String?             @unique @db.Uuid
+  approvalWorkflow    ApprovalWorkflow?   @relation(fields: [approvalWorkflowId], references: [id])
 
   @@unique([projectId, requestNumber])
   @@index([projectId, deletedAt])
@@ -732,21 +732,21 @@ model ApprovalWorkflow {
 }
 
 model ApprovalStep {
-  id             String    @id @default(uuid()) @db.Uuid
-  workflowId     String    @db.Uuid
-  stepNumber     Int
-  approverRole   String // UserRole enum — which role can approve this step
-  approverUserId String?   @db.Uuid
-  status         String    @default("PENDING") // ApprovalStepStatus enum
-  decidedAt      DateTime?
-  comments       String?
+  id              String    @id @default(uuid()) @db.Uuid
+  workflowId      String    @db.Uuid
+  stepNumber      Int
+  approverRole    String // UserRole enum — which role can approve this step
+  approverUserId  String?   @db.Uuid
+  status          String    @default("PENDING") // ApprovalStepStatus enum
+  decidedAt       DateTime?
+  comments        String?
   // True when the approver's saved digital signature was applied with this approval
   // (the picture itself is kept in ApprovalSignature so step lists stay small).
-  digitallySigned Boolean  @default(false)
-  createdAt      DateTime  @default(now())
+  digitallySigned Boolean   @default(false)
+  createdAt       DateTime  @default(now())
 
-  workflow     ApprovalWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
-  approverUser User?            @relation(fields: [approverUserId], references: [id])
+  workflow     ApprovalWorkflow   @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  approverUser User?              @relation(fields: [approverUserId], references: [id])
   signature    ApprovalSignature?
 
   @@index([workflowId])
@@ -888,23 +888,23 @@ model GoodsReceipt {
 }
 
 model GoodsReceiptItem {
-  id              String   @id @default(uuid()) @db.Uuid
-  goodsReceiptId  String   @db.Uuid
-  poItemId        String?  @db.Uuid
-  materialName    String
-  itemId          String?  @db.Uuid
-  specification   String?
+  id                    String   @id @default(uuid()) @db.Uuid
+  goodsReceiptId        String   @db.Uuid
+  poItemId              String?  @db.Uuid
+  materialName          String
+  itemId                String?  @db.Uuid
+  specification         String?
   // Wording a finalized document was approved with, kept when the item is renamed later.
   recordedName          String?
   recordedSpecification String?
-  unit            String?
-  deliveredQty    Decimal  @db.Decimal(10, 2)
-  acceptedQty     Decimal  @default(0) @db.Decimal(10, 2)
-  rejectedQty     Decimal  @default(0) @db.Decimal(10, 2)
-  rejectionReason String?
-  itemType        String   @default("CONSUMABLE") // InventoryItemType enum: CONSUMABLE | ASSET — set during inspection
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  unit                  String?
+  deliveredQty          Decimal  @db.Decimal(10, 2)
+  acceptedQty           Decimal  @default(0) @db.Decimal(10, 2)
+  rejectedQty           Decimal  @default(0) @db.Decimal(10, 2)
+  rejectionReason       String?
+  itemType              String   @default("CONSUMABLE") // InventoryItemType enum: CONSUMABLE | ASSET — set during inspection
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   goodsReceipt GoodsReceipt @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
   poItem       POItem?      @relation(fields: [poItemId], references: [id])
@@ -1921,18 +1921,18 @@ model JournalVoucher {
   payeeSnapshot      Json?
   deletedAt          DateTime?
 
-  project           Project            @relation(fields: [projectId], references: [id])
-  approvalWorkflow  ApprovalWorkflow?  @relation(fields: [approvalWorkflowId], references: [id])
-  createdByUser     User               @relation("JVCreatedBy", fields: [createdBy], references: [id])
-  postedByUser      User?              @relation("JVPostedBy", fields: [postedBy], references: [id])
-  updatedByUser     User?              @relation("JVUpdatedBy", fields: [updatedBy], references: [id])
-  entries           JournalEntry[]
-  ledgerEntries     LedgerEntry[]
-  billSettlements   BillSettlement[]
-  payments          Payment[]
+  project            Project             @relation(fields: [projectId], references: [id])
+  approvalWorkflow   ApprovalWorkflow?   @relation(fields: [approvalWorkflowId], references: [id])
+  createdByUser      User                @relation("JVCreatedBy", fields: [createdBy], references: [id])
+  postedByUser       User?               @relation("JVPostedBy", fields: [postedBy], references: [id])
+  updatedByUser      User?               @relation("JVUpdatedBy", fields: [updatedBy], references: [id])
+  entries            JournalEntry[]
+  ledgerEntries      LedgerEntry[]
+  billSettlements    BillSettlement[]
+  payments           Payment[]
   paymentAllocations PaymentAllocation[]
-  paymentSheets     PaymentSheet[]
-  poItemLedgerPosts POItemLedgerPost[]
+  paymentSheets      PaymentSheet[]
+  poItemLedgerPosts  POItemLedgerPost[]
 
   @@index([voucherType])
   @@index([projectId, deletedAt])
@@ -2136,16 +2136,16 @@ model MaterialPurchaseRequest {
   updatedAt             DateTime  @updatedAt
   deletedAt             DateTime?
 
-  project          Project                       @relation(fields: [projectId], references: [id])
-  vendor           Vendor?                       @relation(fields: [vendorId], references: [id])
-  paymentBankAccount VendorBankAccount?          @relation("MprPayeeAccount", fields: [paymentBankAccountId], references: [id], onDelete: SetNull)
-  billBudgetHead   BudgetHead?                   @relation("SiteBillBudgetHead", fields: [billBudgetHeadId], references: [id])
-  createdByUser    User                          @relation("MPRCreatedBy", fields: [createdBy], references: [id])
-  requestRaisedBy  User?                         @relation("MPRRaisedBy", fields: [requestRaisedById], references: [id])
-  approvalWorkflow ApprovalWorkflow?             @relation(fields: [approvalWorkflowId], references: [id])
-  items            MaterialPurchaseRequestItem[]
-  quotations       Quotation[]
-  purchaseOrders   PurchaseOrder[]
+  project            Project                       @relation(fields: [projectId], references: [id])
+  vendor             Vendor?                       @relation(fields: [vendorId], references: [id])
+  paymentBankAccount VendorBankAccount?            @relation("MprPayeeAccount", fields: [paymentBankAccountId], references: [id], onDelete: SetNull)
+  billBudgetHead     BudgetHead?                   @relation("SiteBillBudgetHead", fields: [billBudgetHeadId], references: [id])
+  createdByUser      User                          @relation("MPRCreatedBy", fields: [createdBy], references: [id])
+  requestRaisedBy    User?                         @relation("MPRRaisedBy", fields: [requestRaisedById], references: [id])
+  approvalWorkflow   ApprovalWorkflow?             @relation(fields: [approvalWorkflowId], references: [id])
+  items              MaterialPurchaseRequestItem[]
+  quotations         Quotation[]
+  purchaseOrders     PurchaseOrder[]
 
   @@unique([projectId, mprNumber])
   @@index([projectId, deletedAt])
@@ -2443,25 +2443,25 @@ model FileFingerprint {
 
 // A possible duplicate for an admin to reconcile. Never blocks the upload / record.
 model DuplicateFlag {
-  id                  String    @id @default(uuid()) @db.Uuid
-  projectId           String    @db.Uuid
-  kind                String // FILE | AMOUNT | PROOF_REUSE
-  status              String    @default("OPEN") // OPEN | GENUINE | DUPLICATE
-  reason              String
-  uploadedBy          String?   @db.Uuid
-  fingerprintId       String?   @db.Uuid
-  matchedFingerprintId String?  @db.Uuid
-  entityType          String?
-  entityId            String?   @db.Uuid
-  matchedEntityType   String?
-  matchedEntityId     String?   @db.Uuid
-  vendorName          String?
-  amount              Decimal?  @db.Decimal(15, 2)
-  proofNumber         String?
-  reviewedBy          String?   @db.Uuid
-  reviewedAt          DateTime?
-  reviewNote          String?
-  createdAt           DateTime  @default(now())
+  id                   String    @id @default(uuid()) @db.Uuid
+  projectId            String    @db.Uuid
+  kind                 String // FILE | AMOUNT | PROOF_REUSE
+  status               String    @default("OPEN") // OPEN | GENUINE | DUPLICATE
+  reason               String
+  uploadedBy           String?   @db.Uuid
+  fingerprintId        String?   @db.Uuid
+  matchedFingerprintId String?   @db.Uuid
+  entityType           String?
+  entityId             String?   @db.Uuid
+  matchedEntityType    String?
+  matchedEntityId      String?   @db.Uuid
+  vendorName           String?
+  amount               Decimal?  @db.Decimal(15, 2)
+  proofNumber          String?
+  reviewedBy           String?   @db.Uuid
+  reviewedAt           DateTime?
+  reviewNote           String?
+  createdAt            DateTime  @default(now())
 
   @@index([projectId, status, createdAt])
   @@index([entityType, entityId])
@@ -2734,17 +2734,17 @@ model SitePlanReport {
 
 // One piece of work in a report: what was understood and what was done about it.
 model SitePlanReportLine {
-  id          String   @id @default(uuid()) @db.Uuid
-  reportId    String   @db.Uuid
-  projectId   String   @db.Uuid
-  position    Int      @default(0)
+  id          String    @id @default(uuid()) @db.Uuid
+  reportId    String    @db.Uuid
+  projectId   String    @db.Uuid
+  position    Int       @default(0)
   phrase      String
   activityKey String?
   action      String? // STARTED | PROGRESS | DONE | NOT_DONE | BLOCKED | PLAN (null when the AI was off)
   percent     Int?
   reason      String?
-  mode        String   @default("UNMATCHED") // AUTO | ASK | UNMATCHED
-  state       String   @default("OTHER") // APPLIED | ASKING | OTHER | PLAN | UNDONE
+  mode        String    @default("UNMATCHED") // AUTO | ASK | UNMATCHED
+  state       String    @default("OTHER") // APPLIED | ASKING | OTHER | PLAN | UNDONE
   askKind     String? // CHOOSE | WARN | FLOOR | ALREADY_DONE
   choices     Json?
   waiting     Json?
@@ -2753,11 +2753,11 @@ model SitePlanReportLine {
   daysLeft    Int?
   before      Json? // plan state and task before this change, for Undo
   after       Json?
-  workTaskId  String?  @db.Uuid
-  appliedBy   String?  @db.Uuid
+  workTaskId  String?   @db.Uuid
+  appliedBy   String?   @db.Uuid
   appliedAt   DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   report SitePlanReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
 
@@ -2861,4 +2861,39 @@ model SitePlanVendorQuote {
 
   @@index([projectId, officeItemId])
   @@map("site_plan_vendor_quotes")
+}
+
+// One set of supervisor photos for one place and one kind of work. The supervisor only uploads; a vision model fills a
+// yes/no/unclear checklist and the server's rules (shared/site-photo.ts) apply, queue or ignore it. Files hang off the
+// generic attachments table (entityType SITE_PLAN_PHOTO).
+model SitePlanPhotoReport {
+  id              String    @id @default(uuid()) @db.Uuid
+  projectId       String    @db.Uuid
+  userId          String    @db.Uuid
+  reportDate      String // 'YYYY-MM-DD', India
+  floor           String // CEL | GF | F1 | F2 | F3 | F4 | ROOF
+  area            String? // free text from the supervisor ("east wing", "OT 1")
+  workType        String // REBAR | SHUTTERING | POUR | BLOCKWORK | PLASTER | WATERPROOFING | MEP_ROUGH | CEILING | FLOORING | PAINTING
+  note            String?
+  photoCount      Int       @default(0)
+  status          String    @default("CHECKING") // CHECKING | APPLIED | REVIEW | NO_CHANGE | REJECTED | FAILED
+  reviewReason    String? // unclear_photo | no_task | which_task | big_jump | out_of_order | ai_failed
+  reading         Json? // the model's checklist answers
+  percent         Int? // what the rules worked out
+  suggestedKey    String?
+  suggestedAction String?
+  needsSignoff    Boolean   @default(false)
+  candidates      Json? // the items it could have been (key, name)
+  reportId        String?   @db.Uuid // the plan report line written when applied
+  lineId          String?   @db.Uuid
+  reviewedBy      String?   @db.Uuid
+  reviewedAt      DateTime?
+  reviewNote      String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([projectId, status])
+  @@index([projectId, reportDate])
+  @@index([projectId, userId, createdAt])
+  @@map("site_plan_photo_reports")
 }

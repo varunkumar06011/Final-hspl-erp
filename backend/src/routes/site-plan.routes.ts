@@ -1,11 +1,13 @@
-// /api/site-plan: the road-to-opening plan. Viewing needs LOG_SITE_WORK; import, go-live and the baseline are admin only;
-// heads may correct an item's status. Every query is scoped to the signed-in project.
+// /api/site-plan: the road-to-opening plan. Heads and admins see and work with it (a supervisor only uploads photos);
+// import, go-live and the baseline are admin only; heads may correct an item's status. Every query is scoped to the signed-in project.
 import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { Permission, canAdminSitePlan, isPlanHead } from '@hospital-erp/shared';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
 import { idempotent } from '../middleware/idempotency';
+import { getLookAhead, setLeadDays } from '../services/site-plan-lookahead.service';
+import { listPhotoReports, reassess, reviewPhoto, undoPhoto } from '../services/site-photo.service';
 import { listWarnings, refreshWarnings } from '../services/site-plan-warnings.service';
 import { addEquipment, addQuote, deleteQuote, listEquipment, setFinalized, updateQuote } from '../services/site-plan-equipment.service';
 import { getMonitor } from '../services/site-plan-monitor.service';
@@ -46,6 +48,41 @@ function headOnly(req: AuthenticatedRequest, res: Response, next: NextFunction):
   }
   next();
 }
+
+// Supervisors reach only the checks (site sign-off); every other plan route is for heads and admins.
+router.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (req.path.startsWith('/checks')) return next();
+  if (!req.user || !isPlanHead(req.user.role, req.user.extraPermissions)) {
+    res.status(403).json({ error: 'The plan is for heads and admins. Supervisors upload photos.' });
+    return;
+  }
+  next();
+});
+
+// ── Look-ahead and photo review ──
+router.get('/look-ahead', wrap(async (req, res) => {
+  const days = Number(req.query.days);
+  res.json({ data: await getLookAhead(requireProjectId(req), { days: Number.isFinite(days) && days > 0 ? days : undefined }) });
+}));
+router.put('/look-ahead/leads', adminOnly, wrap(async (req, res) => {
+  const body = z.object({ resource: z.string(), days: z.number().int().nullable() }).parse(req.body);
+  res.json({ data: await setLeadDays(requireProjectId(req), req.user!.id, body.resource, body.days) });
+}));
+const photoActor = (req: AuthenticatedRequest) => ({ id: req.user!.id, role: req.user!.role, extraPermissions: req.user!.extraPermissions });
+router.get('/photos', wrap(async (req, res) => {
+  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+  res.json({ data: await listPhotoReports(requireProjectId(req), photoActor(req), { status }) });
+}));
+router.post('/photos/:id/review', idempotent, wrap(async (req, res) => {
+  const body = z.object({ decision: z.enum(['APPLY', 'REJECT']), key: z.string().nullable().optional(), percent: z.number().int().min(1).max(100).nullable().optional(), note: z.string().max(300).nullable().optional() }).parse(req.body);
+  res.json({ data: await reviewPhoto(requireProjectId(req), photoActor(req), String(req.params.id), body) });
+}));
+router.post('/photos/:id/reassess', idempotent, wrap(async (req, res) => {
+  res.json({ data: await reassess(requireProjectId(req), photoActor(req), String(req.params.id)) });
+}));
+router.post('/photos/:id/undo', idempotent, wrap(async (req, res) => {
+  res.json({ data: await undoPhoto(requireProjectId(req), photoActor(req), String(req.params.id)) });
+}));
 
 router.get(
   '/warnings',

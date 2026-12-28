@@ -7,6 +7,7 @@ import { isPlanHead } from '@hospital-erp/shared';
 import api from '../config/api';
 import { useAuthStore } from '../stores/authStore';
 import { useToast } from '../components/ToastProvider';
+import SitePhotoUpload from '../components/siteplan/SitePhotoUpload';
 import SiteWorkEntry, { ReportLines, invalidatePlanQueries, type Report } from '../components/siteplan/SiteWorkEntry';
 import { apiError, fmtPlanDate } from '../utils/sitePlan';
 import { useQueryClient } from '@tanstack/react-query';
@@ -14,7 +15,14 @@ import { useQueryClient } from '@tanstack/react-query';
 interface Planned { key: string; code: string | null; name: string; floor: string | null; status: string; percent: number | null; critical: boolean; plannedStart: string | null; plannedFinish: string | null }
 interface Sheet { today: string; hasPlan: boolean; planned: Planned[] }
 
+/** Heads and admins: the typed entry and the plan. Supervisors get the photo screen instead (they see no task). */
 export default function TodaysWorkPage() {
+  const user = useAuthStore((s) => s.user);
+  if (user && !isPlanHead(user.role, user.extraPermissions)) return <SitePhotoUpload />;
+  return <TodaysWorkHeads />;
+}
+
+function TodaysWorkHeads() {
   const { t } = useTranslation('siteWork');
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
