@@ -36,7 +36,7 @@ beforeEach(() => {
     { id: 'po1', createdAt: new Date(day(15)), createdBy: 'u5', approvalWorkflow: wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]) },
     { id: 'po2', createdAt: new Date(day(7)), createdBy: 'u4', approvalWorkflow: wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }, { approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }]) },
   ]);
-  db.paymentRequest.findMany.mockResolvedValue([{ id: 'pay1', createdAt: new Date(day(4)), createdBy: 'u5' }]);
+  db.paymentRequest.findMany.mockResolvedValue([{ id: 'pay1', createdAt: new Date(day(4)), createdBy: 'u4' }]);
   db.user.findMany.mockResolvedValue(users);
   db.approvalWorkflow.findMany.mockResolvedValue([]);
 });
@@ -48,9 +48,9 @@ describe('getPendingTable', () => {
     const by = Object.fromEntries(r.rows.map((x) => [x.number, x]));
     expect(by['VGH-PO001'].pendingOn).toEqual([{ id: 'u1', name: 'Nagarjuna' }]);
     expect(by['VGH-PO002'].pendingOn).toEqual([{ id: 'u2', name: 'Ashok' }]);
-    // An approved payment waits on the payment processors, not on whoever raised it.
+    // An approved payment waits on the accountant who raised it.
     expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u4', name: 'Meena' }]);
-    expect(by['VGH-PAY001'].requestedBy).toBe('Ravi');
+    expect(by['VGH-PAY001'].requestedBy).toBe('Meena');
     expect(by['VGH-PO001'].requestedBy).toBe('Ravi');
     // The MPR was created by Meena but raised by Ravi: Requested By is the person it was raised by.
     expect(by['VGH-MPR001'].requestedBy).toBe('Ravi');
@@ -170,7 +170,7 @@ describe('getPendingTable', () => {
     const wf = (steps: unknown[]) => ({ approvalPolicy: null, steps }) as never;
     expect(whyNobody('PO', wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }]), [], () => false)).toMatch(/no step left open/);
     expect(whyNobody('PO', wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]), [u], () => true)).toBe('The holders of PROJECT_HEAD (Asha) have this module switched off.');
-    expect(whyNobody('PAYMENT', null, [], () => false)).toMatch(/No active user has the Accountant role/);
+    expect(whyNobody('PAYMENT', null, [], () => false)).toMatch(/no longer an active user/);
     expect(whyNobody('PAYMENT', null, [u], () => true)).toMatch(/Payments module switched off/);
   });
 });
