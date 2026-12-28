@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- loose in-memory fake of Prisma tables */
 /** Today's work service with an in-memory fake of the tables: raw words first, apply, undo, answer, retry safety. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -6,7 +7,7 @@ const store = vi.hoisted(() => ({ activities: [] as Row[], links: [] as Row[], t
 const id = () => `id-${++store.n}`;
 const match = (row: Row, where: Row = {}) => Object.entries(where).every(([k, v]) => (v && typeof v === 'object' && 'in' in v ? v.in.includes(row[k]) : v && typeof v === 'object' && 'not' in v ? row[k] !== v.not : v === undefined ? true : row[k] === v));
 const table = (rows: () => Row[], defaults: () => Row = () => ({})) => ({
-  findMany: vi.fn(async ({ where, orderBy, take }: Row = {}) => rows().filter((r) => match(r, where)).slice(0, take ?? 1000)),
+  findMany: vi.fn(async ({ where, take }: Row = {}) => rows().filter((r) => match(r, where)).slice(0, take ?? 1000)),
   findFirst: vi.fn(async ({ where }: Row = {}) => rows().find((r) => match(r, where)) ?? null),
   findUnique: vi.fn(async ({ where }: Row) => {
     const w = where.projectId_key ? { projectId: where.projectId_key.projectId, key: where.projectId_key.key } : where;
