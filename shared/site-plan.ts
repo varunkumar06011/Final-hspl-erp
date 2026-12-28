@@ -318,7 +318,7 @@ export function fileActivityContent(a: PlanFileActivity): ImportContent {
     durationDays: Number(a.duration_days) || 0,
     owner: a.owner ?? null,
     isEstimate: !!a.is_estimate,
-    priority: a.priority ?? null,
+    priority: a.priority == null ? null : String(a.priority),
     snet: a.snet ?? null,
     feedsOpening: a.feeds_opening !== false,
     conditionKey: a.condition_key ?? null,

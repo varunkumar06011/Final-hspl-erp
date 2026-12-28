@@ -41,6 +41,12 @@ describe('import diff', () => {
     expect(d.notInFile).toEqual(['GONE']);
   });
 
+  it('stores a numeric priority from the file as text (the column is text)', () => {
+    const c = fileActivityContent(mk('P', { priority: 2 as unknown as string }));
+    expect(c.priority).toBe('2');
+    expect(fileActivityContent(mk('Q')).priority).toBeNull();
+  });
+
   it('counts link changes', () => {
     const next = file([mk('A'), mk('B', { preds: [{ key: 'A', type: 'FS', lag: 1 }] })]);
     const d = diffImport([], [{ predKey: 'A', succKey: 'B', type: 'FS', lag: 0 }, { predKey: 'X', succKey: 'B', type: 'FS', lag: 0 }], next);
