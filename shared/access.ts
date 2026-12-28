@@ -55,6 +55,9 @@ export const APP_MODULES: readonly AppModule[] = [
   { key: 'assistant', label: 'Miko Assistant', section: 'General', grants: [], apiPrefixes: ['/assistant'] },
   { key: 'work', label: 'Work', section: 'General', path: '/work', permission: Permission.MANAGE_WORK_TASKS, grants: [Permission.MANAGE_WORK_TASKS], apiPrefixes: ['/work-tasks'] },
   { key: 'workCalendar', label: 'Work Calendar', section: 'General', path: '/work-calendar', permission: Permission.MANAGE_WORK_TASKS, grants: [Permission.MANAGE_WORK_TASKS], apiPrefixes: ['/work-tasks'] },
+  // Road to opening: the plan, and where the supervisor enters today's work against it.
+  { key: 'sitePlan', label: 'Site Plan', section: 'General', path: '/site-plan', permission: Permission.LOG_SITE_WORK, grants: [Permission.LOG_SITE_WORK], apiPrefixes: ['/site-plan'] },
+  { key: 'todaysWork', label: "Today's Work", section: 'General', path: '/todays-work', permission: Permission.LOG_SITE_WORK, grants: [Permission.LOG_SITE_WORK], apiPrefixes: ['/site-work'] },
   // ── Procurement ──
   // One page for the whole MPR → quotation → PO → delivery → invoice → payment chain.
   // Uses the same endpoints as the separate pages, so their own permissions still apply.

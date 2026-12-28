@@ -35,3 +35,6 @@ backend/uploads/
 # Python
 __pycache__/
 *.pyc
+
+# Private plan data (public repo: never commit)
+plan-context/

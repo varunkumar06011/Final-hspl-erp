@@ -58,6 +58,8 @@ const VendorsPage = lazyWithRetry(() => import('./pages/VendorsPage'));
 const QuotationsPage = lazyWithRetry(() => import('./pages/QuotationsPage'));
 const WorkCalendarPage = lazyWithRetry(() => import('./pages/WorkCalendarPage'));
 const WorkListPage = lazyWithRetry(() => import('./pages/WorkListPage'));
+const SitePlanPage = lazyWithRetry(() => import('./pages/SitePlanPage'));
+const SitePlanSetupPage = lazyWithRetry(() => import('./pages/SitePlanSetupPage'));
 const PurchaseOrdersPage = lazyWithRetry(() => import('./pages/PurchaseOrdersPage'));
 const InvoicesPage = lazyWithRetry(() => import('./pages/InvoicesPage'));
 const PaymentsPage = lazyWithRetry(() => import('./pages/PaymentsPage'));
@@ -132,6 +134,8 @@ const ROUTES = [
   { path: '/quotations', element: <QuotationsPage /> },
   { path: '/work', element: <WorkListPage /> },
   { path: '/work-calendar', element: <WorkCalendarPage /> },
+  { path: '/site-plan', element: <SitePlanPage /> },
+  { path: '/site-plan/setup', element: <SitePlanSetupPage /> },
   { path: '/pos', element: <PurchaseOrdersPage /> },
   { path: '/invoices', element: <InvoicesPage /> },
   { path: '/payments', element: <PaymentsPage /> },

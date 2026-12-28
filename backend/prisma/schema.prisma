@@ -2604,3 +2604,110 @@ model PendingReminder {
   @@index([entityType, entityId, recipientId, createdAt])
   @@map("pending_reminders")
 }
+
+// ─── Site plan ("road to opening") ─────────────────────────────────────
+// One plan per project. Dates are plain 'YYYY-MM-DD' strings (calendar days, India), never timestamps.
+model SitePlan {
+  id                String    @id @default(uuid()) @db.Uuid
+  projectId         String    @unique @db.Uuid
+  name              String
+  openingDate       String
+  siteStartDate     String?
+  dataDate          String // stored data date; the engine uses the later of this and today (India)
+  workDays          Int[] // 0 = Sunday ... 6 = Saturday
+  holidays          String[]
+  rainDays          Int       @default(0)
+  conditions        Json      @default("{}") // condition key -> on/off
+  config            Json      @default("{}") // floors, stages, conditions text, blocks, block links, check templates
+  trackingStartDate String? // the day the baseline was saved
+  trackingStartedBy String?   @db.Uuid
+  trackingStartedAt DateTime?
+  importedAt        DateTime  @default(now())
+  importedBy        String?   @db.Uuid
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("site_plans")
+}
+
+model SitePlanActivity {
+  id             String   @id @default(uuid()) @db.Uuid
+  projectId      String   @db.Uuid
+  planId         String   @db.Uuid
+  key            String
+  code           String?
+  name           String
+  department     String?
+  category       String?
+  categoryCode   String?
+  position       Int?
+  floor          String?
+  area           String?
+  kind           String   @default("work")
+  isRecord       Boolean  @default(false)
+  durationDays   Int      @default(0)
+  status         String   @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | DONE
+  confirmOnSite  Boolean  @default(false)
+  owner          String?
+  isEstimate     Boolean  @default(false)
+  priority       String?
+  snet           String?
+  feedsOpening   Boolean  @default(true)
+  conditionKey   String?
+  isOpening      Boolean  @default(false)
+  block          String?
+  note           String?
+  remainingDays  Int?
+  percent        Int?
+  actualStart    String?
+  actualFinish   String?
+  plannedStart   String? // baseline, saved by "Start tracking"
+  plannedFinish  String?
+  forecastStart  String?
+  forecastFinish String?
+  latestStart    String?
+  latestFinish   String?
+  floatDays      Int?
+  critical       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([projectId, key])
+  @@index([projectId, status])
+  @@index([projectId, floor])
+  @@map("site_plan_activities")
+}
+
+model SitePlanLink {
+  id        String @id @default(uuid()) @db.Uuid
+  projectId String @db.Uuid
+  planId    String @db.Uuid
+  predKey   String
+  succKey   String
+  type      String @default("FS") // FS | SS | FF
+  lag       Int    @default(0)
+
+  @@unique([projectId, predKey, succKey, type])
+  @@index([projectId, succKey])
+  @@index([projectId, predKey])
+  @@map("site_plan_links")
+}
+
+// History of every change to the plan: who, when, what, and the original words when it came from a report.
+model SitePlanEvent {
+  id           String   @id @default(uuid()) @db.Uuid
+  projectId    String   @db.Uuid
+  activityKey  String? // null for plan-wide events (import, tracking start)
+  action       String // IMPORT | CORRECT | STATUS | PROGRESS | TRACKING_START | TRACKING_RESET | UNDO | REMATCH ...
+  fromData     Json?
+  toData       Json?
+  originalText String?
+  reason       String?
+  reportId     String?  @db.Uuid
+  byUserId     String?  @db.Uuid
+  createdAt    DateTime @default(now())
+
+  @@index([projectId, activityKey, createdAt])
+  @@index([projectId, createdAt])
+  @@map("site_plan_events")
+}

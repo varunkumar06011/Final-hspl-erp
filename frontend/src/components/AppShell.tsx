@@ -88,6 +88,8 @@ const NAV_ITEMS = [
   { label: 'Chat', icon: <ChatNavIcon />, path: '/chat', section: '' },
   { label: 'Work', icon: <WorkIcon />, path: '/work', section: '' },
   { label: 'Work Calendar', icon: <WorkIcon />, path: '/work-calendar', section: '' },
+  { label: 'Site Plan', icon: <ProgressIcon />, path: '/site-plan', section: '' },
+  { label: "Today's Work", icon: <WorkIcon />, path: '/todays-work', section: '' },
   // ── Procurement ──
   { label: 'Combined Records', icon: <CombinedRecordsIcon />, path: '/combined-records', section: 'Procurement' },
   { label: 'Material Requests', icon: <ReceiptIcon />, path: '/material-purchase-requests', section: 'Procurement' },
@@ -166,6 +168,8 @@ const ADMIN_NAV_ITEMS = [
   { label: 'Vendors', icon: <VendorIcon />, path: '/vendors', section: 'Procurement' },
   // ── Project ──
   { label: 'Work Calendar', icon: <WorkIcon />, path: '/work-calendar', section: 'Project' },
+  { label: 'Site Plan', icon: <ProgressIcon />, path: '/site-plan', section: 'Project' },
+  { label: "Today's Work", icon: <WorkIcon />, path: '/todays-work', section: 'Project' },
   { label: 'Issues', icon: <IssueIcon />, path: '/issues', section: 'Project' },
   { label: 'Construction Progress', icon: <ProgressIcon />, path: '/construction-progress', section: 'Project' },
   { label: 'Site Photos', icon: <PhotoIcon />, path: '/photos', section: 'Project' },

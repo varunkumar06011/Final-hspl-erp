@@ -43,6 +43,10 @@ export const DATA_EXCLUDED: Record<string, string> = {
   ApprovalSignature: 'signature images',
   VendorBankAccount: 'vendor bank account numbers; not for Miko to read or quote',
   UserSignature: 'signature images',
+  SitePlan: 'the plan has its own screen; Miko answers plan questions through its own read-only plan tools',
+  SitePlanActivity: 'the plan has its own screen; Miko answers plan questions through its own read-only plan tools',
+  SitePlanLink: 'plan links, technical',
+  SitePlanEvent: 'plan history, shown on the item',
 };
 
 /** Shared (not per-project) tables everyone may read. */

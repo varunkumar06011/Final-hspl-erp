@@ -689,6 +689,8 @@ export enum Permission {
   MANAGE_INSPECTIONS = 'MANAGE_INSPECTIONS',
   // Work calendar — schedule/assign work before quotations
   MANAGE_WORK_TASKS = 'MANAGE_WORK_TASKS',
+  // Site plan: enter today's work against the road-to-opening plan and see the plan
+  LOG_SITE_WORK = 'LOG_SITE_WORK',
   // Governance
   MANAGE_DOCUMENTS = 'MANAGE_DOCUMENTS',
   MANAGE_CONTRACTS = 'MANAGE_CONTRACTS',
@@ -708,6 +710,7 @@ export enum Permission {
 
 export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
   [UserRole.SUPERVISOR]: [
+    Permission.LOG_SITE_WORK,
     Permission.ADD_INVENTORY,
     Permission.CREATE_VENDOR,
     Permission.CREATE_QUOTATION,
@@ -757,6 +760,7 @@ export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
     Permission.VIEW_MPR,
   ],
   [UserRole.SITE_SUPERVISOR]: [
+    Permission.LOG_SITE_WORK,
     Permission.ADD_INVENTORY,
     Permission.CREATE_VENDOR,
     Permission.VIEW_VENDORS,
@@ -767,6 +771,7 @@ export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
     Permission.VIEW_MPR,
   ],
   [UserRole.PROJECT_HEAD]: [
+    Permission.LOG_SITE_WORK,
     Permission.ADD_INVENTORY,
     Permission.CREATE_VENDOR,
     Permission.CREATE_QUOTATION,
@@ -796,6 +801,7 @@ export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
     Permission.VIEW_MPR,
   ],
   [UserRole.HEAD_OF_CONSTRUCTION]: [
+    Permission.LOG_SITE_WORK,
     Permission.ADD_INVENTORY,
     Permission.CREATE_VENDOR,
     Permission.CREATE_QUOTATION,
@@ -830,6 +836,7 @@ export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
     Permission.VIEW_MPR,
   ],
   [UserRole.ADMIN]: [
+    Permission.LOG_SITE_WORK,
     Permission.ADD_INVENTORY,
     Permission.CREATE_VENDOR,
     Permission.CREATE_QUOTATION,
@@ -857,6 +864,7 @@ export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
     Permission.VIEW_MPR,
   ],
   [UserRole.ADMIN_2]: [
+    Permission.LOG_SITE_WORK,
     Permission.ADD_INVENTORY,
     Permission.CREATE_VENDOR,
     Permission.CREATE_QUOTATION,
