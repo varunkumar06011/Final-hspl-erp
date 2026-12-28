@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@hospital-erp/shared": "*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@prisma/client": "^5.14.0",
     "@supabase/supabase-js": "^2.43.4",
     "@types/bcryptjs": "^2.4.6",

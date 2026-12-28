@@ -18,7 +18,7 @@ function isZodError(error: unknown): error is ZodError {
 }
 
 export function validateMiddleware(schema: ZodSchema) {
-  return (req: Request, res: Response, next: NextFunction): void => {
+  const validate = (req: Request, res: Response, next: NextFunction): void => {
     try {
       const result = schema.parse({
         body: req.body,
@@ -46,4 +46,6 @@ export function validateMiddleware(schema: ZodSchema) {
       res.status(500).json({ error: 'Internal validation error' });
     }
   };
+  // Kept on the handler so the connector (src/mcp) can say which fields a route expects.
+  return Object.assign(validate, { zodSchema: schema });
 }

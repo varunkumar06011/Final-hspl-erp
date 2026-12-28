@@ -17,6 +17,7 @@ import { SECRET_HEADER as TASKHUB_HEADER, isValidTaskHubSecret } from './service
 import { storageModuleContext } from './services/storage/drive-context';
 import { recordedLine } from './utils/recordedWording';
 import { maskBankNumbers } from './utils/maskBankNumbers';
+import mcpRouter from './mcp';
 
 const app = express();
 app.set('json replacer', maskBankNumbers);
@@ -103,6 +104,9 @@ app.get('/app-map', (_req, res) => {
 });
 
 // Which ERP module each request belongs to (Google Drive sub-folder for its uploads).
+// Connector for Claude and ChatGPT (/mcp). Does nothing unless MCP_ENABLED=true.
+app.use(mcpRouter);
+
 app.use('/api', storageModuleContext);
 app.use('/api', routes);
 
