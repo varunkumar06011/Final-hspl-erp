@@ -2838,3 +2838,27 @@ model SitePlanOfficeItem {
   @@index([projectId, kind])
   @@map("site_plan_office_items")
 }
+
+// Vendors quoted for one piece of equipment (an office item of kind LONG_LEAD). Several per item; at most one is finalized.
+// Files and comments hang off this row through the generic attachments / comments tables (entityType SITE_PLAN_QUOTE).
+model SitePlanVendorQuote {
+  id            String    @id @default(uuid()) @db.Uuid
+  projectId     String    @db.Uuid
+  officeItemId  String    @db.Uuid
+  vendorName    String
+  phone         String?
+  contactPerson String?
+  email         String?
+  price         Decimal?  @db.Decimal(14, 2)
+  leadWeeks     Int?
+  notes         String?
+  finalized     Boolean   @default(false)
+  finalizedBy   String?   @db.Uuid
+  finalizedAt   DateTime?
+  createdBy     String    @db.Uuid
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([projectId, officeItemId])
+  @@map("site_plan_vendor_quotes")
+}

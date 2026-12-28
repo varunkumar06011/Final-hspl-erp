@@ -33,6 +33,11 @@ import ChecksView, { CheckCard, type PlanCheck } from '../components/siteplan/Ch
 import OfficeView from '../components/siteplan/OfficeView';
 import ConnectionsView from '../components/siteplan/ConnectionsView';
 import FloorGrid from '../components/siteplan/FloorGrid';
+import EquipmentView from '../components/siteplan/EquipmentView';
+import MonitorView from '../components/siteplan/MonitorView';
+import AskPlanDialog from '../components/siteplan/AskPlanDialog';
+import AttachmentUpload from '../components/AttachmentUpload';
+import CommentsButton from '../components/CommentsButton';
 import { invalidatePlanQueries } from '../components/siteplan/SiteWorkEntry';
 
 interface Overview {
@@ -53,7 +58,8 @@ export default function SitePlanPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const isAdmin = !!user && canAdminSitePlan(user.role, user.extraPermissions);
-  const [view, setView] = useState<'plan' | 'checks' | 'office' | 'connections' | 'floors'>('plan');
+  const [view, setView] = useState<'plan' | 'checks' | 'office' | 'equipment' | 'connections' | 'floors' | 'monitor'>('plan');
+  const [ask, setAsk] = useState<{ open: boolean; q?: string }>({ open: false });
   const [tab, setTab] = useState<PlanTab>('today');
   const [floor, setFloor] = useState('');
   const [department, setDepartment] = useState('');
@@ -110,9 +116,12 @@ export default function SitePlanPage() {
           <Typography variant="h5">{t('title')}</Typography>
           <Typography variant="body2" color="text.secondary">{t('subtitle')}</Typography>
         </Box>
-        {isAdmin && (
-          <Button size="small" variant="outlined" onClick={() => navigate('/site-plan/setup')}>{t('setup')}</Button>
-        )}
+        <Stack direction="row" spacing={1}>
+          <Button size="small" variant="contained" onClick={() => setAsk({ open: true })}>{t('ask.button')}</Button>
+          {isAdmin && (
+            <Button size="small" variant="outlined" onClick={() => navigate('/site-plan/setup')}>{t('setup')}</Button>
+          )}
+        </Stack>
       </Stack>
 
       <Paper variant="outlined" sx={{ p: 2, mb: 1.5, borderColor: late ? 'error.main' : 'divider' }}>
@@ -138,13 +147,15 @@ export default function SitePlanPage() {
       <SitePlanWarnings onOpen={setOpenKey} />
 
       <ToggleButtonGroup exclusive size="small" value={view} onChange={(_e, v) => v && setView(v)} sx={{ mb: 1.5, display: 'flex', flexWrap: 'wrap' }}>
-        {(['plan', 'checks', 'office', 'connections', 'floors'] as const).map((v) => (
+        {(['plan', 'checks', 'office', 'equipment', 'connections', 'floors', ...(user && isPlanHead(user.role, user.extraPermissions) ? (['monitor'] as const) : [])] as const).map((v) => (
           <ToggleButton key={v} value={v} sx={{ flex: '1 1 auto', textTransform: 'none' }}>{t(`views.${v}`)}</ToggleButton>
         ))}
       </ToggleButtonGroup>
 
       {view === 'checks' && <ChecksView canUndo={!!user && isPlanHead(user.role, user.extraPermissions)} />}
       {view === 'office' && <OfficeView canEdit={!!user && isPlanHead(user.role, user.extraPermissions)} />}
+      {view === 'equipment' && <EquipmentView canEdit={!!user && isPlanHead(user.role, user.extraPermissions)} onAsk={(q) => setAsk({ open: true, q })} />}
+      {view === 'monitor' && <MonitorView onOpen={setOpenKey} />}
       {view === 'connections' && <ConnectionsView />}
       {view === 'floors' && <FloorGrid />}
 
@@ -186,6 +197,8 @@ export default function SitePlanPage() {
       </>
       )}
 
+      <AskPlanDialog open={ask.open} initialQuestion={ask.q} onClose={() => setAsk({ open: false })} onOpenItem={setOpenKey} />
+
       {openKey && (
         <ItemDialog
           itemKey={openKey}
@@ -225,7 +238,7 @@ function ItemCard({ a, onOpen }: { a: PlanItem; onOpen: () => void }) {
 }
 
 interface Detail {
-  activity: PlanItem & { note?: string | null };
+  activity: PlanItem & { id: string; note?: string | null };
   waitsFor: { key: string; code: string | null; name: string; status: string; isRecord: boolean; forecastFinish: string | null }[];
   unblocks: { key: string; code: string | null; name: string; status: string; isRecord: boolean }[];
   history: { id: string; action: string; createdAt: string; byName: string | null; originalText: string | null; reason: string | null; toData: Record<string, unknown> | null }[];
@@ -306,6 +319,14 @@ function ItemDialog({ itemKey, canEdit, onClose }: { itemKey: string; canEdit: b
               </>
             )}
             <Divider />
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Typography variant="subtitle2">{t('admin.comments')}</Typography>
+              <CommentsButton entityType="SITE_PLAN_ITEM" entityId={a.id} entityLabel={[a.code, a.name].filter(Boolean).join(' ').slice(0, 120)} url={`/site-plan?item=${encodeURIComponent(a.key)}`} />
+            </Stack>
+            <Typography variant="subtitle2">{t('admin.files')}</Typography>
+            <AttachmentUpload entityType="SITE_PLAN_ITEM" entityId={a.id} />
+            {canEdit && !a.isRecord && <ItemEditor itemKey={itemKey} a={a} />}
+            <Divider />
             <Typography variant="subtitle2">{t('item.history')}</Typography>
             {d.history.length === 0 && <Typography variant="body2" color="text.secondary">{t('item.noHistory')}</Typography>}
             {d.history.map((h) => (
@@ -342,5 +363,51 @@ function Info({ label, value }: { label: string; value: string }) {
       <Typography variant="caption" color="text.secondary">{label}</Typography>
       <Typography variant="body2">{value}</Typography>
     </Box>
+  );
+}
+
+/** Heads and admins: change an item's status, actual dates, days left and percent (never the plan's structure). */
+function ItemEditor({ itemKey, a }: { itemKey: string; a: PlanItem }) {
+  const { t } = useTranslation('sitePlan');
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [status, setStatus] = useState(a.status);
+  const [start, setStart] = useState(a.actualStart ?? '');
+  const [finish, setFinish] = useState(a.actualFinish ?? '');
+  const [left, setLeft] = useState(a.remainingDays == null ? '' : String(a.remainingDays));
+  const [pct, setPct] = useState(a.percent == null ? '' : String(a.percent));
+  const [note, setNote] = useState('');
+  const save = useMutation({
+    mutationFn: async () =>
+      (
+        await api.patch(`/site-plan/activities/${encodeURIComponent(itemKey)}`, {
+          status,
+          actualStart: status === 'NOT_STARTED' ? null : start || null,
+          actualFinish: status === 'DONE' ? finish || null : null,
+          remainingDays: status === 'IN_PROGRESS' && left !== '' ? Number(left) : null,
+          percent: status === 'IN_PROGRESS' && pct !== '' ? Number(pct) : undefined,
+          note: note.trim() || null,
+        })
+      ).data,
+    onSuccess: () => toast.success(t('admin.saved')),
+    onError: (e) => toast.error(apiError(e, 'Could not save.')),
+    onSettled: () => void invalidatePlanQueries(qc),
+  });
+  return (
+    <>
+      <Divider />
+      <Typography variant="subtitle2">{t('admin.edit')}</Typography>
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        <TextField size="small" select value={status} onChange={(e) => setStatus(e.target.value as PlanItem['status'])} sx={{ minWidth: 150 }}>
+          {(['NOT_STARTED', 'IN_PROGRESS', 'DONE'] as const).map((s) => <MenuItem key={s} value={s}>{t(`status.${s}`)}</MenuItem>)}
+        </TextField>
+        {status !== 'NOT_STARTED' && <TextField size="small" type="date" label={t('admin.startDate')} value={start} onChange={(e) => setStart(e.target.value)} InputLabelProps={{ shrink: true }} />}
+        {status === 'DONE' && <TextField size="small" type="date" label={t('admin.finishDate')} value={finish} onChange={(e) => setFinish(e.target.value)} InputLabelProps={{ shrink: true }} />}
+        {status === 'IN_PROGRESS' && <TextField size="small" type="number" label={t('admin.daysLeft')} value={left} onChange={(e) => setLeft(e.target.value)} sx={{ width: 110 }} inputProps={{ min: 0 }} />}
+        {status === 'IN_PROGRESS' && <TextField size="small" type="number" label={t('admin.percent')} value={pct} onChange={(e) => setPct(e.target.value)} sx={{ width: 100 }} inputProps={{ min: 0, max: 100 }} />}
+      </Stack>
+      <TextField size="small" fullWidth placeholder={t('equipment.notes')} value={note} onChange={(e) => setNote(e.target.value.slice(0, 300))} />
+      <Box><Button size="small" variant="contained" disabled={save.isPending} onClick={() => save.mutate()}>{t('admin.save')}</Button></Box>
+    </>
   );
 }

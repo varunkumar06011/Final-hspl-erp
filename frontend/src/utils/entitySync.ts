@@ -46,7 +46,7 @@ const COMMERCE_MODELS = new Set([
   'MaterialPurchaseRequest', 'MaterialPurchaseRequestItem', 'EditAccessRequest', 'CatalogItem', 'CatalogItemSpec', 'DuplicateFlag',
   'Project', 'DropdownOption',
 ]);
-const SITE_MODELS = new Set(['Phase', 'Activity', 'SitePhoto', 'Issue', 'WorkTask', 'WorkTaskQuotation', 'Inspection', 'Staff', 'StaffAttendance', 'SitePlan', 'SitePlanActivity', 'SitePlanLink', 'SitePlanEvent', 'SitePlanReport', 'SitePlanReportLine', 'SitePlanWarning', 'SitePlanCheck', 'SitePlanOfficeItem']);
+const SITE_MODELS = new Set(['Phase', 'Activity', 'SitePhoto', 'Issue', 'WorkTask', 'WorkTaskQuotation', 'Inspection', 'Staff', 'StaffAttendance', 'SitePlan', 'SitePlanActivity', 'SitePlanLink', 'SitePlanEvent', 'SitePlanReport', 'SitePlanReportLine', 'SitePlanWarning', 'SitePlanCheck', 'SitePlanOfficeItem', 'SitePlanVendorQuote']);
 const DOCUMENT_MODELS = new Set(['Document']);
 /** Rows that hang off any record (keys carry the entity, not a path). */
 const SATELLITE_ROOTS: Record<string, string[]> = {

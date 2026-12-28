@@ -7,6 +7,9 @@ import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middl
 import { rbacMiddleware } from '../middleware/rbac';
 import { idempotent } from '../middleware/idempotency';
 import { listWarnings, refreshWarnings } from '../services/site-plan-warnings.service';
+import { addEquipment, addQuote, deleteQuote, listEquipment, setFinalized, updateQuote } from '../services/site-plan-equipment.service';
+import { getMonitor } from '../services/site-plan-monitor.service';
+import { askPlan, MAX_QUESTION_CHARS } from '../services/site-plan-ai.service';
 import { blocking, connections, grid, lateItems, listChecks, listOffice, signCheck, unblockCount, updateOffice } from '../services/site-plan-extras.service';
 import {
   activityDetail,
@@ -193,5 +196,53 @@ router.post(
     res.json({ data: out });
   }),
 );
+
+// ── Equipment vendors (heads and admins change; everyone with the plan reads) ──
+const quoteSchema = z.object({
+  vendorName: z.string().max(120).optional(),
+  phone: z.string().max(30).nullable().optional(),
+  contactPerson: z.string().max(80).nullable().optional(),
+  email: z.string().max(120).nullable().optional(),
+  price: z.number().nonnegative().nullable().optional(),
+  leadWeeks: z.number().int().nullable().optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+const who = (req: AuthenticatedRequest) => ({ id: req.user!.id, role: req.user!.role, extraPermissions: req.user!.extraPermissions });
+router.get('/equipment', wrap(async (req, res) => {
+  res.json({ data: await listEquipment(requireProjectId(req)) });
+}));
+router.post('/equipment', idempotent, wrap(async (req, res) => {
+  const body = z.object({ title: z.string().max(120), category: z.string().max(80).nullable().optional() }).parse(req.body);
+  res.status(201).json({ data: await addEquipment(requireProjectId(req), who(req), body) });
+}));
+router.post('/equipment/:id/quotes', idempotent, wrap(async (req, res) => {
+  res.status(201).json({ data: await addQuote(requireProjectId(req), who(req), String(req.params.id), quoteSchema.parse(req.body)) });
+}));
+router.patch('/quotes/:id', wrap(async (req, res) => {
+  res.json({ data: await updateQuote(requireProjectId(req), who(req), String(req.params.id), quoteSchema.parse(req.body)) });
+}));
+router.delete('/quotes/:id', wrap(async (req, res) => {
+  await deleteQuote(requireProjectId(req), who(req), String(req.params.id));
+  res.json({ data: { ok: true } });
+}));
+router.post('/quotes/:id/finalize', idempotent, wrap(async (req, res) => {
+  const { finalized } = z.object({ finalized: z.boolean() }).parse(req.body);
+  res.json({ data: await setFinalized(requireProjectId(req), who(req), String(req.params.id), finalized) });
+}));
+
+// ── Monitor: everything in one read, for heads and admins ──
+router.get('/monitor', headOnly, wrap(async (req, res) => {
+  res.json({ data: await getMonitor(requireProjectId(req)) });
+}));
+
+// ── Ask the plan (AI): any question; reads the plan and the ERP, and searches the web ──
+router.post('/ask', wrap(async (req, res) => {
+  const body = z
+    .object({ messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(MAX_QUESTION_CHARS * 2) })).min(1).max(30) })
+    .parse(req.body);
+  const user = req.user!;
+  const out = await askPlan({ id: user.id, role: user.role, extraPermissions: user.extraPermissions, projectId: requireProjectId(req), auth: String(req.headers.authorization ?? '') }, body.messages);
+  res.json({ data: out });
+}));
 
 export default router;
