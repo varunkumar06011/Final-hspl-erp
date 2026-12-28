@@ -32,8 +32,8 @@ describe('openai provider', () => {
     expect(url).toBe('https://api.openai.com/v1/chat/completions');
     expect(init.headers.Authorization).toBe('Bearer sk-test');
     const body = JSON.parse(init.body);
-    expect(body.model).toBe('gpt-5-mini');
-    expect(body.reasoning_effort).toBe('low');
+    expect(body.model).toBe('gpt-5.4-mini');
+    expect(body.reasoning_effort).toBe('none');
     expect(body.tools[0].function.parameters.type).toBe('object');
     expect(body.tools[0].function.parameters.properties.q.type).toBe('string');
     const [sys, user, assistant, tool] = body.messages;

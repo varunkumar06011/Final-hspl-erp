@@ -13,7 +13,7 @@ import { logger } from '../../utils/logger';
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
 const TIMEOUT_MS = 90_000;
 // Fixed on purpose: not configurable, so a stale env var can never point Miko at another model.
-const MODEL = 'gpt-5-mini';
+const MODEL = 'gpt-5.4-mini';
 
 export interface ChatPart {
   text?: string;
@@ -190,7 +190,8 @@ async function generateOnce(opts: {
           },
         })),
         tool_choice: 'auto',
-        reasoning_effort: env.ASSISTANT_REASONING_EFFORT,
+        // gpt-5.4-mini refuses function tools together with any reasoning effort other than 'none' in Chat Completions.
+        reasoning_effort: opts.tools.length ? 'none' : env.ASSISTANT_REASONING_EFFORT,
       }),
       signal: controller.signal,
     });

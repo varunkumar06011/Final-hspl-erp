@@ -13,7 +13,7 @@ import type { ChatImage } from './engine';
 
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
 // Fixed on purpose, like the chat model: a stale env var can never point the reader at another model.
-const MODEL = 'gpt-5-mini';
+const MODEL = 'gpt-5.4-mini';
 const TIMEOUT_MS = 90_000;
 
 export const DOCUMENT_TYPES = [

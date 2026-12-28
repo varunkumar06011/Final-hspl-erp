@@ -21,7 +21,7 @@ import type {
 
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
 // Fixed on purpose: not configurable, so a stale env var can never point OCR at another model.
-const MODEL = 'gpt-5-mini';
+const MODEL = 'gpt-5.4-mini';
 
 const QUOTATION_PROMPT = `Extract all fields from this quotation/invoice text. Return ONLY JSON, no markdown:
 {"vendorName":string|null,"quotationNumber":string|null,"date":"YYYY-MM-DD"|null,"lineItems":[{"materialName":string,"quantity":number,"unitPrice":number,"unit":string|null}],"gstAmount":number|null,"totalAmount":number|null,"grandTotal":number|null}

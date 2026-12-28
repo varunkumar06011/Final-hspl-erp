@@ -57,7 +57,7 @@ describe('document reader', () => {
     expect(out.documentType).toBe('delivery_challan');
     expect(out.lines[0]).toMatchObject({ name: 'Sand', quantity: 2, unit: 'ton' });
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body.model).toBe('gpt-5-mini');
+    expect(body.model).toBe('gpt-5.4-mini');
     expect(body.response_format.json_schema.strict).toBe(true);
     expect(body.messages[0].content).toContain('a delivery challan');
     const parts = body.messages[1].content;
