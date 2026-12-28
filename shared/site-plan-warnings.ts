@@ -7,8 +7,8 @@ import { toNum } from './site-plan-schedule.js';
 import { isSiteDepartment, lateLevel, workDaysBetween, type WarnLevel } from './site-plan.js';
 import { unfinishedWaits, type WorkItem, type WorkLink } from './site-work.js';
 
-export type WarningType = 'NOT_FINISHED' | 'REPORTED_NOT_DONE' | 'NOT_STARTED' | 'NO_ENTRY' | 'OUT_OF_ORDER' | 'OPENING_AT_RISK';
-export const WARNING_TYPES: readonly WarningType[] = ['NOT_FINISHED', 'REPORTED_NOT_DONE', 'NOT_STARTED', 'NO_ENTRY', 'OUT_OF_ORDER', 'OPENING_AT_RISK'];
+export type WarningType = 'NOT_FINISHED' | 'REPORTED_NOT_DONE' | 'NOT_STARTED' | 'NO_ENTRY' | 'OUT_OF_ORDER' | 'OPENING_AT_RISK' | 'CHECK_OPEN';
+export const WARNING_TYPES: readonly WarningType[] = ['NOT_FINISHED', 'REPORTED_NOT_DONE', 'NOT_STARTED', 'NO_ENTRY', 'OUT_OF_ORDER', 'OPENING_AT_RISK', 'CHECK_OPEN'];
 /** Site items go to supervisors and heads; office items to heads only. */
 export type Audience = 'SITE' | 'HEADS';
 
@@ -39,6 +39,8 @@ export interface WarnInput {
   reportedMoves: Map<string, 'STARTED' | 'PROGRESS' | 'DONE'>;
   /** Dates (YYYY-MM-DD) that have at least one report. */
   reportDates: Set<string>;
+  /** Checks that are not complete yet, each gating one plan item. */
+  openChecks?: { gateKey: string; title: string; ifMissed: string | null; impact: string | null }[];
 }
 
 export interface DesiredWarning {
@@ -112,6 +114,30 @@ export function evaluateWarnings(input: WarnInput): Evaluation {
       activityKey: a.key,
       message: `${shortName(a.name)} was ${move === 'DONE' ? 'finished' : 'started'} while it still waits for: ${names.join('; ')}${rest}.`,
       reason: why,
+      audience: audienceOf(a),
+    });
+  }
+
+  // A gated item reported done while one of its checks is still open: say what happens if the check is missed.
+  evaluated.add('CHECK_OPEN');
+  const open = new Map<string, NonNullable<WarnInput['openChecks']>>();
+  for (const c of input.openChecks ?? []) {
+    if (!open.has(c.gateKey)) open.set(c.gateKey, []);
+    (open.get(c.gateKey) as NonNullable<WarnInput['openChecks']>).push(c);
+  }
+  for (const [k, move] of input.reportedMoves) {
+    const a = byKey.get(k);
+    const checks = open.get(k);
+    if (!a || a.isRecord || a.status !== 'DONE' || move !== 'DONE' || !checks?.length) continue;
+    const first = checks[0];
+    const hard = ['cannot_fix', 'safety', 'licence'].includes(String(first.impact));
+    desired.push({
+      dedupeKey: key('CHECK_OPEN', a.key),
+      type: 'CHECK_OPEN',
+      level: hard ? 'RED' : 'AMBER',
+      activityKey: a.key,
+      message: `${shortName(a.name)} marked done while a check is open: ${shortName(first.title)}${checks.length > 1 ? ` (+${checks.length - 1} more)` : ''}.${first.ifMissed ? ` If missed: ${first.ifMissed}.` : ''}`,
+      reason: null,
       audience: audienceOf(a),
     });
   }

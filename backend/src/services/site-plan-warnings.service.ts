@@ -4,7 +4,7 @@
  * and tell the right people: one push for a new red warning, one daily summary after 20:00 India time.
  * Site items go to supervisors and heads; office items to heads only.
  */
-import { UserRole, evaluateWarnings, hourIST, isAdminRole, reconcile, summaryLine, todayIST, type DesiredWarning, type LastLine, type WarnItem } from '@hospital-erp/shared';
+import { UserRole, checkComplete, evaluateWarnings, hourIST, isAdminRole, reconcile, summaryLine, todayIST, type DesiredWarning, type LastLine, type WarnItem } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { logger } from '../utils/logger';
 import { notifyUsers } from './push.service';
@@ -74,6 +74,13 @@ export async function refreshWarnings(projectId: string, opts: { now?: Date; pus
   const reportRows = await prisma.sitePlanReport.findMany({ where: { projectId, createdAt: { gte: recent } }, select: { reportDate: true } });
   const reportDates = new Set(reportRows.map((r) => r.reportDate));
 
+  // Checks still open, with the "if missed" text of their template.
+  const templates = new Map(((plan.config as { checkTemplates?: { code: string; kind: string; if_missed?: string; impact?: string }[] } | null)?.checkTemplates ?? []).map((t) => [t.code, t]));
+  const checkRows = await prisma.sitePlanCheck.findMany({ where: { projectId, gateKey: { not: null } } });
+  const openChecks = checkRows
+    .filter((c) => !checkComplete(templates.get(c.template)?.kind ?? '', c))
+    .map((c) => ({ gateKey: c.gateKey as string, title: c.title, ifMissed: templates.get(c.template)?.if_missed ?? null, impact: templates.get(c.template)?.impact ?? null }));
+
   const opening = activities.find((a) => a.isOpening);
   const ev = evaluateWarnings({
     today,
@@ -88,6 +95,7 @@ export async function refreshWarnings(projectId: string, opts: { now?: Date; pus
     lastLines,
     reportedMoves,
     reportDates,
+    openChecks,
   });
 
   const existing = await prisma.sitePlanWarning.findMany({ where: { projectId, OR: [{ status: 'OPEN' }, { dedupeKey: { in: ev.desired.map((d) => d.dedupeKey) } }] } });

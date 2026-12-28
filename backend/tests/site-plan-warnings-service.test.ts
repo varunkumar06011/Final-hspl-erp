@@ -18,6 +18,7 @@ Object.assign(db, {
   sitePlanLink: { findMany: vi.fn(async () => S.links) },
   sitePlanReportLine: { findMany: vi.fn(async () => S.lines) },
   sitePlanReport: { findMany: vi.fn(async () => S.reports) },
+  sitePlanCheck: { findMany: vi.fn(async () => [] as Row[]) },
   sitePlanWarning: {
     findMany: vi.fn(async ({ where }: Row = {}) => S.warnings.filter((w) => ok(w, where))),
     count: vi.fn(async ({ where }: Row) => S.warnings.filter((w) => ok(w, where)).length),

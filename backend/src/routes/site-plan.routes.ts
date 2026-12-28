@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { Permission, canAdminSitePlan, isPlanHead } from '@hospital-erp/shared';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
+import { idempotent } from '../middleware/idempotency';
 import { listWarnings, refreshWarnings } from '../services/site-plan-warnings.service';
+import { blocking, connections, grid, lateItems, listChecks, listOffice, signCheck, unblockCount, updateOffice } from '../services/site-plan-extras.service';
 import {
   activityDetail,
   correctActivity,
@@ -79,9 +81,45 @@ router.get(
 router.get(
   '/activities/:key',
   wrap(async (req, res) => {
-    res.json({ data: await activityDetail(requireProjectId(req), String(req.params.key)) });
+    const projectId = requireProjectId(req);
+    const key = String(req.params.key);
+    const [detail, checks, unblocksCount] = await Promise.all([activityDetail(projectId, key), listChecks(projectId, { activityKey: key }), unblockCount(projectId, key)]);
+    res.json({ data: { ...detail, checks, unblocksCount } });
   }),
 );
+
+// ── Checks, office items, connections, floor grid, short answers ──
+router.get('/checks', wrap(async (req, res) => {
+  const activityKey = typeof req.query.activityKey === 'string' ? req.query.activityKey : undefined;
+  res.json({ data: await listChecks(requireProjectId(req), { activityKey, open: req.query.open === 'true' }) });
+}));
+router.post('/checks/:id/sign', idempotent, wrap(async (req, res) => {
+  const body = z.object({ who: z.enum(['SITE', 'MEP', 'VENDOR', 'DONE']), name: z.string().max(80).optional(), undo: z.boolean().optional() }).parse(req.body);
+  const projectId = requireProjectId(req);
+  const out = await signCheck(projectId, { id: req.user!.id, role: req.user!.role, extraPermissions: req.user!.extraPermissions }, String(req.params.id), body);
+  await refreshWarnings(projectId).catch(() => undefined);
+  res.json({ data: out });
+}));
+router.get('/office', wrap(async (req, res) => {
+  res.json({ data: await listOffice(requireProjectId(req)) });
+}));
+router.patch('/office/:kind/:code', headOnly, wrap(async (req, res) => {
+  const body = z.object({ status: z.string().optional(), note: z.string().max(300).nullable().optional() }).parse(req.body);
+  res.json({ data: await updateOffice(requireProjectId(req), { id: req.user!.id }, String(req.params.kind), String(req.params.code), body) });
+}));
+router.get('/connections', wrap(async (req, res) => {
+  res.json({ data: await connections(requireProjectId(req)) });
+}));
+router.get('/grid', wrap(async (req, res) => {
+  res.json({ data: await grid(requireProjectId(req)) });
+}));
+router.get('/blocking', wrap(async (req, res) => {
+  const q = z.object({ q: z.string().min(1).max(120) }).parse(req.query).q;
+  res.json({ data: await blocking(requireProjectId(req), q) });
+}));
+router.get('/late', wrap(async (req, res) => {
+  res.json({ data: await lateItems(requireProjectId(req)) });
+}));
 
 const correctionSchema = z.object({
   status: z.enum(['NOT_STARTED', 'IN_PROGRESS', 'DONE']).optional(),

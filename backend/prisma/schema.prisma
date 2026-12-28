@@ -2790,3 +2790,51 @@ model SitePlanWarning {
   @@index([projectId, activityKey])
   @@map("site_plan_warnings")
 }
+
+// A check that gates one plan item (a licence, a test, a pour checklist). Pour checklists need three sign-offs.
+model SitePlanCheck {
+  id            String    @id @default(uuid()) @db.Uuid
+  projectId     String    @db.Uuid
+  planId        String    @db.Uuid
+  key           String // Q001
+  template      String // the check template code in the plan config (kind, "if missed" text, authority...)
+  floor         String?
+  title         String
+  gateKey       String? // the plan item this check gates
+  ownerUsername String?
+  siteBy        String?   @db.Uuid
+  siteAt        DateTime?
+  mepBy         String?   @db.Uuid
+  mepAt         DateTime?
+  vendorName    String? // the OT/ICU vendor's person (not a user of the app)
+  vendorBy      String?   @db.Uuid // who recorded the vendor's sign-off
+  vendorAt      DateTime?
+  doneBy        String?   @db.Uuid
+  doneAt        DateTime?
+  note          String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([projectId, key])
+  @@index([projectId, gateKey])
+  @@map("site_plan_checks")
+}
+
+// Office items kept by heads: approvals, long-lead items, drawing issues and data conflicts.
+model SitePlanOfficeItem {
+  id        String   @id @default(uuid()) @db.Uuid
+  projectId String   @db.Uuid
+  planId    String   @db.Uuid
+  kind      String // APPROVAL | LONG_LEAD | DRAWING | CONFLICT
+  code      String
+  data      Json // the record as imported
+  status    String
+  note      String?
+  updatedBy String?  @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, kind, code])
+  @@index([projectId, kind])
+  @@map("site_plan_office_items")
+}

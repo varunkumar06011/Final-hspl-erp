@@ -95,6 +95,23 @@ describe('assistant tool registry (hard limits)', () => {
     for (const t of TOOLS) expect(t.declaration.name).not.toMatch(forbidden);
   });
 
+  it('read tools are exactly the reviewed list (the two plan tools only read)', () => {
+    const reads = TOOLS.filter((t) => t.kind === 'read').map((t) => t.declaration.name).sort();
+    expect(reads).toEqual(['describe_data', 'get_record', 'list_records', 'my_tasks', 'plan_blocking', 'plan_late', 'query_data', 'search_records']);
+  });
+
+  it('plan_blocking and plan_late only GET the plan routes and return the short lines', async () => {
+    mCallApi.mockResolvedValueOnce({ ok: true, status: 200, body: { data: { found: true, lines: ['GF slab pour waits for:', '- Pour checklist'] } } });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the tool registry is loosely typed
+    const out = await (TOOLS_BY_NAME['plan_blocking'] as any).run({ item: 'gf slab pour' }, { auth: 'Bearer tok' });
+    expect(mCallApi).toHaveBeenCalledWith('Bearer tok', 'GET', '/site-plan/blocking', { query: { q: 'gf slab pour' } });
+    expect(JSON.stringify(out.result)).toContain('Pour checklist');
+    mCallApi.mockResolvedValueOnce({ ok: true, status: 200, body: { data: { lines: ['Nothing is late.'] } } });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the tool registry is loosely typed
+    await (TOOLS_BY_NAME['plan_late'] as any).run({}, { auth: 'Bearer tok' });
+    expect(mCallApi).toHaveBeenLastCalledWith('Bearer tok', 'GET', '/site-plan/late');
+  });
+
   it('write tools are exactly the reviewed creates and actions', () => {
     const writes = TOOLS.filter((t) => t.kind === 'write').map((t) => t.declaration.name).sort();
     expect(writes).toEqual([

@@ -78,7 +78,11 @@
     "UNDO": "Undone",
     "REMATCH": "Moved to another item",
     "by": "by {{name}}",
-    "words": "Words: {{text}}"
+    "words": "Words: {{text}}",
+    "CHECK": "Check signed",
+    "OFFICE": "Office item updated",
+    "NOT_DONE": "Reported not done",
+    "DAILY_SUMMARY": "Daily summary"
   },
   "setupPage": {
     "back": "Back to plan",
@@ -132,5 +136,98 @@
     "showLess": "Show less",
     "open": "Open item",
     "reason": "Reason: {{reason}}"
+  },
+  "views": {
+    "plan": "Plan",
+    "checks": "Checks",
+    "office": "Office",
+    "connections": "Connections",
+    "floors": "Floors"
+  },
+  "why": {
+    "title": "Why can't this start?",
+    "none": "Nothing is stopping it. It can start.",
+    "checkOpen": "Check open: {{title}}",
+    "unblocks": "What does this unblock?",
+    "unblocksCount": "{{count}} items wait for it, directly or later.",
+    "nothing": "Nothing waits for it."
+  },
+  "checks": {
+    "title": "Checks",
+    "help": "Pour checklists need three sign-offs. Other checks are marked done once.",
+    "openOnly": "Open only",
+    "all": "All",
+    "empty": "No checks.",
+    "gates": "Gates: {{name}}",
+    "ifMissed": "If missed: {{text}}",
+    "before": "Needed before: {{text}}",
+    "pourSite": "Site engineer",
+    "pourMep": "MEP engineer",
+    "pourVendor": "OT/ICU vendor",
+    "signed": "Signed",
+    "sign": "Sign",
+    "vendorName": "Vendor person's name",
+    "markDone": "Mark done",
+    "done": "Done",
+    "undo": "Take back",
+    "complete": "Complete",
+    "missing": "Missing: {{who}}",
+    "saved": "Saved.",
+    "item": "For item"
+  },
+  "office": {
+    "title": "Office items",
+    "help": "Kept by heads. Dates come from the plan.",
+    "approvals": "Approvals",
+    "longLead": "Long-lead items",
+    "drawings": "Drawing issues",
+    "conflicts": "Data conflicts",
+    "applyBy": "Apply by {{date}}",
+    "orderBy": "Order by {{date}}",
+    "neededBy": "Needed by {{date}}",
+    "closeBy": "Close by {{date}}",
+    "forecast": "Plan forecast {{date}}",
+    "overdue": "Overdue",
+    "status": "Status",
+    "note": "Note",
+    "saveNote": "Save note",
+    "empty": "None.",
+    "gate": "For: {{name}}",
+    "raised": "Raised with {{who}}",
+    "authority": "Authority: {{who}}",
+    "statusNames": {
+      "NOT_APPLIED": "Not applied",
+      "APPLIED": "Applied",
+      "APPROVED": "Approved",
+      "NOT_ORDERED": "Not ordered",
+      "ORDERED": "Ordered",
+      "DELIVERED": "Delivered",
+      "OPEN": "Open",
+      "CLOSED": "Closed",
+      "RESOLVED": "Resolved"
+    },
+    "headsOnly": "Only heads can change these."
+  },
+  "connections": {
+    "title": "Connections",
+    "help": "What each block of work waits for and what it unblocks.",
+    "progress": "{{done}} of {{total}} done",
+    "late": "{{count}} late",
+    "waitsFor": "Waits for",
+    "unblocks": "Unblocks",
+    "links": "{{count}} links",
+    "none": "Nothing."
+  },
+  "grid": {
+    "title": "Floors",
+    "help": "Each floor against its slab, walls, services, ceiling and finishes: done / total.",
+    "floor": "Floor",
+    "slab": "Slab",
+    "walls": "Walls",
+    "services": "Services",
+    "ceiling": "Ceiling",
+    "finishes": "Finishes",
+    "late": "{{count}} late",
+    "none": "-"
   }
 }

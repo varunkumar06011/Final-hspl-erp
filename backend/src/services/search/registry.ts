@@ -102,6 +102,8 @@ export const EXCLUDED_MODELS: Record<string, string> = {
   SitePlanActivity: 'the road-to-opening plan has its own screen (/site-plan) with filters',
   SitePlanLink: 'plan links, technical',
   SitePlanEvent: 'plan history, shown on the item',
+  SitePlanCheck: 'plan checks are listed on the plan screen',
+  SitePlanOfficeItem: 'office items (approvals, long-lead, drawings, conflicts) are listed on the plan screen',
   SitePlanWarning: 'plan warnings are shown on the plan screen and in My Work',
   SitePlanReport: 'daily work reports have their own screen (Today\'s work)',
   SitePlanReportLine: 'daily work reports have their own screen (Today\'s work)',

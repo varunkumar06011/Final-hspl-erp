@@ -15,6 +15,8 @@ import {
   workDaysBetween,
   addCalendarDays,
   IMPORT_CONTENT_FIELDS,
+  normalizeOfficeStatus,
+  type OfficeKind,
   SITE_PLAN_PROJECT_CODE,
   type ImportDiff,
   type PlanFile,
@@ -252,6 +254,9 @@ export async function importPlan(projectId: string, userId: string, raw: unknown
         if (old && old.lag !== l.lag) await tx.sitePlanLink.update({ where: { id: old.id }, data: { lag: l.lag } });
       }
 
+      // Checks that gate items, and the office records. A re-import updates their wording and never touches sign-offs or status.
+      await syncChecksAndOffice(tx, projectId, plan.id, file);
+
       await logEvent(tx, {
         projectId,
         action: 'IMPORT',
@@ -443,4 +448,39 @@ export async function activityDetail(projectId: string, key: string) {
   const users = await prisma.user.findMany({ where: { id: { in: [...new Set(events.map((e) => e.byUserId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } });
   const name = new Map(users.map((u) => [u.id, u.name]));
   return { activity: me, waitsFor, unblocks, history: events.map((e) => ({ ...e, byName: e.byUserId ? name.get(e.byUserId) ?? null : null })) };
+}
+
+type FileCheck = { key: string; template: string; floor?: string | null; title: string; gate_activity?: string | null; owner_username?: string | null };
+
+async function syncChecksAndOffice(tx: Prisma.TransactionClient, projectId: string, planId: string, file: PlanFile): Promise<void> {
+  const checks = ((file.checks ?? []) as FileCheck[]).filter((c) => c && typeof c.key === 'string');
+  const have = new Map((await tx.sitePlanCheck.findMany({ where: { projectId }, select: { id: true, key: true } })).map((c) => [c.key, c.id]));
+  const create: Prisma.SitePlanCheckCreateManyInput[] = [];
+  for (const c of checks) {
+    const content = { template: String(c.template), floor: c.floor ?? null, title: String(c.title).slice(0, 500), gateKey: c.gate_activity ?? null, ownerUsername: c.owner_username ?? null };
+    const id = have.get(c.key);
+    if (id) await tx.sitePlanCheck.update({ where: { id }, data: content });
+    else create.push({ projectId, planId, key: c.key, ...content });
+  }
+  if (create.length) await tx.sitePlanCheck.createMany({ data: create });
+
+  const groups: [OfficeKind, unknown[] | undefined, (r: Record<string, unknown>) => string][] = [
+    ['APPROVAL', file.approvals, (r) => String(r.check)],
+    ['LONG_LEAD', file.long_lead, (r) => String(r.code)],
+    ['DRAWING', file.drawing_issues, (r) => String(r.code)],
+    ['CONFLICT', file.conflicts, (r) => String(r.code)],
+  ];
+  const existing = await tx.sitePlanOfficeItem.findMany({ where: { projectId }, select: { id: true, kind: true, code: true } });
+  const idOf = new Map(existing.map((e) => [`${e.kind}:${e.code}`, e.id]));
+  const fresh: Prisma.SitePlanOfficeItemCreateManyInput[] = [];
+  for (const [kind, rows, codeOf] of groups) {
+    for (const r of (rows ?? []) as Record<string, unknown>[]) {
+      const code = codeOf(r);
+      if (!code || code === 'undefined') continue;
+      const id = idOf.get(`${kind}:${code}`);
+      if (id) await tx.sitePlanOfficeItem.update({ where: { id }, data: { data: r as Prisma.InputJsonValue } });
+      else fresh.push({ projectId, planId, kind, code, data: r as Prisma.InputJsonValue, status: normalizeOfficeStatus(kind, r.status) });
+    }
+  }
+  if (fresh.length) await tx.sitePlanOfficeItem.createMany({ data: fresh });
 }

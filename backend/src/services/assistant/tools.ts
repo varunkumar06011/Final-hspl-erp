@@ -438,6 +438,34 @@ const readTools: ReadTool[] = [
       };
     },
   },
+  {
+    kind: 'read',
+    declaration: {
+      name: 'plan_blocking',
+      description:
+        'The road-to-opening plan (hospital project only): what is blocking one item, e.g. "what is blocking the GF slab pour". Pass the item as the user said it (name words or a code). Returns up to 6 short lines: what it waits for and open checks. Read-only. Answer with those lines, in a few short words, never more than 5 lines.',
+      parameters: O({ item: S('The plan item as the user said it, e.g. "ground floor slab pour" or "C12.16".') }, ['item']),
+    },
+    async run(args, ctx) {
+      const res = await callApi(ctx.auth, 'GET', '/site-plan/blocking', { query: { q: String(args.item ?? '').slice(0, 120) } });
+      if (!res.ok) throw new ToolError(apiErrorMessage(res));
+      return { result: capped(res.body?.data ?? res.body ?? {}) };
+    },
+  },
+  {
+    kind: 'read',
+    declaration: {
+      name: 'plan_late',
+      description:
+        'The road-to-opening plan (hospital project only): what is late against the saved baseline, e.g. "what is late". Returns up to 6 short lines, critical items first. Read-only. Answer with those lines, never more than 5 lines.',
+      parameters: O({}),
+    },
+    async run(_args, ctx) {
+      const res = await callApi(ctx.auth, 'GET', '/site-plan/late');
+      if (!res.ok) throw new ToolError(apiErrorMessage(res));
+      return { result: capped(res.body?.data ?? res.body ?? {}) };
+    },
+  },
 ];
 
 /** A table for the chat UI from a data-query answer (rows or groups). */

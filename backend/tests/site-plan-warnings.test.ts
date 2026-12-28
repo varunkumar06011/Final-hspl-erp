@@ -61,6 +61,20 @@ describe('each row of the table', () => {
     expect(warn.message).toBe('GF slab pour was finished while it still waits for: Pour checklist.');
   });
 
+  it('Check open: a gated item reported done while its check is open, with the "if missed" text', () => {
+    const items = [base('POUR', 'GF slab pour', { status: 'DONE', plannedFinish: '2027-02-01' })];
+    const moves = new Map<string, 'STARTED' | 'PROGRESS' | 'DONE'>([['POUR', 'DONE']]);
+    const checks = [{ gateKey: 'POUR', title: 'Sleeves through beams checked', ifMissed: 'Holes drilled later cut the bars', impact: 'cannot_fix' }];
+    const d = evaluateWarnings(input(items, { reportedMoves: moves, openChecks: checks })).desired;
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ type: 'CHECK_OPEN', level: 'RED' });
+    expect(d[0].message).toContain('If missed: Holes drilled later cut the bars.');
+    expect(evaluateWarnings(input(items, { reportedMoves: moves, openChecks: [{ ...checks[0], impact: 'delay' }] })).desired[0].level).toBe('AMBER');
+    // closed once the check is complete (no open checks), or the item is not reported done
+    expect(evaluateWarnings(input(items, { reportedMoves: moves, openChecks: [] })).desired).toEqual([]);
+    expect(evaluateWarnings(input(items, { openChecks: checks })).desired).toEqual([]);
+  });
+
   it('Opening at risk: forecast after the opening date is red, with or without a baseline', () => {
     const d = evaluateWarnings(input([], { forecastOpening: '2027-10-14', trackingStart: null })).desired;
     expect(d).toHaveLength(1);

@@ -17,6 +17,8 @@ import {
   Stack,
   Tab,
   Tabs,
+  ToggleButton,
+  ToggleButtonGroup,
   TextField,
   Typography,
 } from '@mui/material';
@@ -27,6 +29,10 @@ import { useAuthStore } from '../stores/authStore';
 import { useToast } from '../components/ToastProvider';
 import { apiError, fmtPlanDate, STATUS_COLOR, type PlanItem } from '../utils/sitePlan';
 import SitePlanWarnings from '../components/siteplan/SitePlanWarnings';
+import ChecksView, { CheckCard, type PlanCheck } from '../components/siteplan/ChecksView';
+import OfficeView from '../components/siteplan/OfficeView';
+import ConnectionsView from '../components/siteplan/ConnectionsView';
+import FloorGrid from '../components/siteplan/FloorGrid';
 import { invalidatePlanQueries } from '../components/siteplan/SiteWorkEntry';
 
 interface Overview {
@@ -47,6 +53,7 @@ export default function SitePlanPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const isAdmin = !!user && canAdminSitePlan(user.role, user.extraPermissions);
+  const [view, setView] = useState<'plan' | 'checks' | 'office' | 'connections' | 'floors'>('plan');
   const [tab, setTab] = useState<PlanTab>('today');
   const [floor, setFloor] = useState('');
   const [department, setDepartment] = useState('');
@@ -130,6 +137,19 @@ export default function SitePlanPage() {
 
       <SitePlanWarnings onOpen={setOpenKey} />
 
+      <ToggleButtonGroup exclusive size="small" value={view} onChange={(_e, v) => v && setView(v)} sx={{ mb: 1.5, display: 'flex', flexWrap: 'wrap' }}>
+        {(['plan', 'checks', 'office', 'connections', 'floors'] as const).map((v) => (
+          <ToggleButton key={v} value={v} sx={{ flex: '1 1 auto', textTransform: 'none' }}>{t(`views.${v}`)}</ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+
+      {view === 'checks' && <ChecksView canUndo={!!user && isPlanHead(user.role, user.extraPermissions)} />}
+      {view === 'office' && <OfficeView canEdit={!!user && isPlanHead(user.role, user.extraPermissions)} />}
+      {view === 'connections' && <ConnectionsView />}
+      {view === 'floors' && <FloorGrid />}
+
+      {view === 'plan' && (
+      <>
       <Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons={false} sx={{ mb: 1 }}>
         {TABS.map((k) => (
           <Tab key={k} value={k} label={t(`tabs.${k}`)} />
@@ -163,6 +183,8 @@ export default function SitePlanPage() {
           <ItemCard key={a.key} a={a} onOpen={() => setOpenKey(a.key)} />
         ))}
       </Stack>
+      </>
+      )}
 
       {openKey && (
         <ItemDialog
@@ -207,6 +229,8 @@ interface Detail {
   waitsFor: { key: string; code: string | null; name: string; status: string; isRecord: boolean; forecastFinish: string | null }[];
   unblocks: { key: string; code: string | null; name: string; status: string; isRecord: boolean }[];
   history: { id: string; action: string; createdAt: string; byName: string | null; originalText: string | null; reason: string | null; toData: Record<string, unknown> | null }[];
+  checks: PlanCheck[];
+  unblocksCount: number;
 }
 
 function ItemDialog({ itemKey, canEdit, onClose }: { itemKey: string; canEdit: boolean; onClose: () => void }) {
@@ -253,19 +277,34 @@ function ItemDialog({ itemKey, canEdit, onClose }: { itemKey: string; canEdit: b
               <Info label={t('item.float')} value={a.floatDays == null ? '-' : t('item.floatDays', { days: a.floatDays })} />
             </Box>
             <Divider />
-            <Typography variant="subtitle2">{t('item.waitsFor')}</Typography>
-            {d.waitsFor.filter((x) => !x.isRecord).length === 0 && <Typography variant="body2" color="text.secondary">{t('item.nothingWaits')}</Typography>}
+            <Typography variant="subtitle2">{t('why.title')}</Typography>
+            {d.waitsFor.filter((x) => !x.isRecord && x.status !== 'DONE').length === 0 && d.checks.every((c) => c.complete) && <Typography variant="body2" color="success.main">{t('why.none')}</Typography>}
             {d.waitsFor.filter((x) => !x.isRecord).map((x) => (
               <Stack key={x.key} direction="row" justifyContent="space-between" spacing={1}>
-                <Typography variant="body2">{[x.code, x.name].filter(Boolean).join(' ')}</Typography>
+                <Typography variant="body2" sx={x.status === 'DONE' ? { textDecoration: 'line-through', opacity: 0.6 } : undefined}>{[x.code, x.name].filter(Boolean).join(' ')}</Typography>
                 <Chip size="small" color={STATUS_COLOR[x.status]} label={t(`status.${x.status}`)} />
               </Stack>
             ))}
-            <Typography variant="subtitle2">{t('item.unblocks')}</Typography>
-            {d.unblocks.filter((x) => !x.isRecord).length === 0 && <Typography variant="body2" color="text.secondary">{t('item.nothingUnblocks')}</Typography>}
+            {d.checks.filter((c) => !c.complete).map((c) => (
+              <Typography key={c.id} variant="body2" color="warning.main">{t('why.checkOpen', { title: c.title })}</Typography>
+            ))}
+            <Typography variant="subtitle2">{t('why.unblocks')}</Typography>
+            {d.unblocks.filter((x) => !x.isRecord).length === 0 && <Typography variant="body2" color="text.secondary">{t('why.nothing')}</Typography>}
             {d.unblocks.filter((x) => !x.isRecord).slice(0, 12).map((x) => (
               <Typography key={x.key} variant="body2">{[x.code, x.name].filter(Boolean).join(' ')}</Typography>
             ))}
+            {d.unblocksCount > 0 && <Typography variant="caption" color="text.secondary">{t('why.unblocksCount', { count: d.unblocksCount })}</Typography>}
+            {d.checks.length > 0 && (
+              <>
+                <Divider />
+                <Typography variant="subtitle2">{t('checks.title')}</Typography>
+                <Stack spacing={1}>
+                  {d.checks.map((c) => (
+                    <CheckCard key={c.id} c={c} canUndo={canEdit} />
+                  ))}
+                </Stack>
+              </>
+            )}
             <Divider />
             <Typography variant="subtitle2">{t('item.history')}</Typography>
             {d.history.length === 0 && <Typography variant="body2" color="text.secondary">{t('item.noHistory')}</Typography>}

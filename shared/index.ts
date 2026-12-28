@@ -18,3 +18,4 @@ export * from './site-plan-schedule.js';
 export * from './site-plan.js';
 export * from './site-work.js';
 export * from './site-plan-warnings.js';
+export * from './site-plan-views.js';
