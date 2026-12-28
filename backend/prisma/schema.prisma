@@ -1401,6 +1401,7 @@ model WorkTask {
   followUpBy        String?
   linkedQuotationId String?   @db.Uuid
   linkedPoId        String?   @db.Uuid
+  planActivityId    String?   @db.Uuid // the site plan item a daily report was matched to (SITE_WORK tasks)
   createdBy         String    @db.Uuid
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -1418,6 +1419,7 @@ model WorkTask {
   @@index([status])
   @@index([projectId, deletedAt])
   @@index([projectId, status])
+  @@index([projectId, planActivityId, scheduledDate])
   @@map("work_tasks")
 }
 
@@ -2710,4 +2712,57 @@ model SitePlanEvent {
   @@index([projectId, activityKey, createdAt])
   @@index([projectId, createdAt])
   @@map("site_plan_events")
+}
+
+// What the supervisor typed (or tapped) for a day. The raw words are saved first, before anything is matched.
+model SitePlanReport {
+  id         String   @id @default(uuid()) @db.Uuid
+  projectId  String   @db.Uuid
+  userId     String   @db.Uuid
+  reportDate String // the day the work was done ('YYYY-MM-DD', India); today or up to 7 days back
+  rawText    String
+  source     String   @default("TEXT") // TEXT | TAPS
+  ai         String   @default("OK") // OK | OFF | FAILED | NONE (taps need no AI)
+  createdAt  DateTime @default(now())
+
+  lines SitePlanReportLine[]
+
+  @@index([projectId, reportDate])
+  @@index([projectId, userId, createdAt])
+  @@map("site_plan_reports")
+}
+
+// One piece of work in a report: what was understood and what was done about it.
+model SitePlanReportLine {
+  id          String   @id @default(uuid()) @db.Uuid
+  reportId    String   @db.Uuid
+  projectId   String   @db.Uuid
+  position    Int      @default(0)
+  phrase      String
+  activityKey String?
+  action      String? // STARTED | PROGRESS | DONE | NOT_DONE | BLOCKED | PLAN (null when the AI was off)
+  percent     Int?
+  reason      String?
+  mode        String   @default("UNMATCHED") // AUTO | ASK | UNMATCHED
+  state       String   @default("OTHER") // APPLIED | ASKING | OTHER | PLAN | UNDONE
+  askKind     String? // CHOOSE | WARN | FLOOR | ALREADY_DONE
+  choices     Json?
+  waiting     Json?
+  note        String?
+  warnReason  String? // the supervisor's reason when the item was out of order
+  daysLeft    Int?
+  before      Json? // plan state and task before this change, for Undo
+  after       Json?
+  workTaskId  String?  @db.Uuid
+  appliedBy   String?  @db.Uuid
+  appliedAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  report SitePlanReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@index([projectId, state])
+  @@index([projectId, activityKey])
+  @@map("site_plan_report_lines")
 }

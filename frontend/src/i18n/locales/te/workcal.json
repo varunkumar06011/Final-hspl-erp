@@ -36,5 +36,7 @@
   "moreTasks_one": "+{{count}} పని",
   "moreTasks_other": "+{{count}} పనులు",
   "moreDeadlines_one": "+{{count}} గడువు",
-  "moreDeadlines_other": "+{{count}} గడువులు"
+  "moreDeadlines_other": "+{{count}} గడువులు",
+  "planChip": "{{count}} ప్లాన్",
+  "planned": "సైట్ ప్లాన్‌లో ప్లాన్ చేసినవి"
 }

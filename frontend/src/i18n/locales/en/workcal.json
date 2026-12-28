@@ -36,5 +36,7 @@
   "moreTasks_one": "+{{count}} task",
   "moreTasks_other": "+{{count}} tasks",
   "moreDeadlines_one": "+{{count}} deadline",
-  "moreDeadlines_other": "+{{count}} deadlines"
+  "moreDeadlines_other": "+{{count}} deadlines",
+  "planChip": "{{count}} planned",
+  "planned": "Planned in the site plan"
 }

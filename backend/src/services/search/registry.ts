@@ -102,6 +102,8 @@ export const EXCLUDED_MODELS: Record<string, string> = {
   SitePlanActivity: 'the road-to-opening plan has its own screen (/site-plan) with filters',
   SitePlanLink: 'plan links, technical',
   SitePlanEvent: 'plan history, shown on the item',
+  SitePlanReport: 'daily work reports have their own screen (Today\'s work)',
+  SitePlanReportLine: 'daily work reports have their own screen (Today\'s work)',
   PendingReminder: 'reminder audit trail; shown in the reminder history dialog',
   AuditLog: 'system trail with raw JSON snapshots; has its own page',
   AssetScan: 'high-volume scan log',

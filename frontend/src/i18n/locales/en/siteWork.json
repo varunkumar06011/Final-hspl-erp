@@ -1,0 +1,80 @@
+{
+  "title": "Today's work",
+  "subtitle": "What was done on site",
+  "noPlan": "The plan has not been imported yet.",
+  "planned": {
+    "title": "Planned today",
+    "empty": "Nothing is planned for today.",
+    "done": "Done",
+    "part": "Part done",
+    "notDone": "Not done",
+    "waiting": "Saving...",
+    "reasonLabel": "Why not? (short)",
+    "critical": "Critical"
+  },
+  "entry": {
+    "title": "What work was done today?",
+    "titleOn": "What work was done on {{date}}?",
+    "placeholder": "gf slab rod work done, sleeves half done",
+    "hint": "Short words are enough. English, Telugu, or both.",
+    "date": "Date",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "send": "Save",
+    "sending": "Saving...",
+    "tooLong": "Keep it short.",
+    "failed": "Could not save. Your words were not lost: try again."
+  },
+  "result": {
+    "title": "What I understood",
+    "DONE": "marked done",
+    "STARTED": "marked started",
+    "PROGRESS": "part done",
+    "PROGRESS_PCT": "part done, {{percent}}%",
+    "NOT_DONE": "not done noted",
+    "BLOCKED": "blocked noted",
+    "reasonLine": "Reason: {{reason}}",
+    "alreadyDone": "already done",
+    "other": "Saved as other work. A head will look at it.",
+    "plan": "A plan for later. Nothing marked.",
+    "undone": "Undone.",
+    "undo": "Undo",
+    "undoFailed": "Could not undo.",
+    "change": "Change item",
+    "daysLeft": "{{count}} more days",
+    "more": "More",
+    "daysQuestion": "How many more days?",
+    "daysOk": "Saved: {{count}} more days.",
+    "daysPlaceholder": "Days",
+    "offered": "Which one?",
+    "noneOfThese": "None of these",
+    "chooseWhat": "What happened?",
+    "floorQuestion": "Which floor or item?",
+    "warnTitle": "It still waits for:",
+    "warnAsk": "Why is it going ahead? (short reason)",
+    "warnConfirm": "Mark anyway",
+    "alreadyDoneAsk": "This is already done. Reopen it?",
+    "askAI": "AI is off. Pick the item:",
+    "reasonNeeded": "Type a short reason."
+  },
+  "rematch": {
+    "title": "Change the item",
+    "help": "The old change is reversed and the new one applied.",
+    "item": "Item",
+    "apply": "Apply",
+    "cancel": "Cancel"
+  },
+  "other": {
+    "title": "Other work (for heads)",
+    "empty": "Nothing waiting.",
+    "by": "{{name}} on {{date}}"
+  },
+  "list": {
+    "mine": "Your entries for this day",
+    "empty": "No entries yet."
+  },
+  "calendar": {
+    "planned": "Planned in the site plan",
+    "chip": "{{count}} planned"
+  }
+}

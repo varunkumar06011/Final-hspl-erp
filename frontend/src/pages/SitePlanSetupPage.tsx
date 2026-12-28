@@ -24,6 +24,7 @@ import api from '../config/api';
 import { useAuthStore } from '../stores/authStore';
 import { useToast } from '../components/ToastProvider';
 import { apiError, fmtPlanDate, STATUS_COLOR } from '../utils/sitePlan';
+import { invalidatePlanQueries } from '../components/siteplan/SiteWorkEntry';
 
 interface Preview {
   validation: { ok: boolean; errors: string[]; counts: { activities: number; links: number; checks: number; blocks: number; critical?: number } };
@@ -51,7 +52,7 @@ export default function SitePlanSetupPage() {
   const [reason, setReason] = useState('');
   const isAdmin = !!user && canAdminSitePlan(user.role, user.extraPermissions);
 
-  const refresh = () => void qc.invalidateQueries({ queryKey: ['/site-plan'] });
+  const refresh = () => void invalidatePlanQueries(qc);
   const goLive = useQuery({ queryKey: ['/site-plan/go-live'], enabled: isAdmin, retry: false, queryFn: async () => (await api.get('/site-plan/go-live')).data.data as GoLive });
 
   const previewM = useMutation({

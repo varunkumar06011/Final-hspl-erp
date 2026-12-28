@@ -27,6 +27,7 @@ import { useAuthStore } from '../stores/authStore';
 import { useToast } from '../components/ToastProvider';
 import { apiError, fmtPlanDate, STATUS_COLOR, type PlanItem } from '../utils/sitePlan';
 import SitePlanWarnings from '../components/siteplan/SitePlanWarnings';
+import { invalidatePlanQueries } from '../components/siteplan/SiteWorkEntry';
 
 interface Overview {
   name: string;
@@ -208,7 +209,7 @@ function ItemDialog({ itemKey, canEdit, onClose }: { itemKey: string; canEdit: b
     onSuccess: () => toast.success(t('item.saved')),
     onError: (e) => toast.error(apiError(e, 'Could not save.')),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['/site-plan'] });
+      void invalidatePlanQueries(qc);
     },
   });
   const d = q.data;

@@ -28,7 +28,7 @@ const COMMERCE_ROOTS = [
 ];
 
 /** Site work. Linked to purchases only through tasks that reference quotations / POs. */
-const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/payroll', '/photos', '/inspections', '/issues', '/activities', '/site-plan'];
+const SITE_ROOTS = ['/phases', '/work-tasks', '/labour', '/payroll', '/photos', '/inspections', '/issues', '/activities', '/site-plan', '/site-work'];
 
 const DOCUMENT_ROOTS = ['/documents', '/document-library'];
 
@@ -46,7 +46,7 @@ const COMMERCE_MODELS = new Set([
   'MaterialPurchaseRequest', 'MaterialPurchaseRequestItem', 'EditAccessRequest', 'CatalogItem', 'CatalogItemSpec', 'DuplicateFlag',
   'Project', 'DropdownOption',
 ]);
-const SITE_MODELS = new Set(['Phase', 'Activity', 'SitePhoto', 'Issue', 'WorkTask', 'WorkTaskQuotation', 'Inspection', 'Staff', 'StaffAttendance', 'SitePlan', 'SitePlanActivity', 'SitePlanLink', 'SitePlanEvent']);
+const SITE_MODELS = new Set(['Phase', 'Activity', 'SitePhoto', 'Issue', 'WorkTask', 'WorkTaskQuotation', 'Inspection', 'Staff', 'StaffAttendance', 'SitePlan', 'SitePlanActivity', 'SitePlanLink', 'SitePlanEvent', 'SitePlanReport', 'SitePlanReportLine']);
 const DOCUMENT_MODELS = new Set(['Document']);
 /** Rows that hang off any record (keys carry the entity, not a path). */
 const SATELLITE_ROOTS: Record<string, string[]> = {

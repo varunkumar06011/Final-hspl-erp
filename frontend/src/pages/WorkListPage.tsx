@@ -50,6 +50,7 @@ import { enumToOptions, formatDate, STATUS_COLORS } from '../utils/enumOptions';
 import api, { extractErrorMessage } from '../config/api';
 import { insertRow, patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optimistic';
 import { useAuthStore } from '../stores/authStore';
+import SiteWorkEntry from '../components/siteplan/SiteWorkEntry';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import KanbanBoard from '../components/KanbanBoard';
 
@@ -146,6 +147,7 @@ export default function WorkListPage() {
 
   const canCreateQuotation = !!user && hasPermission(user.role as UserRole, Permission.CREATE_QUOTATION, user.extraPermissions);
   const canManageWork = !!user && hasPermission(user.role as UserRole, Permission.MANAGE_WORK_TASKS, user.extraPermissions);
+  const canLogSiteWork = !!user && hasPermission(user.role as UserRole, Permission.LOG_SITE_WORK, user.extraPermissions);
 
   // Read NL query filters from URL on mount
   useUrlFilters({ search: (v) => { setSearch(v); setPage(0); }, status: (v) => { setStatusFilter(v); setPage(0); }, priority: (v) => { setPriorityFilter(v); setPage(0); }, type: (v) => { setTypeFilter(v); setPage(0); } });
@@ -311,6 +313,8 @@ export default function WorkListPage() {
           )}
         </Box>
       </Box>
+
+      {canLogSiteWork && <SiteWorkEntry compact />}
 
       {successMsg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccessMsg('')}>{successMsg}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}

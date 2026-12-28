@@ -16,6 +16,8 @@ import {
   Stack,
 } from '@mui/material';
 import ResponsiveDialog from '../components/ResponsiveDialog';
+import SiteWorkEntry from '../components/siteplan/SiteWorkEntry';
+import { useAuthStore } from '../stores/authStore';
 import RefreshButton from '../components/RefreshButton';
 import {
   Add as AddIcon,
@@ -26,7 +28,7 @@ import {
   Alarm as DeadlineIcon,
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { WorkTaskType, WorkTaskStatus, WorkTaskPriority } from '@hospital-erp/shared';
+import { WorkTaskType, WorkTaskStatus, WorkTaskPriority, Permission, UserRole, hasPermission } from '@hospital-erp/shared';
 import { enumToOptions, STATUS_COLORS } from '../utils/enumOptions';
 import { dateLocale } from '../i18n';
 import api, { extractErrorMessage } from '../config/api';
@@ -148,6 +150,28 @@ export default function WorkCalendarPage() {
       return response.data;
     },
   });
+
+  // Items of the site plan planned in this range: read-only chips (a count in each cell, the list in the day view).
+  const { data: planData } = useQuery({
+    queryKey: ['/site-work/calendar', rangeKey],
+    retry: false,
+    queryFn: async () => (await api.get('/site-work/calendar', { params: { startDate: toISODate(gridStart), endDate: toISODate(gridEnd) } })).data.data as { key: string; code: string | null; name: string; start: string; finish: string; critical: boolean }[],
+  });
+  const planByDate = useMemo(() => {
+    const map: Record<string, { key: string; code: string | null; name: string; critical: boolean }[]> = {};
+    for (const p of planData ?? []) {
+      // A long item shows on every day it is planned, up to 14 days from its start, so a cell stays readable.
+      const from = new Date(`${p.start}T00:00:00Z`).getTime();
+      const to = new Date(`${p.finish}T00:00:00Z`).getTime();
+      for (let t = from, n = 0; t <= to && n < 14; t += 86400000, n++) {
+        const k = new Date(t).toISOString().slice(0, 10);
+        (map[k] ??= []).push(p);
+      }
+    }
+    return map;
+  }, [planData]);
+  const authUser = useAuthStore((s) => s.user);
+  const canLogSiteWork = !!authUser && hasPermission(authUser.role as UserRole, Permission.LOG_SITE_WORK, authUser.extraPermissions);
 
   // Group tasks by date key for O(1) cell lookups.
   const tasksByDate = useMemo(() => {
@@ -492,6 +516,11 @@ export default function WorkCalendarPage() {
                     >
                       {day.getDate()}
                     </Typography>
+                    {(planByDate[key]?.length ?? 0) > 0 && (
+                      <Box sx={{ fontSize: 11, border: '1px dashed', borderColor: 'info.main', color: 'info.dark', borderRadius: 0.5, px: 0.5, py: '1px', mb: 0.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {tr('planChip', { count: planByDate[key].length })}
+                      </Box>
+                    )}
                     {visible.map((task) => (
                       <Box
                         key={task.id}
@@ -579,6 +608,21 @@ export default function WorkCalendarPage() {
           </Button>
         </DialogTitle>
         <DialogContent dividers>
+          {canLogSiteWork && selectedDate && selectedDate <= todayKey() && (Date.parse(todayKey()) - Date.parse(selectedDate)) / 86400000 <= 7 && (
+            <SiteWorkEntry compact date={selectedDate} />
+          )}
+          {selectedDate && (planByDate[selectedDate]?.length ?? 0) > 0 && (
+            <Box sx={{ mb: 2 }}>
+              <Typography variant="overline" color="text.secondary">{tr('planned')}</Typography>
+              <Stack spacing={0.5} sx={{ mt: 0.5 }}>
+                {planByDate[selectedDate].slice(0, 40).map((p) => (
+                  <Box key={p.key} sx={{ fontSize: 13, border: '1px dashed', borderColor: p.critical ? 'error.main' : 'info.main', borderRadius: 0.5, px: 0.75, py: 0.25 }}>
+                    {[p.code, p.name].filter(Boolean).join(' ')}
+                  </Box>
+                ))}
+              </Stack>
+            </Box>
+          )}
           {selectedTasks.length === 0 && selectedDeadlineOnly.length === 0 ? (
             <Typography color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>
               No work scheduled or due. Click “Add” to create a task for this day.

@@ -1,0 +1,88 @@
+// /api/site-work: the supervisor's daily entry against the plan. LOG_SITE_WORK for everything;
+// changing which item a line was matched to is for heads only. Writes are idempotent (a retried submit applies once).
+import { Router, Response, NextFunction } from 'express';
+import { z } from 'zod';
+import { Permission, WORK_ACTIONS, todayIST } from '@hospital-erp/shared';
+import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
+import { rbacMiddleware } from '../middleware/rbac';
+import { idempotent } from '../middleware/idempotency';
+import {
+  answerLine,
+  calendarPlanItems,
+  listOtherWork,
+  listReports,
+  plannedToday,
+  rematchLine,
+  setDaysLeft,
+  submitReport,
+  submitTaps,
+  undoLine,
+  type Actor,
+} from '../services/site-work.service';
+
+const router = Router();
+router.use(authMiddleware);
+router.use(rbacMiddleware(Permission.LOG_SITE_WORK));
+
+type Handler = (req: AuthenticatedRequest, res: Response) => Promise<void>;
+const wrap = (fn: Handler) => (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  fn(req, res).catch(next);
+};
+const actor = (req: AuthenticatedRequest): Actor => ({ id: req.user!.id, role: req.user!.role, extraPermissions: req.user!.extraPermissions });
+const action = z.enum(WORK_ACTIONS as unknown as [string, ...string[]]);
+
+router.get('/today', wrap(async (req, res) => {
+  res.json({ data: await plannedToday(requireProjectId(req), actor(req)) });
+}));
+
+router.get('/reports', wrap(async (req, res) => {
+  const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : todayIST();
+  res.json({ data: await listReports(requireProjectId(req), actor(req), date) });
+}));
+
+router.get('/other', wrap(async (req, res) => {
+  res.json({ data: await listOtherWork(requireProjectId(req), actor(req)) });
+}));
+
+router.get('/calendar', wrap(async (req, res) => {
+  const { startDate, endDate } = z.object({ startDate: z.string(), endDate: z.string() }).parse(req.query);
+  res.json({ data: await calendarPlanItems(requireProjectId(req), startDate.slice(0, 10), endDate.slice(0, 10)) });
+}));
+
+router.post('/reports', idempotent, wrap(async (req, res) => {
+  const body = z.object({ text: z.string(), reportDate: z.string().optional() }).parse(req.body);
+  res.status(201).json({ data: await submitReport(requireProjectId(req), actor(req), body) });
+}));
+
+router.post('/reports/taps', idempotent, wrap(async (req, res) => {
+  const body = z
+    .object({
+      reportDate: z.string().optional(),
+      taps: z.array(z.object({ key: z.string(), result: z.enum(['DONE', 'PART', 'NOT_DONE']), percent: z.number().int().min(0).max(100).nullable().optional(), reason: z.string().max(80).nullable().optional() })).max(60),
+    })
+    .parse(req.body);
+  res.status(201).json({ data: await submitTaps(requireProjectId(req), actor(req), body) });
+}));
+
+router.post('/lines/:id/answer', idempotent, wrap(async (req, res) => {
+  const body = z
+    .object({ key: z.string().nullable(), action: action.nullable().optional(), percent: z.number().int().min(0).max(100).nullable().optional(), reason: z.string().max(200).nullable().optional() })
+    .parse(req.body);
+  res.json({ data: await answerLine(requireProjectId(req), actor(req), String(req.params.id), body as Parameters<typeof answerLine>[3]) });
+}));
+
+router.post('/lines/:id/days', idempotent, wrap(async (req, res) => {
+  const { days } = z.object({ days: z.number().int() }).parse(req.body);
+  res.json({ data: await setDaysLeft(requireProjectId(req), actor(req), String(req.params.id), days) });
+}));
+
+router.post('/lines/:id/undo', idempotent, wrap(async (req, res) => {
+  res.json({ data: await undoLine(requireProjectId(req), actor(req), String(req.params.id)) });
+}));
+
+router.post('/lines/:id/rematch', idempotent, wrap(async (req, res) => {
+  const { key, action: act } = z.object({ key: z.string(), action: action.nullable().optional() }).parse(req.body);
+  res.json({ data: await rematchLine(requireProjectId(req), actor(req), String(req.params.id), key, (act ?? null) as Parameters<typeof rematchLine>[4]) });
+}));
+
+export default router;

@@ -47,6 +47,8 @@ export const DATA_EXCLUDED: Record<string, string> = {
   SitePlanActivity: 'the plan has its own screen; Miko answers plan questions through its own read-only plan tools',
   SitePlanLink: 'plan links, technical',
   SitePlanEvent: 'plan history, shown on the item',
+  SitePlanReport: 'daily work reports have their own screen',
+  SitePlanReportLine: 'daily work reports have their own screen',
 };
 
 /** Shared (not per-project) tables everyone may read. */
