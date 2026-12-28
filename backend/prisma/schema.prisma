@@ -2766,3 +2766,27 @@ model SitePlanReportLine {
   @@index([projectId, activityKey])
   @@map("site_plan_report_lines")
 }
+
+// One open warning per item and type (dedupeKey = type:activityKey), updated in place and closed by itself when fixed.
+model SitePlanWarning {
+  id          String    @id @default(uuid()) @db.Uuid
+  projectId   String    @db.Uuid
+  dedupeKey   String
+  type        String // NOT_FINISHED | REPORTED_NOT_DONE | NOT_STARTED | NO_ENTRY | OUT_OF_ORDER | OPENING_AT_RISK
+  level       String // AMBER | RED
+  activityKey String?
+  audience    String    @default("SITE") // SITE: supervisors and heads; HEADS: heads only
+  status      String    @default("OPEN") // OPEN | CLOSED
+  message     String
+  reason      String?
+  pushedRed   Boolean   @default(false) // a red warning is pushed once
+  firstSeenAt DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  closedAt    DateTime?
+  closeNote   String?
+
+  @@unique([projectId, dedupeKey])
+  @@index([projectId, status])
+  @@index([projectId, activityKey])
+  @@map("site_plan_warnings")
+}

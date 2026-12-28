@@ -29,7 +29,8 @@ import {
 import { prisma } from '../config/prisma';
 import { logger } from '../utils/logger';
 import { MAX_ENTRY_CHARS, isSiteWorkAiOn, readEntry } from './site-work/model';
-import { SitePlanError, logEvent, recalculate, requirePlan } from './site-plan.service';
+import { SitePlanError, logEvent, requirePlan } from './site-plan.service';
+import { recalcAndWarn } from './site-plan-warnings.service';
 
 const fail = (status: number, message: string, code?: string): never => {
   throw new SitePlanError(status, message, code);
@@ -219,7 +220,7 @@ export async function submitReport(projectId: string, actor: Actor, input: { tex
     const decisions = decideAll(entries, { items: ctx.items, links: ctx.links, today, shortlist });
     await saveDecisionLines(projectId, actor, report, decisions, ctx.byKey);
   }
-  await recalculate(projectId, { now: opts.now });
+  await recalcAndWarn(projectId, opts.now);
   return getReport(projectId, actor, report.id);
 }
 
@@ -267,7 +268,7 @@ export async function submitTaps(projectId: string, actor: Actor, input: { taps:
     return d;
   });
   await saveDecisionLines(projectId, actor, report, decisions, ctx.byKey);
-  await recalculate(projectId, { now: opts.now });
+  await recalcAndWarn(projectId, opts.now);
   return getReport(projectId, actor, report.id);
 }
 
@@ -319,7 +320,7 @@ export async function answerLine(projectId: string, actor: Actor, lineId: string
     projectId, actor, lineId: line.id, reportId: line.reportId, key: ans.key, action: action as WorkAction, percent, reportDate: line.report.reportDate, phrase: line.phrase,
     warnReason: d.askKind === 'WARN' ? reason : null, reason: line.reason,
   });
-  await recalculate(projectId, { now: opts.now });
+  await recalcAndWarn(projectId, opts.now);
   return getReport(projectId, actor, line.reportId);
 }
 
@@ -337,7 +338,7 @@ export async function setDaysLeft(projectId: string, actor: Actor, lineId: strin
     await tx.sitePlanReportLine.update({ where: { id: line.id }, data: { daysLeft: days, after: asJson({ ...before, remainingDays: days }) } });
     await logEvent(tx, { projectId, activityKey: act.key, action: 'PROGRESS', fromData: before, toData: { ...before, remainingDays: days }, originalText: line.phrase, reason: 'days left', reportId: line.reportId, byUserId: actor.id });
   });
-  await recalculate(projectId, { now: opts.now });
+  await recalcAndWarn(projectId, opts.now);
   return getReport(projectId, actor, line.reportId);
 }
 
@@ -368,7 +369,7 @@ export async function undoLine(projectId: string, actor: Actor, lineId: string, 
   if (line.state !== 'APPLIED') fail(409, 'Nothing to undo.', 'SETTLED');
   await revert(projectId, actor, line, isPlanHead(actor.role, actor.extraPermissions), 'UNDO');
   await prisma.sitePlanReportLine.update({ where: { id: line.id }, data: { state: 'UNDONE' } });
-  await recalculate(projectId, { now: opts.now });
+  await recalcAndWarn(projectId, opts.now);
   return getReport(projectId, actor, line.reportId);
 }
 
@@ -386,7 +387,7 @@ export async function rematchLine(projectId: string, actor: Actor, lineId: strin
     projectId, actor, lineId: line.id, reportId: line.reportId, key: newKey, action: useAction as WorkAction, percent: line.percent, reportDate: line.report.reportDate, phrase: line.phrase,
     reason: line.reason, eventAction: 'REMATCH',
   });
-  await recalculate(projectId, { now: opts.now });
+  await recalcAndWarn(projectId, opts.now);
   return getReport(projectId, actor, line.reportId);
 }
 

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -51,7 +51,8 @@ export default function SitePlanPage() {
   const [floor, setFloor] = useState('');
   const [department, setDepartment] = useState('');
   const [q, setQ] = useState('');
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [openKey, setOpenKey] = useState<string | null>(params.get('item'));
 
   const overview = useQuery({ queryKey: ['/site-plan/overview'], queryFn: async () => (await api.get('/site-plan/overview')).data.data as Overview | null });
   const items = useQuery({ queryKey: ['/site-plan/activities'], queryFn: async () => (await api.get('/site-plan/activities')).data.data as PlanItem[] });
@@ -163,7 +164,16 @@ export default function SitePlanPage() {
         ))}
       </Stack>
 
-      {openKey && <ItemDialog itemKey={openKey} canEdit={!!user && isPlanHead(user.role, user.extraPermissions)} onClose={() => setOpenKey(null)} />}
+      {openKey && (
+        <ItemDialog
+          itemKey={openKey}
+          canEdit={!!user && isPlanHead(user.role, user.extraPermissions)}
+          onClose={() => {
+            setOpenKey(null);
+            if (params.has('item')) setParams({}, { replace: true });
+          }}
+        />
+      )}
     </Box>
   );
 }

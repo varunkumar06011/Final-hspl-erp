@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { Permission, canAdminSitePlan, isPlanHead } from '@hospital-erp/shared';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
+import { listWarnings, refreshWarnings } from '../services/site-plan-warnings.service';
 import {
   activityDetail,
   correctActivity,
@@ -40,6 +41,13 @@ function headOnly(req: AuthenticatedRequest, res: Response, next: NextFunction):
   }
   next();
 }
+
+router.get(
+  '/warnings',
+  wrap(async (req, res) => {
+    res.json({ data: await listWarnings(requireProjectId(req), req.user!.role, req.user!.extraPermissions) });
+  }),
+);
 
 router.get(
   '/overview',
@@ -88,7 +96,9 @@ router.patch(
   headOnly,
   wrap(async (req, res) => {
     const { note, ...input } = correctionSchema.parse(req.body);
-    const row = await correctActivity(requireProjectId(req), req.user!.id, String(req.params.key), input, { note });
+    const projectId = requireProjectId(req);
+    const row = await correctActivity(projectId, req.user!.id, String(req.params.key), input, { note });
+    await refreshWarnings(projectId).catch(() => undefined);
     res.json({ data: row });
   }),
 );
@@ -108,7 +118,10 @@ router.post(
   adminOnly,
   wrap(async (req, res) => {
     const { plan } = importSchema.parse(req.body);
-    res.json({ data: await importPlan(requireProjectId(req), req.user!.id, plan) });
+    const projectId = requireProjectId(req);
+    const out = await importPlan(projectId, req.user!.id, plan);
+    await refreshWarnings(projectId).catch(() => undefined);
+    res.json({ data: out });
   }),
 );
 
@@ -124,7 +137,11 @@ router.post(
   '/tracking/start',
   adminOnly,
   wrap(async (req, res) => {
-    res.json({ data: await startTracking(requireProjectId(req), req.user!.id) });
+    const projectId = requireProjectId(req);
+    const out = await startTracking(projectId, req.user!.id);
+    // The first evaluation after the baseline is saved: no push for what was already late before it.
+    await refreshWarnings(projectId, { push: false }).catch(() => undefined);
+    res.json({ data: out });
   }),
 );
 router.post(
@@ -132,7 +149,10 @@ router.post(
   adminOnly,
   wrap(async (req, res) => {
     const { reason } = z.object({ reason: z.string() }).parse(req.body);
-    res.json({ data: await resetBaseline(requireProjectId(req), req.user!.id, reason) });
+    const projectId = requireProjectId(req);
+    const out = await resetBaseline(projectId, req.user!.id, reason);
+    await refreshWarnings(projectId, { push: false }).catch(() => undefined);
+    res.json({ data: out });
   }),
 );
 

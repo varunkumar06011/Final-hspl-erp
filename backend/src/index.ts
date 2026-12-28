@@ -3,6 +3,7 @@ import { env } from './config/env';
 import app from './app';
 import { initSocketServer } from './socket';
 import { startQuotationAgingScheduler, stopQuotationAgingScheduler } from './services/scheduler.service';
+import { startSitePlanScheduler, stopSitePlanScheduler } from './services/site-plan-scheduler.service';
 import { startCatalogBackfill } from './services/catalog-backfill.service';
 import { startDataSync } from './services/data-sync/changeFeed';
 import { startPerfMonitor } from './services/perf/perfMonitor';
@@ -26,6 +27,7 @@ server.listen(env.PORT, () => {
   // notifications to admins. Ensures notifications are delivered even
   // when nobody has the app open.
   startQuotationAgingScheduler();
+  startSitePlanScheduler();
   // Link lines entered before the item catalog existed (idempotent; CATALOG_BACKFILL=false skips).
   startCatalogBackfill();
 
@@ -50,6 +52,7 @@ server.listen(env.PORT, () => {
 process.on('SIGTERM', () => {
   console.log('SIGTERM received, shutting down gracefully...');
   stopQuotationAgingScheduler();
+  stopSitePlanScheduler();
   stopSearchIndex();
   stopTaskHubNudges();
   stopApprovalPopupNudges();
@@ -62,6 +65,7 @@ process.on('SIGTERM', () => {
 process.on('SIGINT', () => {
   console.log('SIGINT received, shutting down gracefully...');
   stopQuotationAgingScheduler();
+  stopSitePlanScheduler();
   stopSearchIndex();
   stopTaskHubNudges();
   stopApprovalPopupNudges();

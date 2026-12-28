@@ -122,5 +122,15 @@
     "reasonShort": "Type at least 5 characters.",
     "reset": "Reset baseline",
     "resetDone": "Baseline reset."
+  },
+  "warnings": {
+    "title": "Warnings",
+    "red": "{{count}} red",
+    "amber": "{{count}} amber",
+    "none": "No warnings.",
+    "showAll": "Show all {{count}}",
+    "showLess": "Show less",
+    "open": "Open item",
+    "reason": "Reason: {{reason}}"
   }
 }

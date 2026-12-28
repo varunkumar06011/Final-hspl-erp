@@ -30,6 +30,11 @@ Object.assign(db, {
 });
 vi.mock('../src/config/prisma', () => ({ prisma: db }));
 vi.mock('../src/services/audit.service', () => ({ logAudit: vi.fn() }));
+// Warnings have their own test; here the plan is recalculated and nothing else.
+vi.mock('../src/services/site-plan-warnings.service', async () => {
+  const plan = await import('../src/services/site-plan.service');
+  return { recalcAndWarn: async (projectId: string, now?: Date) => { await plan.recalculate(projectId, { now }); } };
+});
 
 import { UserRole, type ModelEntry } from '@hospital-erp/shared';
 import { submitReport, submitTaps, answerLine, undoLine, setDaysLeft } from '../src/services/site-work.service';

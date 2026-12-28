@@ -32,6 +32,7 @@ import api, { extractErrorMessage } from '../config/api';
 import ResponsiveDialog from '../components/ResponsiveDialog';
 import { useToast } from '../components/ToastProvider';
 import PurchaseTexts from '../components/PurchaseTexts';
+import { MyWorkSiteWarnings } from '../components/siteplan/SitePlanWarnings';
 import UniversalPending from '../components/UniversalPending';
 import { useUrlState } from '../hooks/useUrlState';
 import { formatCurrency, roleLabel } from '../utils/enumOptions';
@@ -290,6 +291,8 @@ export function WorkList({ pendingOnly = false }: { pendingOnly?: boolean }) {
           </span>
         </Tooltip>
       </Box>
+
+      {!pendingOnly && <MyWorkSiteWarnings />}
 
       {!pendingOnly && <Tabs value={universal ? 'universalPending' : active} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1 }}>
         {TABS.flatMap((k) => [
