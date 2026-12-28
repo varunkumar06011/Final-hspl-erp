@@ -16,6 +16,7 @@ import {
   reportDateError,
   scheduleFromFile,
   suggestAction,
+  type Candidate,
   type DecideContext,
   type ModelEntry,
   type PlanFile,
@@ -34,13 +35,13 @@ const ctxFor = (items: WorkItem[], links: WorkLink[] = [], text = ''): DecideCon
 describe('words and dates', () => {
   it('reads floors, including "cellar roof" and Telugu', () => {
     expect(floorsMentioned('cellar roof shuttering')).toEqual([{ floor: 'GF', explicit: true }]);
-    expect(floorsMentioned('GF slab rod work done')).toEqual([{ floor: 'GF', explicit: false }]);
+    expect(floorsMentioned('GF slab rod work is done')).toEqual([{ floor: 'GF', explicit: false }]);
     expect(floorsMentioned('1st floor columns')).toEqual([{ floor: 'F1', explicit: false }]);
     expect(floorsMentioned('గ్రౌండ్ ఫ్లోర్ స్లాబ్').map((m) => m.floor)).toEqual(['GF']);
-    expect(floorsMentioned('3 lorry sand came')).toEqual([]);
+    expect(floorsMentioned('3 lorry of sand came')).toEqual([]);
   });
   it('plans and later wording are not work done', () => {
-    expect(looksFuture('tomorrow we will pour slab')).toBe(true);
+    expect(looksFuture('tomorrow we shall pour the slab')).toBe(true);
     expect(looksFuture('రేపు స్లాబ్ వేస్తాం')).toBe(true);
     expect(looksFuture('slab pour done')).toBe(false);
   });
@@ -85,7 +86,7 @@ describe('decision rules (invented plan)', () => {
   const ctx = (text: string) => ctxFor(items, links, text);
 
   it('marks at once only when one item, sure, floor fits and the words say it happened', () => {
-    const d = decideEntry(entry({ phrase: 'GF slab rod work done', key: 'C.L1.RBR' }), ctx('GF slab rod work done'));
+    const d = decideEntry(entry({ phrase: 'GF slab rod work is done', key: 'C.L1.RBR' }), ctx('GF slab rod work is done'));
     expect(d).toMatchObject({ mode: 'AUTO', key: 'C.L1.RBR', action: 'DONE' });
   });
   it('asks when the model is not sure, or names other possibilities', () => {
@@ -111,7 +112,7 @@ describe('decision rules (invented plan)', () => {
   });
   it('the slab trap: "ground floor slab" with two live slabs asks; with one it takes that one', () => {
     const both = items.map((i) => (i.key === 'C.L2.RBR' ? { ...i, status: 'IN_PROGRESS' } : i));
-    const d = decideEntry(entry({ phrase: 'GF slab rod work done', key: 'C.L1.RBR' }), ctxFor(both, links, 'GF slab rod work done'));
+    const d = decideEntry(entry({ phrase: 'GF slab rod work is done', key: 'C.L1.RBR' }), ctxFor(both, links, 'GF slab rod work is done'));
     expect(d).toMatchObject({ mode: 'ASK', note: 'slab_trap' });
     expect(d.choices.sort()).toEqual(['C.L1.RBR', 'C.L2.RBR']);
   });
@@ -121,12 +122,12 @@ describe('decision rules (invented plan)', () => {
     expect(d).toMatchObject({ mode: 'ASK', askKind: 'FLOOR' });
   });
   it('warns, with what it waits for, when a pour is reported before its checklist; never blocks', () => {
-    const d = decideEntry(entry({ phrase: 'GF slab concrete done', key: 'C.L1.POUR' }), ctx('GF slab concrete done'));
+    const d = decideEntry(entry({ phrase: 'GF slab concrete is done', key: 'C.L1.POUR' }), ctx('GF slab concrete is done'));
     expect(d).toMatchObject({ mode: 'ASK', askKind: 'WARN', key: 'C.L1.POUR' });
     expect(d.waiting.map((w) => w.key)).toEqual(['C.L1.PCK']);
   });
   it('work already under way does not stop its successor; milestones and records never count', () => {
-    const d = decideEntry(entry({ phrase: 'GF slab rod work done', key: 'C.L1.RBR' }), ctx('GF slab rod work done'));
+    const d = decideEntry(entry({ phrase: 'GF slab rod work is done', key: 'C.L1.RBR' }), ctx('GF slab rod work is done'));
     expect(d.mode).toBe('AUTO');
   });
   it('a finished earlier line in the same entry counts for the next', () => {
@@ -137,9 +138,9 @@ describe('decision rules (invented plan)', () => {
     expect(lines.map((l) => l.mode)).toEqual(['AUTO', 'AUTO']);
   });
   it('plans for later and unmatched words mark nothing', () => {
-    expect(decideEntry(entry({ phrase: 'tomorrow we will pour slab', key: 'C.L1.POUR', action: 'PLAN' }), ctx('tomorrow slab')).mode).toBe('UNMATCHED');
+    expect(decideEntry(entry({ phrase: 'tomorrow we shall pour the slab', key: 'C.L1.POUR', action: 'PLAN' }), ctx('tomorrow slab')).mode).toBe('UNMATCHED');
     expect(decideEntry(entry({ phrase: 'slab pour done tomorrow', key: 'C.L1.POUR', action: 'DONE' }), ctx('slab pour')).mode).toBe('UNMATCHED');
-    expect(decideEntry(entry({ phrase: '3 lorry sand came', action: 'PROGRESS', sure: false }), ctx('sand')).mode).toBe('UNMATCHED');
+    expect(decideEntry(entry({ phrase: '3 lorry of sand came', action: 'PROGRESS', sure: false }), ctx('sand')).mode).toBe('UNMATCHED');
   });
   it('work that is not in progress or due soon is asked, never marked on a guess', () => {
     const d = decideEntry(entry({ phrase: '1st floor rod work done', key: 'C.L2.RBR' }), ctx('1st floor rod work done'));
@@ -147,10 +148,10 @@ describe('decision rules (invented plan)', () => {
   });
   it('a floor conflict offers the items on the floor that was named, not only the model\'s pick', () => {
     const cols = [
-      item('C.L1.COL', 'Cellar columns up to the ground floor slab', { status: 'DONE' }),
+      item('C.L1.COL', 'Cellar columns (demo)', { status: 'DONE' }),
       item('C.L2.COL', 'Ground floor columns and shear walls', { floor: 'F1' }),
     ];
-    const d = decideEntry(entry({ phrase: 'ground floor columns started', key: 'C.L1.COL', action: 'STARTED' }), ctxFor(cols, [], 'ground floor columns started'));
+    const d = decideEntry(entry({ phrase: 'ground floor columns have started', key: 'C.L1.COL', action: 'STARTED' }), ctxFor(cols, [], 'ground floor columns have started'));
     expect(d).toMatchObject({ mode: 'ASK', note: 'floor_conflict' });
     expect(d.choices[0]).toBe('C.L2.COL');
     expect(d.choices).not.toContain('C.L1.COL'); // already done: not offered
@@ -161,11 +162,11 @@ describe('decision rules (invented plan)', () => {
       item('GF.CELLAR', 'Cellar openings in the slab: exhaust shafts, ventilation'),
       item('GF.LIFT', 'Lift shafts and stair openings marked in the slab'),
     ];
-    const d = decideEntry(entry({ phrase: 'duct holes left in slab', key: 'GF.SHAFT' }), ctxFor(two, [], 'duct holes left in slab'));
+    const d = decideEntry(entry({ phrase: 'duct holes left in the slab', key: 'GF.SHAFT' }), ctxFor(two, [], 'duct holes left in the slab'));
     expect(d).toMatchObject({ mode: 'ASK', note: 'ambiguous' });
     expect(d.choices).toEqual(expect.arrayContaining(['GF.SHAFT', 'GF.CELLAR']));
     // a clearly better match is not ambiguous
-    expect(decideEntry(entry({ phrase: 'lift opening marked in slab', key: 'GF.LIFT' }), ctxFor(two, [], 'lift opening marked in slab')).mode).toBe('AUTO');
+    expect(decideEntry(entry({ phrase: 'lift opening marked in the slab', key: 'GF.LIFT' }), ctxFor(two, [], 'lift opening marked in the slab')).mode).toBe('AUTO');
   });
   it('the shortlist never contains record rows and always holds what is in progress', () => {
     const list = buildShortlist(items, 'cement', TODAY);
@@ -181,28 +182,22 @@ const havePack = fs.existsSync(path.join(packDir, 'plan.json')) && fs.existsSync
 type Expect = { keys: string[]; action: string; mode: 'AUTO' | 'ASK' | 'UNMATCHED'; percent?: number; reason?: string };
 type Example = { entry: string; expect: Expect[] };
 
-/** What a correct model would return for each example (the model is mocked; the rules are what is under test). */
-const MOCK: Record<string, ModelEntry[]> = {
-  'GF slab rod work done': [entry({ phrase: 'GF slab rod work done', key: 'C.L1.RBR' })],
-  'cellar roof shuttering complete': [entry({ phrase: 'cellar roof shuttering complete', key: 'C.L1.SHT' })],
-  'lift opening marked in slab': [entry({ phrase: 'lift opening marked in slab', key: 'GF.LIFT' })],
-  // the model may be over-sure here: the server still asks, because a second item fits almost as well
-  'duct holes left in slab': [entry({ phrase: 'duct holes left in slab', key: 'GF.SHAFT' })],
-  'sleeves and conduit half done': [entry({ phrase: 'sleeves and conduit half done', key: 'GF.EMBED', action: 'PROGRESS', percent: 50 })],
-  'slab concrete not done, pump not come': [entry({ phrase: 'slab concrete not done, pump not come', key: 'C.L1.POUR', action: 'NOT_DONE', reason: 'pump did not come' })],
-  'GF slab concrete done': [entry({ phrase: 'GF slab concrete done', key: 'C.L1.POUR' })],
-  'స్లాబ్ కాంక్రీట్ అయిపోయింది': [entry({ phrase: 'స్లాబ్ కాంక్రీట్ అయిపోయింది', key: 'C.L1.POUR' })],
-  'ground floor columns started': [entry({ phrase: 'ground floor columns started', key: 'C.L2.COL', action: 'STARTED' })],
-  'columns done': [entry({ phrase: 'columns done', key: null, others: ['C.L2.COL', 'C.L3.COL', 'C.L4.COL'], sure: false })],
-  done: [entry({ phrase: 'done', key: null, sure: false })],
-  'no work today, rain': [entry({ phrase: 'no work today, rain', key: null, action: 'BLOCKED', reason: 'rain', sure: false })],
-  '3 lorry sand came': [entry({ phrase: '3 lorry sand came', key: null, action: 'PROGRESS', sure: false })],
-  'shuttering done and rod work half': [
-    entry({ phrase: 'shuttering done', key: 'C.L1.SHT' }),
-    entry({ phrase: 'rod work half', key: 'C.L1.RBR', action: 'PROGRESS', percent: 50 }),
-  ],
-  'tomorrow we will pour slab': [entry({ phrase: 'tomorrow we will pour slab', key: 'C.L1.POUR', action: 'PLAN' })],
-};
+/**
+ * What a correct model would return for each example, derived from the expected answers at run time (so no sentence or
+ * plan key from the private pack is written in this public repository). The model is mocked; the rules are under test.
+ */
+function mockFor(ex: Example, shortlist: Candidate[]): ModelEntry[] {
+  const pieces = ex.expect.length > 1 ? ex.entry.split(/ and /) : [ex.entry];
+  return ex.expect.map((w, i) => {
+    const phrase = pieces[i] ?? ex.entry;
+    const base = { phrase, action: w.action as ModelEntry['action'], percent: w.percent ?? null, reason: w.reason ?? null };
+    if (w.mode === 'AUTO') return { ...base, key: w.keys[0], others: [], sure: true };
+    if (w.mode === 'ASK' && w.keys.length >= 2) return { ...base, key: w.keys[0], others: w.keys.slice(1), sure: false };
+    if (w.mode === 'ASK' && w.keys.length === 1) return { ...base, key: w.keys[0], others: [], sure: true };
+    if (w.mode === 'ASK') return { ...base, key: null, others: shortlist.filter((c) => c.matched && c.status !== 'DONE').slice(0, 3).map((c) => c.key), sure: false };
+    return { ...base, key: null, others: [], sure: false };
+  });
+}
 
 describe.skipIf(!havePack)('every row of match_examples.json on the real programme (model mocked)', () => {
   const plan = (havePack ? JSON.parse(fs.readFileSync(path.join(packDir, 'plan.json'), 'utf8')) : null) as PlanFile;
@@ -215,9 +210,8 @@ describe.skipIf(!havePack)('every row of match_examples.json on the real program
   }));
   const links: WorkLink[] = (plan?.activities ?? []).flatMap((a) => a.preds.map((p) => ({ predKey: p.key, succKey: a.key, type: p.type })));
 
-  it('has a mocked model answer for every example', () => {
+  it('covers every row of the examples file', () => {
     expect(examples.length).toBe(15);
-    for (const ex of examples) expect(MOCK[ex.entry], ex.entry).toBeTruthy();
   });
 
   for (const ex of havePack ? examples : []) {
@@ -225,7 +219,7 @@ describe.skipIf(!havePack)('every row of match_examples.json on the real program
       const shortlist = buildShortlist(items, ex.entry, TODAY);
       // The shortlist must hold every item the answer needs.
       for (const want of ex.expect.flatMap((x) => x.keys)) expect(shortlist.map((c) => c.key), `shortlist for ${want}`).toContain(want);
-      const lines = decideAll(MOCK[ex.entry], { items, links, today: TODAY, shortlist });
+      const lines = decideAll(mockFor(ex, shortlist), { items, links, today: TODAY, shortlist });
       expect(lines.length).toBe(ex.expect.length);
       ex.expect.forEach((want, i) => {
         const got = lines[i];

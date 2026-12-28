@@ -284,7 +284,7 @@ export interface DecideContext {
   today: string;
   /** Keys the model was allowed to name. */
   shortlist: Candidate[];
-  /** Status already changed by earlier lines of the same entry (so "shuttering done and rod work half" is not out of order). */
+  /** Status already changed by earlier lines of the same entry (so a line that finishes one item and a next line that moves its successor are not out of order). */
   overlay?: Map<string, string>;
   /** The person chose the item themselves (a tap or an answer): skip the word checks, keep the out-of-order warning. */
   trusted?: boolean;

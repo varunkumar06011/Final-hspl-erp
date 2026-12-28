@@ -75,13 +75,13 @@ describe('submitReport', () => {
   it('saves the raw words first, marks done with the report date, creates one SITE_WORK task and a history row with the words', async () => {
     const order: string[] = [];
     db.sitePlanReport.create.mockImplementationOnce(async ({ data }: Row) => { order.push('report'); const r = { id: id(), ...data }; store.reports.push(r); return r; });
-    const reader = vi.fn(async () => { order.push('model'); return model([{ phrase: 'GF slab rod work done', key: 'C.L1.RBR' }])(); });
-    const rep = await submitReport('p', sup, { text: 'GF slab rod work done', reportDate: '2026-12-27' }, { now: NOW, reader });
+    const reader = vi.fn(async () => { order.push('model'); return model([{ phrase: 'GF slab rod work is done', key: 'C.L1.RBR' }])(); });
+    const rep = await submitReport('p', sup, { text: 'GF slab rod work is done', reportDate: '2026-12-27' }, { now: NOW, reader });
     expect(order).toEqual(['report', 'model']);
     expect(rbr()).toMatchObject({ status: 'DONE', actualFinish: '2026-12-27', actualStart: '2026-12-26', percent: 100 });
     expect(store.tasks).toHaveLength(1);
     expect(store.tasks[0]).toMatchObject({ type: 'SITE_WORK', status: 'DONE', planActivityId: 'a-C.L1.RBR', projectId: 'p' });
-    expect(store.events.find((e) => e.action === 'STATUS')).toMatchObject({ activityKey: 'C.L1.RBR', originalText: 'GF slab rod work done', byUserId: 'u-sup' });
+    expect(store.events.find((e) => e.action === 'STATUS')).toMatchObject({ activityKey: 'C.L1.RBR', originalText: 'GF slab rod work is done', byUserId: 'u-sup' });
     expect(rep.lines[0]).toMatchObject({ state: 'APPLIED', canUndo: true });
   });
 
@@ -103,15 +103,15 @@ describe('submitReport', () => {
   });
 
   it('an unmatched entry is saved as other work; a plan for later marks nothing', async () => {
-    const r1 = await submitReport('p', sup, { text: '3 lorry sand came' }, { now: NOW, reader: model([{ phrase: '3 lorry sand came', action: 'PROGRESS', sure: false }]) });
+    const r1 = await submitReport('p', sup, { text: '3 lorry of sand came' }, { now: NOW, reader: model([{ phrase: '3 lorry of sand came', action: 'PROGRESS', sure: false }]) });
     expect(r1.lines[0].state).toBe('OTHER');
-    const r2 = await submitReport('p', sup, { text: 'tomorrow we will pour slab' }, { now: NOW, reader: model([{ phrase: 'tomorrow we will pour slab', key: 'C.L1.POUR', action: 'PLAN' }]) });
+    const r2 = await submitReport('p', sup, { text: 'tomorrow we shall pour the slab' }, { now: NOW, reader: model([{ phrase: 'tomorrow we shall pour the slab', key: 'C.L1.POUR', action: 'PLAN' }]) });
     expect(r2.lines[0].state).toBe('PLAN');
     expect(store.activities.find((a) => a.key === 'C.L1.POUR')!.status).toBe('NOT_STARTED');
   });
 
   it('not done: nothing changes in the plan, the reason is kept, a task for the day is still written', async () => {
-    const rep = await submitReport('p', sup, { text: 'slab concrete not done, pump not come' }, { now: NOW, reader: model([{ phrase: 'slab concrete not done, pump not come', key: 'C.L1.POUR', action: 'NOT_DONE', reason: 'pump did not come' }]) });
+    const rep = await submitReport('p', sup, { text: 'slab concrete not done, pump did not come' }, { now: NOW, reader: model([{ phrase: 'slab concrete not done, pump did not come', key: 'C.L1.POUR', action: 'NOT_DONE', reason: 'pump did not come' }]) });
     expect(rep.lines[0]).toMatchObject({ state: 'APPLIED', action: 'NOT_DONE', reason: 'pump did not come' });
     expect(store.activities.find((a) => a.key === 'C.L1.POUR')!.status).toBe('NOT_STARTED');
     expect(store.events.find((e) => e.action === 'NOT_DONE')).toMatchObject({ reason: 'pump did not come' });
@@ -120,7 +120,7 @@ describe('submitReport', () => {
 
 describe('asking, reasons, days left and undo', () => {
   it('a pour before its checklist asks; the answer needs a short reason and then goes through, with the reason recorded', async () => {
-    const rep = await submitReport('p', sup, { text: 'GF slab concrete done' }, { now: NOW, reader: model([{ phrase: 'GF slab concrete done', key: 'C.L1.POUR' }]) });
+    const rep = await submitReport('p', sup, { text: 'GF slab concrete is done' }, { now: NOW, reader: model([{ phrase: 'GF slab concrete is done', key: 'C.L1.POUR' }]) });
     const line = rep.lines[0];
     expect(line).toMatchObject({ state: 'ASKING', askKind: 'WARN' });
     expect(line.waiting.map((w: Row) => w.key)).toContain('C.L1.PCK');
@@ -132,14 +132,14 @@ describe('asking, reasons, days left and undo', () => {
   });
 
   it('"None of these" saves the words as other work and marks nothing', async () => {
-    const rep = await submitReport('p', sup, { text: 'GF slab concrete done' }, { now: NOW, reader: model([{ phrase: 'GF slab concrete done', key: 'C.L1.POUR' }]) });
+    const rep = await submitReport('p', sup, { text: 'GF slab concrete is done' }, { now: NOW, reader: model([{ phrase: 'GF slab concrete is done', key: 'C.L1.POUR' }]) });
     const out = await answerLine('p', sup, rep.lines[0].id, { key: null }, { now: NOW });
     expect(out.lines[0].state).toBe('OTHER');
     expect(store.activities.find((a) => a.key === 'C.L1.POUR')!.status).toBe('NOT_STARTED');
   });
 
   it('a button that was not offered is refused', async () => {
-    const rep = await submitReport('p', sup, { text: 'GF slab concrete done' }, { now: NOW, reader: model([{ phrase: 'GF slab concrete done', key: 'C.L1.POUR' }]) });
+    const rep = await submitReport('p', sup, { text: 'GF slab concrete is done' }, { now: NOW, reader: model([{ phrase: 'GF slab concrete is done', key: 'C.L1.POUR' }]) });
     await expect(answerLine('p', sup, rep.lines[0].id, { key: 'C.L1.SHT', reason: 'ok ok' }, { now: NOW })).rejects.toMatchObject({ code: 'NOT_OFFERED' });
   });
 
@@ -154,7 +154,7 @@ describe('asking, reasons, days left and undo', () => {
 
   it('undo restores status, percent and dates, and removes the task it created', async () => {
     const before = { ...rbr() };
-    const rep = await submitReport('p', sup, { text: 'GF slab rod work done' }, { now: NOW, reader: model([{ phrase: 'GF slab rod work done', key: 'C.L1.RBR' }]) });
+    const rep = await submitReport('p', sup, { text: 'GF slab rod work is done' }, { now: NOW, reader: model([{ phrase: 'GF slab rod work is done', key: 'C.L1.RBR' }]) });
     expect(rbr().status).toBe('DONE');
     const out = await undoLine('p', sup, rep.lines[0].id, { now: NOW });
     expect(rbr()).toMatchObject({ status: before.status, actualFinish: before.actualFinish, actualStart: before.actualStart, percent: before.percent });
@@ -165,14 +165,14 @@ describe('asking, reasons, days left and undo', () => {
   });
 
   it('undo is refused when the item changed since, unless a head does it', async () => {
-    const rep = await submitReport('p', sup, { text: 'GF slab rod work done' }, { now: NOW, reader: model([{ phrase: 'GF slab rod work done', key: 'C.L1.RBR' }]) });
+    const rep = await submitReport('p', sup, { text: 'GF slab rod work is done' }, { now: NOW, reader: model([{ phrase: 'GF slab rod work is done', key: 'C.L1.RBR' }]) });
     rbr().actualFinish = '2026-12-20';
     await expect(undoLine('p', sup, rep.lines[0].id, { now: NOW })).rejects.toMatchObject({ code: 'CHANGED_SINCE' });
     await expect(undoLine('p', head, rep.lines[0].id, { now: NOW })).resolves.toBeTruthy();
   });
 
   it("someone else's entry is not theirs to answer", async () => {
-    const rep = await submitReport('p', sup, { text: 'GF slab concrete done' }, { now: NOW, reader: model([{ phrase: 'GF slab concrete done', key: 'C.L1.POUR' }]) });
+    const rep = await submitReport('p', sup, { text: 'GF slab concrete is done' }, { now: NOW, reader: model([{ phrase: 'GF slab concrete is done', key: 'C.L1.POUR' }]) });
     await expect(answerLine('p', { ...sup, id: 'someone-else' }, rep.lines[0].id, { key: null })).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 });

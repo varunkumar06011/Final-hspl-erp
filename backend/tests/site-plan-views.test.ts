@@ -155,7 +155,7 @@ describe.skipIf(!fs.existsSync(path.join(packDir, 'plan.json')))('floor grid on 
     const g = floorGrid(items as any, ['CEL', 'GF', 'F1', 'F2', 'F3', 'F4', 'ROOF'], '2026-12-28');
     const f2 = g.find((r) => r.floor === 'F2')!;
     for (const col of ['slab', 'walls', 'services', 'ceiling', 'finishes'] as const) expect(f2.cells[col].total, `F2 ${col}`).toBeGreaterThan(0);
-    expect(gridColumn({ key: 'CEIL.F2', name: '2nd floor: false ceiling grid and boards', category: 'Interiors and finishes' })).toBe('ceiling');
+    expect(gridColumn({ key: 'X.CEIL', name: 'Level 2: false ceiling boards', category: 'Interiors and finishes' })).toBe('ceiling');
     expect(gridColumn({ key: 'C.L3.POUR', name: '2nd floor slab: pour', category: 'Structure (cellar and slabs)' })).toBe('slab');
     expect(gridColumn({ key: 'HVAC.F2', name: '2nd floor: HVAC ducts', category: 'Air conditioning and ventilation (HVAC)' })).toBe('services');
   });
