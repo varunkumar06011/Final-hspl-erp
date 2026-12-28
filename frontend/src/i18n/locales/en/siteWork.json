@@ -76,5 +76,10 @@
   "calendar": {
     "planned": "Planned in the site plan",
     "chip": "{{count}} planned"
+  },
+  "hub": {
+    "lookAhead": "Look-ahead: what to book and order",
+    "photos": "Photos to review",
+    "manual": "Manual entry (planned items and typed work)"
   }
 }

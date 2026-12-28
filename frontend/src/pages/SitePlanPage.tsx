@@ -60,7 +60,7 @@ export default function SitePlanPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const isAdmin = !!user && canAdminSitePlan(user.role, user.extraPermissions);
-  const [view, setView] = useState<'lookahead' | 'photos' | 'plan' | 'checks' | 'office' | 'equipment' | 'connections' | 'floors' | 'monitor'>('lookahead');
+  const [view, setView] = useState<'lookahead' | 'photos' | 'plan' | 'checks' | 'office' | 'equipment' | 'connections' | 'floors' | 'monitor'>(((): 'lookahead' | 'photos' | 'plan' => { const v = new URLSearchParams(window.location.search).get('view'); return v === 'photos' || v === 'plan' ? v : 'lookahead'; })());
   const [ask, setAsk] = useState<{ open: boolean; q?: string }>({ open: false });
   const [tab, setTab] = useState<PlanTab>('today');
   const [floor, setFloor] = useState('');

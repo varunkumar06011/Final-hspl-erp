@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Alert, Box, Button, Chip, CircularProgress, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, CircularProgress, Paper, Stack, TextField, Typography } from '@mui/material';
+import { ExpandMore as ExpandIcon } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { isPlanHead } from '@hospital-erp/shared';
 import api from '../config/api';
@@ -54,8 +55,17 @@ function TodaysWorkHeads() {
       <Typography variant="h5">{t('title')}</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t('subtitle')} · {fmtPlanDate(sheet.data.today)}</Typography>
 
-      <PlannedToday planned={sheet.data.planned} />
-      <SiteWorkEntry />
+      <Stack direction="row" spacing={1} sx={{ mb: 1.5 }}>
+        <Button variant="contained" fullWidth onClick={() => navigate('/site-plan?view=lookahead')}>{t('hub.lookAhead')}</Button>
+        <Button variant="outlined" fullWidth onClick={() => navigate('/site-plan?view=photos')}>{t('hub.photos')}</Button>
+      </Stack>
+      <Accordion variant="outlined" disableGutters sx={{ mb: 1.5 }}>
+        <AccordionSummary expandIcon={<ExpandIcon />}><Typography variant="body2">{t('hub.manual')}</Typography></AccordionSummary>
+        <AccordionDetails>
+          <PlannedToday planned={sheet.data.planned} />
+          <SiteWorkEntry />
+        </AccordionDetails>
+      </Accordion>
 
       <Typography variant="overline" color="text.secondary">{t('list.mine')}</Typography>
       {reports.isLoading && <CircularProgress size={18} sx={{ ml: 1 }} />}
