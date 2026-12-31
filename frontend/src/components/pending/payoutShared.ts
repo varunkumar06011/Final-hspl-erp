@@ -10,14 +10,14 @@ export function usePayoutCan() {
   return { initiate: can(Permission.INITIATE_PAYOUT), authorize: can(Permission.AUTHORIZE_PAYOUT), verify: can(Permission.VERIFY_PAYOUT), userId: user?.id ?? null };
 }
 
-/** Pending Duration, counted from the original pending date, in whole days (both ends included). */
-export const DURATIONS: { id: string; min?: number; max?: number }[] = [
-  { id: 'w1', max: 6 },
-  { id: 'w1_2', min: 7, max: 13 },
-  { id: 'w2_3', min: 14, max: 20 },
-  { id: 'w3_4', min: 21, max: 27 },
-  { id: 'w4_m1', min: 28, max: 30 },
-  { id: 'm1_2', min: 31, max: 60 },
-  { id: 'm2_3', min: 61, max: 90 },
+/** Pending Duration: pending for at least this many whole days, counted from the original pending date. */
+export const DURATIONS: { id: string; min: number }[] = [
+  { id: 'd7', min: 7 },
+  { id: 'd14', min: 14 },
+  { id: 'd21', min: 21 },
+  { id: 'd28', min: 28 },
+  { id: 'm1', min: 30 },
+  { id: 'm2', min: 60 },
+  { id: 'm3', min: 90 },
   { id: 'm3p', min: 91 },
 ];

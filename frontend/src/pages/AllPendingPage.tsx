@@ -226,7 +226,6 @@ export default function AllPendingPage() {
       from: f.from || undefined,
       to: f.to || undefined,
       minDays: DURATIONS.find((d) => d.id === f.duration)?.min,
-      maxDays: DURATIONS.find((d) => d.id === f.duration)?.max,
       flag: f.flag ? [f.flag] : undefined,
       sort: f.sort || undefined,
       dir: f.sort ? f.dir : undefined,
@@ -404,8 +403,8 @@ export default function AllPendingPage() {
           />
           {multi(t('pendingOn'), options?.pendingOn.map((p) => p.id), filters.pendingOn, (v) => update({ pendingOn: v }), (id) => (id === '' ? t('unassigned') : options?.pendingOn.find((p) => p.id === id)?.name ?? id))}
           {multi(t('paymentStatus'), options?.status, filters.status, (v) => update({ status: v }), (v) => t(`statusLabel.${v}`))}
-          <TextField select size="small" fullWidth label={t('pendingDuration')} value={custom ? 'custom' : filters.duration} onChange={(e) => update(e.target.value === 'custom' ? { duration: 'custom' } : { duration: e.target.value, from: '', to: '' })}>
-            <MenuItem value="">{t('all')}</MenuItem>
+          <TextField select size="small" fullWidth label={t('pendingDuration')} value={custom ? 'custom' : DURATIONS.some((d) => d.id === filters.duration) ? filters.duration : ''} onChange={(e) => update(e.target.value === 'custom' ? { duration: 'custom' } : { duration: e.target.value, from: '', to: '' })}>
+            <MenuItem value="">{t('durationAll')}</MenuItem>
             {DURATIONS.map((d) => (<MenuItem key={d.id} value={d.id}>{t(`duration.${d.id}`)}</MenuItem>))}
             <MenuItem value="custom">{t('duration.custom')}</MenuItem>
           </TextField>

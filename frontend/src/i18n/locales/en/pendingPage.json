@@ -97,14 +97,14 @@
   "initiatedAt": "Initiated Date & Time",
   "paymentStatus": "Payment Status",
   "duration": {
-    "w1": "Within 1 Week",
-    "w1_2": "1–2 Weeks",
-    "w2_3": "2–3 Weeks",
-    "w3_4": "3–4 Weeks",
-    "w4_m1": "4 Weeks to 1 Month",
-    "m1_2": "1–2 Months",
-    "m2_3": "2–3 Months",
-    "m3p": "Above 3 Months",
+    "d7": "1 Week Pending",
+    "d14": "2 Weeks Pending",
+    "d21": "3 Weeks Pending",
+    "d28": "4 Weeks Pending",
+    "m1": "1 Month Pending",
+    "m2": "2 Months Pending",
+    "m3": "3 Months Pending",
+    "m3p": "Above 3 Months Pending",
     "custom": "Custom Date Range"
   },
   "event": {
@@ -137,5 +137,6 @@
   "daysCount_other": "{{count}} days",
   "paymentHistory": "Payment history",
   "authorisedBy": "Authorised By",
-  "verifiedBy": "Verified By"
+  "verifiedBy": "Verified By",
+  "durationAll": "All Pending"
 }

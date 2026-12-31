@@ -41,7 +41,7 @@ export type PayoutScope = 'initiated' | 'returned' | 'paid';
 /** Which stages each view shows; the same records the All Pending table lists, never copies. */
 const inDuration = (days: number, id: string) => {
   const d = DURATIONS.find((x) => x.id === id);
-  return !d || ((d.min === undefined || days >= d.min) && (d.max === undefined || days <= d.max));
+  return !d || days >= d.min;
 };
 export const SCOPE_STATUSES: Record<PayoutScope, PayoutRow['status'][]> = {
   initiated: ['AWAITING_AUTHORIZATION', 'PAYMENT_INITIATED', 'REPAYMENT_INITIATED'],
@@ -223,7 +223,7 @@ export default function PayoutsView({ scope }: { scope: PayoutScope }) {
           </TextField>
         )}
         <TextField select size="small" label={t('pendingDuration')} value={duration} onChange={(e) => setDuration(e.target.value)} sx={{ minWidth: 190, flex: '1 1 190px' }}>
-          <MenuItem value="">{t('all')}</MenuItem>
+          <MenuItem value="">{t('durationAll')}</MenuItem>
           {DURATIONS.map((d) => (<MenuItem key={d.id} value={d.id}>{t(`duration.${d.id}`)}</MenuItem>))}
         </TextField>
         <TextField select size="small" label={t('paymentFlag')} value={flag} onChange={(e) => setFlag(e.target.value)} sx={{ minWidth: 170, flex: '1 1 170px' }}>
