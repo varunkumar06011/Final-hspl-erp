@@ -22,6 +22,8 @@ export interface ViewerItem {
   /** Heading shown instead of the file name. */
   title?: string;
   subtitle?: string;
+  /** Every turn of the picture or PDF is saved for everyone at once, with no "Save rotation" step. */
+  autoSaveRotation?: boolean;
   /** Extra buttons for this file; call `leave` to close the viewer before doing something else. */
   actions?: (leave: (then?: () => void) => void) => ReactNode;
 }
@@ -77,7 +79,7 @@ export function FileViewerDialog({ items, startIndex = 0, onClose }: { items: Vi
     };
   }, [path, fileName, headers, revision]);
 
-  const isImage = current?.kind === 'image';
+  const isImage = current?.kind === 'image' || current?.kind === 'pdf';
   useEffect(() => {
     if (!isImage || path.startsWith('/image-rotations/')) return undefined;
     let cancelled = false;
@@ -222,7 +224,8 @@ export function FileViewerDialog({ items, startIndex = 0, onClose }: { items: Vi
               kind={current.kind}
               fileName={fileName}
               maxHeight="62vh"
-              onSaveRotation={current.kind === 'image' && details?.canRotate ? saveRotation : undefined}
+              onSaveRotation={details?.canRotate ? saveRotation : undefined}
+              autoSave={!!item.autoSaveRotation}
               saving={saving}
               onDirtyChange={setDirty}
               onSwipe={many ? go : undefined}

@@ -77,8 +77,8 @@ flowchart TD
   START --> SMALL{"Small buy, paid at the shop,<br/>up to ₹5,000?"}
   SMALL -- "Yes" --> SB["Go to chart 2:<br/>Site Bill"]:::site
   SMALL -- "No" --> MR["Write a Material Request<br/>what · how much · which vendor · rough rate"]:::site
-  MR --> N1["🔔 Project Head and<br/>Head of Construction notified"]:::bell
-  N1 --> A1{"Approve the request?<br/>(one head is enough)"}:::head
+  MR --> N1["🔔 Project Head notified"]:::bell
+  N1 --> A1{"Approve the request?<br/>(Project Head only)"}:::head
   A1 -- "No" --> R1["Request rejected<br/>raiser sees the reason"]:::bad
   A1 -- "Yes" --> KIND{"Regular vendor or<br/>one-off supplier?"}
 
@@ -300,7 +300,7 @@ flowchart LR
   <p class="lead">Every "when this happens → the app does that" in one list.</p>
   <table>
     <tr><th>When this happens…</th><th>…the app automatically does this</th><th>Who gets notified</th></tr>
-    <tr><td>Material Request is sent</td><td>Puts it in the heads' approval list</td><td>🔔 Project Head, Head of Construction</td></tr>
+    <tr><td>Material Request is sent</td><td>Puts it in the Project Head's approval list</td><td>🔔 Project Head</td></tr>
     <tr><td>Material Request is approved (regular vendor)</td><td>Creates the first quotation from the request</td><td>🔔 Heads</td></tr>
     <tr><td>Material Request is approved (one-off supplier)</td><td>Opens it for uploading the bill; then it closes</td><td>-</td></tr>
     <tr><td>A quotation is finalized</td><td>Raises the Purchase Order; once all materials are covered, closes the other quotations as "not selected"</td><td>🔔 Heads (PO to approve)</td></tr>
@@ -327,7 +327,7 @@ flowchart LR
     <tr><th>Person</th><th>Main jobs</th><th>Approves</th></tr>
     <tr><td>Site Supervisor</td><td>Gate passes at the gate</td><td>-</td></tr>
     <tr><td>Supervisor</td><td>Material requests, site bills, quotations, goods receipts, inspection and posting to stock, inventory, assets, attendance, photos, issues, documents</td><td>-</td></tr>
-    <tr><td>Project Head / Head of Construction</td><td>Watch progress, raise requests if needed</td><td>Material requests (one is enough) · finalize quotations · first PO approval · gate passes (OTP) · invoices</td></tr>
+    <tr><td>Project Head / Head of Construction</td><td>Watch progress, raise requests if needed</td><td>Material requests (Project Head only) · finalize quotations · first PO approval · gate passes (OTP) · invoices</td></tr>
     <tr><td>Accountant / Accounts Head</td><td>Invoices, payment requests, paying from bank / cash, account books, reports</td><td>-</td></tr>
     <tr><td>Admin 1, Admin 2, more admins</td><td>Users, projects (hospitals), module access, budgets</td><td>Final PO approval · payment requests · can finalize quotations</td></tr>
     <tr><td>Super admin</td><td>Everything</td><td>Any step, in any order; one approval completes it</td></tr>

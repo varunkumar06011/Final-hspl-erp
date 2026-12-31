@@ -91,7 +91,7 @@ export const PO_SIGNING_ROLES: string[] = [
 ];
 
 /**
- * First-level approvers for POs, quotations and MPRs. One of them must approve
+ * First-level approvers for POs and quotations. One of them must approve
  * before the request reaches the admins (HEAD_THEN_ADMIN approval policy).
  */
 export const FIRST_LEVEL_APPROVER_ROLES = [
@@ -101,6 +101,17 @@ export const FIRST_LEVEL_APPROVER_ROLES = [
 
 export function isFirstLevelApproverRole(role: string): boolean {
   return FIRST_LEVEL_APPROVER_ROLES.some((r) => r === role);
+}
+
+/**
+ * Who approves or rejects MPRs: the Project Head only. The Head of Construction
+ * still approves POs, invoices and gate passes, but no longer MPRs. (A super
+ * admin can always override.)
+ */
+export const MPR_APPROVER_ROLES: readonly UserRole[] = [UserRole.PROJECT_HEAD];
+
+export function isMprApproverRole(role: string): boolean {
+  return MPR_APPROVER_ROLES.some((r) => r === role);
 }
 
 /**

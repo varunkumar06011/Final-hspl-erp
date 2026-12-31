@@ -51,7 +51,7 @@
   },
   "nextHelp": {
     "submitRequest": "This request is a draft. Submit it for approval.",
-    "approveRequest": "The request is waiting for the Project Head / Head of Construction and an admin to approve it. When it is approved, its first quotation is created automatically.",
+    "approveRequest": "The request is waiting for the Project Head to approve it. When it is approved, its first quotation is created automatically.",
     "addQuotation": "Add the quotations you received for this request, then finalize one.",
     "finalizeQuotation": "Compare the quotations and finalize one (Project Head, Head of Construction, Admin 1, Admin 2 or super admin). The PO is then created automatically.",
     "enterPoAmount": "The PO has no amount yet. Enter the item prices; the amount is the only thing that stops an approval.",

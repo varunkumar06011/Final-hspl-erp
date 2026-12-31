@@ -284,6 +284,7 @@ export default function ProofsPanel({ type, id }: { type: string; id: string }) 
           items={all.map((p) => ({
             path: p.viewRoute,
             fileName: p.fileName,
+            autoSaveRotation: true,
             title: `${t(`proofs.stage.${p.stage}`)}${p.recordLabel ? ` ${p.recordLabel}` : ''}`,
             subtitle: [p.fileName, p.description, p.uploadedBy].filter(Boolean).join(' · '),
           }))}

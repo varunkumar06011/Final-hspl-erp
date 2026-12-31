@@ -9,6 +9,7 @@ import {
   SITE_BILL_LIMIT,
   SITE_PURCHASES_VENDOR_NAME,
   UserRole,
+  MPR_APPROVER_ROLES,
   VendorType,
   CatalogItemKind,
 } from '@hospital-erp/shared';
@@ -361,7 +362,7 @@ export interface UpdateSiteBillInput {
 
 /**
  * Edit a bill that is not in a live PO. Whatever changed, the bill goes back to
- * the Project Head / Head of Construction for approval (a fresh workflow, like an
+ * the Project Head for approval (a fresh workflow, like an
  * edited material request) and cannot be put into a PO until they approve it.
  */
 export async function updateSiteBill(input: UpdateSiteBillInput) {
@@ -463,7 +464,7 @@ export async function updateSiteBill(input: UpdateSiteBillInput) {
   });
 
   if (!reapprove) return updated;
-  notifyApprovers(projectId, [UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION], {
+  notifyApprovers(projectId, [...MPR_APPROVER_ROLES], {
     approvalId: updated.approvalWorkflowId!,
     entityType: 'MATERIAL_PURCHASE_REQUEST',
     entityId: bill.id,

@@ -66,7 +66,7 @@
   "edit": "Edit",
   "editBill": "Edit bill {{number}}",
   "billUpdated": "Bill updated and sent for approval",
-  "editReapproval": "Saving sends this bill back to the Project Head / Head of Construction for approval. It cannot go into a PO until they approve it.",
+  "editReapproval": "Saving sends this bill back to the Project Head for approval. It cannot go into a PO until they approve it.",
   "saveChanges": "Save changes",
   "waitingApproval": "Waiting for approval",
   "rejectedBill": "Rejected",

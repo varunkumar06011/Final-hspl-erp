@@ -46,6 +46,17 @@ vi.mock('../src/config/prisma', () => {
       ),
       update: vi.fn(async ({ where, data }: any) => Object.assign(db.steps.get(where.id), data)),
       deleteMany: vi.fn(async ({ where }: any) => {
+        if (where.workflow) {
+          const w = where.workflow;
+          const hits = [...db.steps.values()].filter((s) => {
+            const wf = db.workflows.get(s.workflowId);
+            return s.status === where.status && !where.approverRole.notIn.includes(s.approverRole)
+              && wf.entityType === w.entityType && wf.approvalPolicy === w.approvalPolicy && w.status.in.includes(wf.status)
+              && stepsOf(wf.id).some((o) => o.status === w.steps.some.status && w.steps.some.approverRole.in.includes(o.approverRole));
+          });
+          hits.forEach((s) => db.steps.delete(s.id));
+          return { count: hits.length };
+        }
         where.id.in.forEach((id: string) => db.steps.delete(id));
         return { count: where.id.in.length };
       }),
@@ -81,7 +92,7 @@ vi.mock('../src/services/quotation.service', () => ({ createQuotationFromMpr: vi
 vi.mock('../src/services/non-vendor-po.service', () => ({ createNonVendorPoFromMpr: vi.fn(async () => null) }));
 
 import { approve, reject } from '../src/services/approval.service';
-import { migrateLegacyMprWorkflows } from '../src/services/mpr-approval.service';
+import { dropRetiredMprSteps, migrateLegacyMprWorkflows } from '../src/services/mpr-approval.service';
 import { createQuotationFromMpr } from '../src/services/quotation.service';
 
 /** An MPR workflow as created before the heads-only rule: heads, then every admin. */
@@ -121,7 +132,7 @@ describe('MPRs submitted before the heads-only rule', () => {
     expect(db.mprs.get('m1').status).toBe(MPRStatus.APPROVED);
   });
 
-  it('Head of Construction alone is enough too, on an old head-groups MPR', async () => {
+  it('a Head of Construction signature already on an old MPR still counts', async () => {
     seedMpr('m2', { policy: 'HEAD_GROUPS', minApprovers: 3 });
     const result = await approve('m2-s2', 'hoc');
     expect(result.isFullyApproved).toBe(true);
@@ -143,18 +154,18 @@ describe('MPRs submitted before the heads-only rule', () => {
     expect(wf.status).toBe(ApprovalStatus.APPROVED);
     expect(wf.approvalPolicy).toBe('ANY_APPROVERS');
     const roles = [...db.steps.values()].filter((s) => s.workflowId === wfId).map((s) => s.approverRole);
-    expect(roles).toEqual([UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION]);
+    expect(roles).toEqual([UserRole.PROJECT_HEAD]);
     // The first quotation is raised as if the head had just approved.
     expect(createQuotationFromMpr).toHaveBeenCalledWith('m4', 'p1', 'ph');
   });
 
-  it('migration leaves unsigned MPRs waiting on the heads only', async () => {
+  it('migration leaves unsigned MPRs waiting on the Project Head only', async () => {
     const wfId = seedMpr('m5');
     expect(await migrateLegacyMprWorkflows()).toBe(0);
     expect(db.mprs.get('m5').status).toBe(MPRStatus.SUBMITTED);
     expect(db.workflows.get(wfId).status).toBe(ApprovalStatus.VERIFICATION);
     const roles = [...db.steps.values()].filter((s) => s.workflowId === wfId).map((s) => s.approverRole);
-    expect(roles).toEqual([UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION]);
+    expect(roles).toEqual([UserRole.PROJECT_HEAD]);
   });
 
   it('migration skips MPRs that are no longer waiting, and is safe to run twice', async () => {
@@ -164,5 +175,19 @@ describe('MPRs submitted before the heads-only rule', () => {
     expect(db.mprs.get('m6').status).toBe(MPRStatus.CANCELLED);
     expect(await migrateLegacyMprWorkflows()).toBe(0);
     expect(createQuotationFromMpr).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the Head of Construction off requests still waiting, but not off decided ones or POs', async () => {
+    const open = seedMpr('m8', { policy: 'ANY_APPROVERS' });
+    const done = seedMpr('m9', { policy: 'ANY_APPROVERS', headApprovedBy: 'ph', mprStatus: MPRStatus.APPROVED });
+    db.workflows.get(done).status = ApprovalStatus.APPROVED;
+    const po = seedMpr('m10', { policy: 'ANY_APPROVERS' });
+    db.workflows.get(po).entityType = 'PURCHASE_ORDER';
+    await dropRetiredMprSteps();
+    const roles = (id: string) => [...db.steps.values()].filter((s) => s.workflowId === id).map((s) => s.approverRole);
+    expect(roles(open)).toEqual([UserRole.PROJECT_HEAD]);
+    expect(roles(done)).toHaveLength(4);
+    expect(roles(po)).toHaveLength(4);
+    expect(await dropRetiredMprSteps()).toBe(0);
   });
 });
