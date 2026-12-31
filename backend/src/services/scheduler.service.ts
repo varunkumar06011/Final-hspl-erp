@@ -1,7 +1,7 @@
 import { prisma } from '../config/prisma';
 import { QuotationStatus, ApprovalStatus } from '@hospital-erp/shared';
 import { notifyAdmins } from './push.service';
-import { migrateLegacyMprWorkflows } from './mpr-approval.service';
+import { dropRetiredMprSteps, migrateLegacyMprWorkflows } from './mpr-approval.service';
 
 // ─── Quotation Approval Aging Scheduler ─────────────────────────────
 // Runs entirely on the backend (independent of any frontend activity).
@@ -122,6 +122,8 @@ async function checkOverdueQuotations(): Promise<void> {
     // ── MPRs submitted before the heads-only rule: drop their admin steps and
     //    approve the ones a head already signed. Idempotent.
     await migrateLegacyMprWorkflows();
+    // ── Requests still waiting on the Head of Construction, who no longer approves MPRs.
+    await dropRetiredMprSteps();
 
     // Find all quotations across ALL projects that are still pending
     // approval with an approval workflow.

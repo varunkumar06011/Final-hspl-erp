@@ -1,10 +1,13 @@
 import { prisma } from '../config/prisma';
-import { ApprovalStatus, ApprovalStepStatus, MPRStatus, UserRole } from '@hospital-erp/shared';
+import { ApprovalStatus, ApprovalStepStatus, MPRStatus, MPR_APPROVER_ROLES, UserRole } from '@hospital-erp/shared';
 import { MPR_APPROVAL_POLICY } from './approval.service';
 import { createNonVendorPoFromMpr } from './non-vendor-po.service';
 import { createQuotationFromMpr } from './quotation.service';
 
-const HEAD_ROLES: string[] = [UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION];
+/** Whose past signature counts: the Head of Construction used to approve MPRs too. */
+const SIGNED_ROLES: string[] = [UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION];
+/** Who can still be asked to approve. */
+const APPROVERS: string[] = [...MPR_APPROVER_ROLES];
 const OPEN_WORKFLOW_STATUSES = [ApprovalStatus.CREATED, ApprovalStatus.VERIFICATION, ApprovalStatus.APPROVAL_1, ApprovalStatus.APPROVAL_2];
 
 /**
@@ -34,6 +37,28 @@ export async function afterMprApproved(
 }
 
 /**
+ * Open MPRs submitted while the Head of Construction could still approve them carry a
+ * pending step for that role. Drops it, so the request waits on the Project Head only
+ * and leaves the Head of Construction's My Work, reminders and pop-up. Idempotent.
+ */
+export async function dropRetiredMprSteps(): Promise<number> {
+  const { count } = await prisma.approvalStep.deleteMany({
+    where: {
+      status: ApprovalStepStatus.PENDING,
+      approverRole: { notIn: APPROVERS },
+      workflow: {
+        entityType: 'MATERIAL_PURCHASE_REQUEST',
+        approvalPolicy: MPR_APPROVAL_POLICY,
+        status: { in: OPEN_WORKFLOW_STATUSES },
+        steps: { some: { approverRole: { in: APPROVERS }, status: ApprovalStepStatus.PENDING } },
+      },
+    },
+  });
+  if (count > 0) console.log(`[MPR] Removed ${count} pending step(s) of roles that no longer approve MPRs`);
+  return count;
+}
+
+/**
  * MPRs submitted before the heads-only rule still carry the old head-then-admin
  * (or head-groups) workflow with admin steps, so a head's approval left them
  * waiting on an admin who can no longer act. Moves every open one to the
@@ -56,12 +81,12 @@ export async function migrateLegacyMprWorkflows(): Promise<number> {
     if (!mpr || mpr.status !== MPRStatus.SUBMITTED) continue;
 
     const headApproval = workflow.steps.find(
-      (s) => s.status === ApprovalStepStatus.APPROVED && HEAD_ROLES.includes(s.approverRole),
+      (s) => s.status === ApprovalStepStatus.APPROVED && SIGNED_ROLES.includes(s.approverRole),
     );
     const staleSteps = workflow.steps.filter(
-      (s) => s.status === ApprovalStepStatus.PENDING && !HEAD_ROLES.includes(s.approverRole),
+      (s) => s.status === ApprovalStepStatus.PENDING && !APPROVERS.includes(s.approverRole),
     );
-    const missingHeads = HEAD_ROLES.filter((role) => !workflow.steps.some((s) => s.approverRole === role));
+    const missingHeads = APPROVERS.filter((role) => !workflow.steps.some((s) => s.approverRole === role));
     let nextStepNumber = Math.max(0, ...workflow.steps.map((s) => s.stepNumber)) + 1;
 
     const approved = await prisma.$transaction(async (tx) => {

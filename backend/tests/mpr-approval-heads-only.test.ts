@@ -8,14 +8,18 @@ vi.mock('../src/services/push.service', () => ({
 }));
 vi.mock('../src/services/audit.service', () => ({ logAudit: vi.fn() }));
 
-import { UserRole, createGoodsReceiptSchema } from '@hospital-erp/shared';
-import { MPR_APPROVAL_POLICY, mprApprovalSteps } from '../src/services/approval.service';
+import { UserRole, isMprApproverRole, createGoodsReceiptSchema } from '@hospital-erp/shared';
+import { headThenAdminSteps, MPR_APPROVAL_POLICY, mprApprovalSteps } from '../src/services/approval.service';
 
-describe('MPR approval is heads-only', () => {
-  it('has steps for the Project Head and Head of Construction only (no admin)', () => {
+describe('MPR approval is Project Head only', () => {
+  it('has a step for the Project Head only (no Head of Construction, no admin)', () => {
     const roles = mprApprovalSteps().map((s) => s.approverRole);
-    expect(roles).toEqual([UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION]);
+    expect(roles).toEqual([UserRole.PROJECT_HEAD]);
     expect(MPR_APPROVAL_POLICY).toBe('ANY_APPROVERS');
+    expect(isMprApproverRole(UserRole.PROJECT_HEAD)).toBe(true);
+    expect(isMprApproverRole(UserRole.HEAD_OF_CONSTRUCTION)).toBe(false);
+    // Everything else the Head of Construction approves is unchanged.
+    expect(headThenAdminSteps([]).map((s) => s.approverRole)).toContain(UserRole.HEAD_OF_CONSTRUCTION);
   });
 });
 

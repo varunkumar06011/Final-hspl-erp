@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma';
-import { findApprovableStep as sharedFindApprovableStep, canOverrideApprovals, APPROVER_ROLES, ApprovalStatus, ApprovalStepStatus, UserRole, APPROVAL_CONFIG, AuditAction, isAdminRole, isApproverRole, isFirstLevelApproverRole } from '@hospital-erp/shared';
+import { findApprovableStep as sharedFindApprovableStep, canOverrideApprovals, APPROVER_ROLES, ApprovalStatus, ApprovalStepStatus, UserRole, APPROVAL_CONFIG, AuditAction, isAdminRole, isApproverRole, isFirstLevelApproverRole, MPR_APPROVER_ROLES } from '@hospital-erp/shared';
 import { notifyAllHeads, notifyApprovers, notifyUser, NotificationPayload } from './push.service';
 import { logAudit } from './audit.service';
 
@@ -17,7 +17,7 @@ const STEP_ROLES: { stepNumber: number; approverRole: UserRole }[] = APPROVER_RO
 );
 
 /**
- * HEAD_THEN_ADMIN (POs, quotations, MPRs): a Project Head or Head of Construction
+ * HEAD_THEN_ADMIN (POs, quotations): a Project Head or Head of Construction
  * must approve first; only then does the request reach the admins, and one admin
  * approval completes it. Steps are: heads first, then every admin role.
  */
@@ -29,14 +29,13 @@ export function headThenAdminSteps(adminRoles: string[]) {
 }
 
 /**
- * MPRs: approved by the Project Head or the Head of Construction alone; one of
- * them is enough and no admin is involved. Steps exist only for those two roles
- * (a super admin can still override).
+ * MPRs: approved by the Project Head alone (MPR_APPROVER_ROLES); neither the Head
+ * of Construction nor an admin is involved (a super admin can still override).
  */
 export const MPR_APPROVAL_POLICY = 'ANY_APPROVERS';
 
 export function mprApprovalSteps() {
-  return [UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION].map((approverRole, idx) => ({
+  return MPR_APPROVER_ROLES.map((approverRole, idx) => ({
     stepNumber: idx + 1,
     approverRole,
     status: 'PENDING' as const,

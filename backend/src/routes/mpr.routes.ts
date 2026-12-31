@@ -27,7 +27,7 @@ import { REVISABLE_PO_STATUSES, syncQuotationsFromMpr, syncPoFromQuotation, hasU
 import { ensureVendorLedger } from './ledger.routes';
 import { afterMprApproved } from '../services/mpr-approval.service';
 import { nextCode, resolveCatalogLines } from '../services/catalog.service';
-import { CatalogItemKind, catalogNameKey, lineKey, isAdminRole, billableQuantity } from '@hospital-erp/shared';
+import { CatalogItemKind, catalogNameKey, lineKey, isAdminRole, billableQuantity, isMprApproverRole, MPR_APPROVER_ROLES } from '@hospital-erp/shared';
 import multer from 'multer';
 import { syncChainDescription } from '../services/description-sync.service';
 import { addAccount, lockVendor, recordBankChanges, BankActor } from '../services/vendor-bank.service';
@@ -39,9 +39,8 @@ import { z } from 'zod';
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 const allowedReceiptFileTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff'];
 
-// An MPR is approved by one of the heads (Project Head or Head of Construction)
-// on their own; admins no longer take part (see MPR_APPROVAL_POLICY).
-const HEAD_ROLES = [UserRole.PROJECT_HEAD, UserRole.HEAD_OF_CONSTRUCTION];
+// An MPR is approved by the Project Head alone; the Head of Construction and the
+// admins do not take part (see MPR_APPROVER_ROLES).
 
 async function generateVendorCode(projectId: string): Promise<string> {
   return generateProjectSequenceNumber('vendor', 'vendorCode', '', 3, projectId);
@@ -957,7 +956,7 @@ router.put(
       if (req.body.description !== undefined) await syncChainDescription({ mprId: record.id }, req.body.description);
 
       if (wasSubmitted) {
-        notifyApprovers(projectId, HEAD_ROLES as UserRole[], {
+        notifyApprovers(projectId, [...MPR_APPROVER_ROLES], {
           approvalId: record.approvalWorkflowId!,
           entityType: 'MATERIAL_PURCHASE_REQUEST',
           entityId: record.id,
@@ -1066,10 +1065,7 @@ router.post(
 );
 
 // POST /:id/submit — change status from DRAFT to SUBMITTED and kick off the
-// approval workflow: a single ADMIN approval is enough on its own ("full"
-// approval — Kaushal Sir); a PROJECT_HEAD or HEAD_OF_CONSTRUCTION approval
-// on its own is only "half" — it still needs an admin's sign-off too
-// (Nagarjuna Sir / Ashok Sir). Same HEAD_GROUPS policy used for invoices.
+// approval workflow: the Project Head's approval alone is enough.
 router.post(
   '/:id/submit',
   rbacMiddleware(Permission.CREATE_MPR),
@@ -1123,7 +1119,7 @@ router.post(
 
       await logAudit({ userId: req.user!.id, action: AuditAction.SUBMIT_MPR, entityType: 'material_purchase_requests', entityId: record.id, projectId, newValue: { mprNumber: record.mprNumber } });
 
-      notifyApprovers(projectId, HEAD_ROLES as UserRole[], {
+      notifyApprovers(projectId, [...MPR_APPROVER_ROLES], {
         approvalId: record.approvalWorkflowId!,
         entityType: 'MATERIAL_PURCHASE_REQUEST',
         entityId: record.id,
@@ -1161,8 +1157,8 @@ router.post(
         res.status(400).json({ error: `Cannot approve an MPR that is ${mpr.status.replace(/_/g, ' ').toLowerCase()}` });
         return;
       }
-      if (!HEAD_ROLES.includes(req.user!.role as UserRole) &&!approvalService.canOverride(req.user!)) {
-        res.status(403).json({ error: 'Only heads can approve material purchase requests' });
+      if (!isMprApproverRole(req.user!.role) && !approvalService.canOverride(req.user!)) {
+        res.status(403).json({ error: 'Only the Project Head can approve material purchase requests' });
         return;
       }
       if (mpr.isSiteBill) await assertBillProcessable(prisma, 'SITE_BILL', mpr.id);
@@ -1224,8 +1220,8 @@ router.post(
         res.status(400).json({ error: `Cannot reject an MPR that is ${mpr.status.replace(/_/g, ' ').toLowerCase()}` });
         return;
       }
-      if (!HEAD_ROLES.includes(req.user!.role as UserRole) &&!approvalService.canOverride(req.user!)) {
-        res.status(403).json({ error: 'Only heads can reject material purchase requests' });
+      if (!isMprApproverRole(req.user!.role) && !approvalService.canOverride(req.user!)) {
+        res.status(403).json({ error: 'Only the Project Head can reject material purchase requests' });
         return;
       }
 
