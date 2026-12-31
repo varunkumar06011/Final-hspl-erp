@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import PaymentFlagCell, { FLAG_OPTIONS, type PaymentFlag } from './PaymentFlagCell';
 import {
   Alert, Box, Button, Checkbox, CircularProgress, InputAdornment, Link, MenuItem, Paper, Table, TableBody, TableCell, TableContainer,
   TableHead, TablePagination, TableRow, TextField, Typography,
@@ -25,6 +26,8 @@ interface PayoutRow {
   pendingOn: { id: string; name: string }[];
   bankReference: string | null;
   returnReason: string | null;
+  flag: PaymentFlag;
+  overdueDays: number;
   path: string;
 }
 interface Payload { data: PayoutRow[] }
@@ -34,7 +37,7 @@ interface Outcome { id: string; ok: boolean; status?: string; error?: string }
 const STATUSES: PayoutRow['status'][] = ['AWAITING_AUTHORIZATION', 'PAYMENT_INITIATED', 'PAID', 'PAYMENT_RETURNED', 'REPAYMENT_INITIATED'];
 const COLS: { id: string; w: number; right?: boolean }[] = [
   { id: 'sno', w: 56 }, { id: 'reference', w: 150 }, { id: 'vendor', w: 170 }, { id: 'paymentAmount', w: 120, right: true }, { id: 'initiatedBy', w: 140 },
-  { id: 'initiatedAt', w: 150 }, { id: 'paymentStatus', w: 170 }, { id: 'pendingOn', w: 150 }, { id: 'bankReference', w: 190 }, { id: 'returnReason', w: 230 }, { id: 'action', w: 330 },
+  { id: 'initiatedAt', w: 150 }, { id: 'paymentStatus', w: 170 }, { id: 'paymentFlag', w: 125 }, { id: 'pendingOn', w: 150 }, { id: 'bankReference', w: 190 }, { id: 'returnReason', w: 230 }, { id: 'action', w: 330 },
 ];
 const ellipsis = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
 
@@ -49,6 +52,7 @@ export default function PayoutsView() {
   const refreshAll = useRefreshPayouts();
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
+  const [flag, setFlag] = useState('');
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
@@ -69,9 +73,9 @@ export default function PayoutsView() {
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (data?.data ?? []).filter(
-      (r) => (!status || r.status === status) && (!needle || [r.number, r.vendor, r.initiatedBy, r.bankReference, r.returnReason, String(r.amount)].join(' ').toLowerCase().includes(needle)),
+      (r) => (!status || r.status === status) && (!flag || r.flag === flag) && (!needle || [r.number, r.vendor, r.initiatedBy, r.bankReference, r.returnReason, String(r.amount)].join(' ').toLowerCase().includes(needle)),
     );
-  }, [data, q, status]);
+  }, [data, q, status, flag]);
   const pageRows = rows.slice(page * pageSize, page * pageSize + pageSize);
   const verifiable = (r: PayoutRow) => can.verify && r.status === 'PAYMENT_INITIATED';
   const pickable = rows.filter(verifiable);
@@ -130,6 +134,10 @@ export default function PayoutsView() {
         <TextField select size="small" label={t('paymentStatus')} value={status} onChange={(e) => { setStatus(e.target.value); setPage(0); }} sx={{ minWidth: 200 }}>
           <MenuItem value="">{t('all')}</MenuItem>
           {STATUSES.map((s) => (<MenuItem key={s} value={s}>{t(`statusLabel.${s}`)}</MenuItem>))}
+        </TextField>
+        <TextField select size="small" label={t('paymentFlag')} value={flag} onChange={(e) => { setFlag(e.target.value); setPage(0); }} sx={{ minWidth: 170 }}>
+          <MenuItem value="">{t('all')}</MenuItem>
+          {FLAG_OPTIONS.map((f) => (<MenuItem key={f} value={f}>{t(`flagOption.${f}`)}</MenuItem>))}
         </TextField>
         {can.verify && (
           <>
@@ -194,6 +202,7 @@ export default function PayoutsView() {
                       <TableCell sx={ellipsis}>{r.initiatedBy ?? dash}</TableCell>
                       <TableCell>{date(r.initiatedAt)}</TableCell>
                       <TableCell>{t(`statusLabel.${r.status}`)}{r.attempts > 1 ? ` · ${t('attempt', { n: r.attempts })}` : ''}</TableCell>
+                      <TableCell><PaymentFlagCell flag={r.flag} overdueDays={r.overdueDays} /></TableCell>
                       <TableCell sx={{ ...ellipsis, fontWeight: 600 }} title={r.pendingOn.map((p) => p.name).join(', ')}>
                         {r.status === 'PAID' ? t('nobody') : r.pendingOn.length ? r.pendingOn.map((p) => p.name).join(', ') : t('unassigned')}
                       </TableCell>

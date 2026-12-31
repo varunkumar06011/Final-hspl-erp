@@ -108,5 +108,18 @@
     "VERIFIED_PAID": "Verified as paid",
     "RETURNED": "Returned or failed",
     "REPAYMENT_INITIATED": "Repayment initiated"
+  },
+  "paymentFlag": "Payment Flag",
+  "flagOption": {
+    "GREEN": "Green (paid, verified)",
+    "YELLOW": "Lemon yellow (1 day overdue)",
+    "ORANGE": "Orange (2 days overdue)",
+    "RED": "Red (3+ days overdue)",
+    "NONE": "Not overdue"
+  },
+  "flagTip": {
+    "GREEN": "Paid and verified",
+    "NONE": "Not overdue",
+    "overdue": "Overdue by {{n}} day(s)"
   }
 }

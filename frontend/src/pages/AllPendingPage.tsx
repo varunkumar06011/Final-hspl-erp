@@ -30,6 +30,7 @@ import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import RefreshButton from '../components/RefreshButton';
 import ReminderButton from '../components/ReminderButton';
+import PaymentFlagCell, { FLAG_OPTIONS, type PaymentFlag } from '../components/pending/PaymentFlagCell';
 import PayoutsView from '../components/pending/PayoutsView';
 import { AuthorizePayoutDialog, InitiatePayoutDialog, useRefreshPayouts, type PayoutTarget } from '../components/pending/PayoutDialogs';
 import { usePayoutCan, type PayoutStatus } from '../components/pending/payoutShared';
@@ -57,6 +58,8 @@ interface Row {
   unassignedReason: string | null;
   since: string;
   pendingDays: number;
+  flag: PaymentFlag | null;
+  overdueDays: number | null;
   status: Status;
   pendingType: 'APPROVAL' | 'PAYMENT';
   path: string;
@@ -84,6 +87,8 @@ interface Filters {
   to: string;
   /** Pending Duration preset (see DURATIONS); '' = all. */
   duration: string;
+  /** Payment Flag filter; '' = all. */
+  flag: '' | PaymentFlag;
   sort: SortField | '';
   dir: 'asc' | 'desc';
   page: number;
@@ -91,7 +96,7 @@ interface Filters {
 }
 
 const EMPTY: Filters = {
-  q: '', pendingOn: [], requestedBy: [], module: [], vendor: [], status: [], pendingType: '', from: '', to: '', duration: '',
+  q: '', pendingOn: [], requestedBy: [], module: [], vendor: [], status: [], pendingType: '', from: '', to: '', duration: '', flag: '',
   sort: '', dir: 'desc', page: 1, pageSize: 25,
 };
 /** Pending Duration, counted from the original pending date, in whole days (both ends included). */
@@ -235,6 +240,7 @@ export default function AllPendingPage() {
       to: f.to || undefined,
       minDays: DURATIONS.find((d) => d.id === f.duration)?.min,
       maxDays: DURATIONS.find((d) => d.id === f.duration)?.max,
+      flag: f.flag ? [f.flag] : undefined,
       sort: f.sort || undefined,
       dir: f.sort ? f.dir : undefined,
       page: f.page,
@@ -291,6 +297,7 @@ export default function AllPendingPage() {
       { id: 'since', label: t('pendingSince'), width: 115, sort: 'since' },
       { id: 'pendingDays', label: t('pendingDays'), width: 90, sort: 'pendingDays', align: 'right' },
       { id: 'status', label: t('status'), width: 175, sort: 'status' },
+      { id: 'flag', label: t('paymentFlag'), width: 125 },
       { id: 'action', label: t('action'), width: 110 },
       { id: 'reminder', label: t('reminder'), width: 170 },
     ],
@@ -384,6 +391,10 @@ export default function AllPendingPage() {
           <MenuItem value="">{t('all')}</MenuItem>
           {DURATIONS.map((d) => (<MenuItem key={d.id} value={d.id}>{t(`duration.${d.id}`)}</MenuItem>))}
         </TextField>
+        <TextField select size="small" label={t('paymentFlag')} value={filters.flag} onChange={(e) => update({ flag: e.target.value as Filters['flag'] })} sx={{ minWidth: 170 }}>
+          <MenuItem value="">{t('all')}</MenuItem>
+          {FLAG_OPTIONS.map((f) => (<MenuItem key={f} value={f}>{t(`flagOption.${f}`)}</MenuItem>))}
+        </TextField>
         <Button size="small" variant="outlined" disabled={!filtered} onClick={() => { writeStored(''); setUrlValue(''); }}>
           {t('clearAll')}
         </Button>
@@ -459,6 +470,7 @@ export default function AllPendingPage() {
                           <TableCell data-label={t('pendingSince')} sx={{ whiteSpace: 'nowrap' }}>{date(r.since)}</TableCell>
                           <TableCell data-label={t('pendingDays')} align="right">{r.pendingDays}</TableCell>
                           <TableCell data-label={t('status')} sx={{ whiteSpace: 'nowrap' }}>{t(`statusLabel.${r.status}`)}</TableCell>
+                          <TableCell data-label={t('paymentFlag')}><PaymentFlagCell flag={r.flag} overdueDays={r.overdueDays} /></TableCell>
                           <TableCell data-label={t('action')} sx={{ whiteSpace: 'nowrap' }}>
                             {r.module === 'PAYMENT' && r.status === 'APPROVED_UNPAID' && can.initiate ? (
                               <Button size="small" variant="contained" onClick={() => setPayoutDialog({ kind: 'initiate', target: { id: r.id, number: r.number, vendor: r.vendor, amount: r.amount } })}>{t('initiateAction')}</Button>

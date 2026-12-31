@@ -23,6 +23,7 @@ const tableQuery = z.object({
   requestedBy: z.array(text).max(100).optional(),
   module: z.array(z.enum(['MPR', 'PO', 'PAYMENT'])).max(3).optional(),
   pendingType: z.enum(['APPROVAL', 'PAYMENT']).optional(),
+  flag: z.array(z.enum(['GREEN', 'YELLOW', 'ORANGE', 'RED', 'NONE'])).max(5).optional(),
   status: z.array(z.enum(['PENDING_APPROVAL', 'APPROVED_UNPAID', 'AWAITING_AUTHORIZATION', 'PAYMENT_INITIATED', 'PAID', 'PAYMENT_RETURNED', 'REPAYMENT_INITIATED'])).max(7).optional(),
   vendor: z.array(text).max(100).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),

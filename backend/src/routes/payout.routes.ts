@@ -9,6 +9,8 @@ import { validateMiddleware } from '../middleware/validate';
 import { idempotent } from '../middleware/idempotency';
 import { assertRequestBillsProcessable } from '../services/bill-registry.service';
 import { recordApprovedPayment } from './payment.routes';
+import { paymentFlag } from '../services/payment-flag';
+import { describeWaiting } from '../services/my-work.service';
 import {
   PayoutError,
   PayoutPlan,
@@ -234,7 +236,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response, next: NextFunct
     const payouts = await prisma.paymentPayout.findMany({
       where: { projectId, OR: [{ stage: { not: 'PAID' } }, { verifiedAt: { gt: since } }], paymentRequest: { deletedAt: null } },
       orderBy: { initiatedAt: 'asc' },
-      include: { paymentRequest: { select: { id: true, paymentCode: true, requestNumber: true, amount: true, createdAt: true, vendor: { select: { name: true } } } } },
+      include: { paymentRequest: { select: { id: true, paymentCode: true, requestNumber: true, amount: true, createdAt: true, vendor: { select: { name: true } }, approvalWorkflow: { select: { approvalPolicy: true, createdAt: true, steps: { select: { approverRole: true, approverUserId: true, status: true, decidedAt: true } } } } } } },
     });
     const people = await prisma.user.findMany({ where: { id: { in: [...new Set(payouts.flatMap((p) => [p.initiatedBy, p.authorizedBy, p.verifiedBy].filter((v): v is string => !!v)))] } }, select: { id: true, name: true } });
     const nameOf = new Map(people.map((u) => [u.id, u.name]));
@@ -257,6 +259,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response, next: NextFunct
         bankReference: p.bankReference,
         returnReason: p.returnReason,
         requestedAt: p.paymentRequest.createdAt.toISOString(),
+        ...paymentFlag(describeWaiting(p.paymentRequest.approvalWorkflow, p.paymentRequest.createdAt).since.toISOString(), p.stage === 'PAID'),
         path: `/all-pending?focus=PAYMENT:${p.paymentRequestId}`,
       })),
       can: {

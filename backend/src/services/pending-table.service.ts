@@ -5,6 +5,7 @@ import { prisma } from '../config/prisma';
 import { isModuleSwitchedOff } from '@hospital-erp/shared';
 import { getPending, type PendingViewer } from './pending.service';
 import { REMINDER_SWITCH, STAGE_OF, approversOf, openSteps, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
+import { paymentFlag, type PaymentFlag } from './payment-flag';
 import { holdersAmong, permissionForNext, statusOfStage, type PayoutStatus } from './payout.service';
 
 export type PendingType = 'APPROVAL' | 'PAYMENT';
@@ -27,6 +28,9 @@ export interface PendingTableRow {
   unassignedReason: string | null;
   since: string;
   pendingDays: number;
+  /** Payments only: delay flag and days overdue (due one day after the last approval); null for approvals. */
+  flag: PaymentFlag | null;
+  overdueDays: number | null;
   status: PendingStatus;
   pendingType: PendingType;
   /** Payments only: the bank payout in progress (bank reference, return reason, attempts), if one was started. */
@@ -52,6 +56,7 @@ export interface PendingTableQuery {
   to?: string;
   minDays?: number;
   maxDays?: number;
+  flag?: PaymentFlag[];
   q?: string;
   columns?: Partial<Record<ColumnFilter, string>>;
   sort?: SortField;
@@ -150,6 +155,7 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
       unassignedReason,
       since: i.since,
       pendingDays: daysPending(i.since, now),
+      ...(module === 'PAYMENT' ? paymentFlag(i.since, payout?.stage === 'PAID', now) : { flag: null, overdueDays: null }),
       status: module === 'PAYMENT' ? statusOfStage(payout?.stage) : 'PENDING_APPROVAL',
       pendingType: module === 'PAYMENT' ? 'PAYMENT' : 'APPROVAL',
       payout: payout ? { attempts: payout.attempts, bankReference: payout.bankReference, returnReason: payout.returnReason } : null,
@@ -170,6 +176,7 @@ function matches(r: PendingTableRow, q: PendingTableQuery): boolean {
   const day = r.requestedAt.slice(0, 10);
   if (q.from && day < q.from) return false;
   if (q.to && day > q.to) return false;
+  if (q.flag?.length && !(r.flag && q.flag.includes(r.flag))) return false;
   if (q.minDays != null && r.pendingDays < q.minDays) return false;
   if (q.maxDays != null && r.pendingDays > q.maxDays) return false;
   for (const [col, text] of Object.entries(q.columns ?? {})) {
