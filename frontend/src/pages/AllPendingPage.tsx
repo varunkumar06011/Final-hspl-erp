@@ -6,8 +6,10 @@ import {
   alpha,
   Autocomplete,
   Box,
+  Badge,
   Button,
   CircularProgress,
+  Collapse,
   InputAdornment,
   Link,
   MenuItem,
@@ -25,7 +27,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { Search as SearchIcon } from '@mui/icons-material';
+import { ExpandLess as ExpandLessIcon, ExpandMore as ExpandMoreIcon, Search as SearchIcon, Tune as TuneIcon } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import RefreshButton from '../components/RefreshButton';
@@ -341,10 +343,16 @@ export default function AllPendingPage() {
       onChange={(_e, v) => onChange(v)}
       getOptionLabel={(v) => (display ? display(v) : v)}
       renderInput={(inputParams) => <TextField {...inputParams} label={label} />}
-      sx={{ minWidth: 170, flex: '1 1 170px', maxWidth: 260 }}
+      sx={{ width: '100%', minWidth: 0 }}
       disableCloseOnSelect
     />
   );
+
+  const moreActive = (filters.requestedBy.length ? 1 : 0) + (filters.module.length ? 1 : 0) + (filters.vendor.length ? 1 : 0) + (filters.pendingType ? 1 : 0);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const showMore = moreOpen || moreActive > 0;
+  const custom = filters.duration === 'custom' || (!filters.duration && !!(filters.from || filters.to));
+  const GRID = { display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(5, minmax(0, 1fr))' } } as const;
 
   const summary = data?.summary;
   const rowNo = data ? (data.page - 1) * data.pageSize : 0;
@@ -365,39 +373,57 @@ export default function AllPendingPage() {
       </Tabs>
 
       {view === 'payouts' ? <PayoutsView /> : (<>
-      {/* Filters: one compact band, no cards. */}
-      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 1 }}>
-        <DebouncedField
-          size="small"
-          placeholder={t('searchAll')}
-          value={filters.q}
-          onCommit={commitSearch}
-          InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>) }}
-          sx={{ minWidth: 200, flex: '2 1 220px' }}
-        />
-        {multi(t('pendingOn'), options?.pendingOn.map((p) => p.id), filters.pendingOn, (v) => update({ pendingOn: v }), (id) => (id === '' ? t('unassigned') : options?.pendingOn.find((p) => p.id === id)?.name ?? id))}
-        {multi(t('requestedBy'), options?.requestedBy, filters.requestedBy, (v) => update({ requestedBy: v }))}
-        {multi(t('module'), options?.module, filters.module, (v) => update({ module: v }), moduleName)}
-        {multi(t('vendor'), options?.vendor, filters.vendor, (v) => update({ vendor: v }))}
-        <TextField select size="small" label={t('pendingType')} value={filters.pendingType} onChange={(e) => update({ pendingType: e.target.value as Filters['pendingType'] })} sx={{ minWidth: 130 }}>
-          <MenuItem value="">{t('all')}</MenuItem>
-          <MenuItem value="APPROVAL">{t('type.APPROVAL')}</MenuItem>
-          <MenuItem value="PAYMENT">{t('type.PAYMENT')}</MenuItem>
-        </TextField>
-        {multi(t('status'), options?.status, filters.status, (v) => update({ status: v }), (v) => t(`statusLabel.${v}`))}
-        <TextField size="small" type="date" label={t('dateFrom')} value={filters.from} onChange={(e) => update({ from: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
-        <TextField size="small" type="date" label={t('dateTo')} value={filters.to} onChange={(e) => update({ to: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
-        <TextField select size="small" label={t('pendingDuration')} value={filters.duration} onChange={(e) => update({ duration: e.target.value })} sx={{ minWidth: 190 }}>
-          <MenuItem value="">{t('all')}</MenuItem>
-          {DURATIONS.map((d) => (<MenuItem key={d.id} value={d.id}>{t(`duration.${d.id}`)}</MenuItem>))}
-        </TextField>
-        <TextField select size="small" label={t('paymentFlag')} value={filters.flag} onChange={(e) => update({ flag: e.target.value as Filters['flag'] })} sx={{ minWidth: 170 }}>
-          <MenuItem value="">{t('all')}</MenuItem>
-          {FLAG_OPTIONS.map((f) => (<MenuItem key={f} value={f}>{t(`flagOption.${f}`)}</MenuItem>))}
-        </TextField>
-        <Button size="small" variant="outlined" disabled={!filtered} onClick={() => { writeStored(''); setUrlValue(''); }}>
-          {t('clearAll')}
-        </Button>
+      {/* Filters: the five everyday ones up front, the rest under More Filters. */}
+      <Box sx={{ mb: 1 }}>
+        <Box sx={GRID}>
+          <DebouncedField
+            size="small"
+            placeholder={t('searchAll')}
+            value={filters.q}
+            onCommit={commitSearch}
+            InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>) }}
+            sx={{ width: '100%', gridColumn: { sm: '1 / -1', lg: 'auto' } }}
+          />
+          {multi(t('pendingOn'), options?.pendingOn.map((p) => p.id), filters.pendingOn, (v) => update({ pendingOn: v }), (id) => (id === '' ? t('unassigned') : options?.pendingOn.find((p) => p.id === id)?.name ?? id))}
+          {multi(t('paymentStatus'), options?.status, filters.status, (v) => update({ status: v }), (v) => t(`statusLabel.${v}`))}
+          <TextField select size="small" fullWidth label={t('pendingDuration')} value={custom ? 'custom' : filters.duration} onChange={(e) => update(e.target.value === 'custom' ? { duration: 'custom' } : { duration: e.target.value, from: '', to: '' })}>
+            <MenuItem value="">{t('all')}</MenuItem>
+            {DURATIONS.map((d) => (<MenuItem key={d.id} value={d.id}>{t(`duration.${d.id}`)}</MenuItem>))}
+            <MenuItem value="custom">{t('duration.custom')}</MenuItem>
+          </TextField>
+          <TextField select size="small" fullWidth label={t('paymentFlag')} value={filters.flag} onChange={(e) => update({ flag: e.target.value as Filters['flag'] })}>
+            <MenuItem value="">{t('all')}</MenuItem>
+            {FLAG_OPTIONS.map((f) => (<MenuItem key={f} value={f}>{t(`flagOption.${f}`)}</MenuItem>))}
+          </TextField>
+        </Box>
+        {custom && (
+          <Box sx={{ ...GRID, mt: 1, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(5, minmax(0, 1fr))' } }}>
+            <TextField size="small" fullWidth type="date" label={t('fromDate')} value={filters.from} onChange={(e) => update({ duration: 'custom', from: e.target.value })} InputLabelProps={{ shrink: true }} inputProps={{ max: filters.to || undefined }} />
+            <TextField size="small" fullWidth type="date" label={t('toDate')} value={filters.to} onChange={(e) => update({ duration: 'custom', to: e.target.value })} InputLabelProps={{ shrink: true }} inputProps={{ min: filters.from || undefined }} />
+          </Box>
+        )}
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
+          <Badge color="primary" badgeContent={moreActive} invisible={moreActive === 0} sx={{ '& .MuiBadge-badge': { right: 6, top: 4 } }}>
+            <Button size="small" variant="outlined" startIcon={<TuneIcon fontSize="small" />} endIcon={showMore ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />} onClick={() => setMoreOpen(!showMore)} aria-expanded={showMore} sx={{ pr: moreActive ? 3 : undefined }}>
+              {t('moreFilters')}
+            </Button>
+          </Badge>
+          <Button size="small" variant="outlined" disabled={!filtered} onClick={() => { writeStored(''); setUrlValue(''); setMoreOpen(false); }}>
+            {t('clearAll')}
+          </Button>
+        </Box>
+        <Collapse in={showMore} unmountOnExit>
+          <Box sx={{ ...GRID, mt: 1 }}>
+            {multi(t('requestedBy'), options?.requestedBy, filters.requestedBy, (v) => update({ requestedBy: v }))}
+            {multi(t('module'), options?.module, filters.module, (v) => update({ module: v }), moduleName)}
+            {multi(t('vendor'), options?.vendor, filters.vendor, (v) => update({ vendor: v }))}
+            <TextField select size="small" fullWidth label={t('pendingType')} value={filters.pendingType} onChange={(e) => update({ pendingType: e.target.value as Filters['pendingType'] })}>
+              <MenuItem value="">{t('all')}</MenuItem>
+              <MenuItem value="APPROVAL">{t('type.APPROVAL')}</MenuItem>
+              <MenuItem value="PAYMENT">{t('type.PAYMENT')}</MenuItem>
+            </TextField>
+          </Box>
+        </Collapse>
       </Box>
 
       {summary && (

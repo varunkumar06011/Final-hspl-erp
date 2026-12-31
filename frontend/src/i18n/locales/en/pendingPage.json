@@ -100,7 +100,8 @@
     "w4_m1": "4 Weeks to 1 Month",
     "m1_2": "1–2 Months",
     "m2_3": "2–3 Months",
-    "m3p": "Above 3 Months"
+    "m3p": "Above 3 Months",
+    "custom": "Custom Date Range"
   },
   "event": {
     "INITIATED": "Initiated",
@@ -121,5 +122,8 @@
     "GREEN": "Paid and verified",
     "NONE": "Not overdue",
     "overdue": "Overdue by {{n}} day(s)"
-  }
+  },
+  "fromDate": "From Date",
+  "toDate": "To Date",
+  "moreFilters": "More Filters"
 }
