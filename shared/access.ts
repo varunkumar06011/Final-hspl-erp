@@ -76,6 +76,10 @@ export const APP_MODULES: readonly AppModule[] = [
   { key: 'inwardFunds', label: 'Inward Funds', section: 'Accounting', path: '/inward-funds', permission: Permission.VIEW_FINANCIALS, defaultFor: adminOrAccountant, grants: FIN_MANAGE, apiPrefixes: [] },
   { key: 'expenditure', label: 'Expenditure', section: 'Accounting', path: '/expenditure', permission: Permission.VIEW_FINANCIALS, grants: FIN_MANAGE, apiPrefixes: [] },
   { key: 'payments', label: 'Payments', section: 'Accounting', path: '/payments', permission: Permission.VIEW_FINANCIALS, grants: [Permission.VIEW_FINANCIALS, Permission.CREATE_PAYMENT], apiPrefixes: ['/payments', '/payment-sheets'] },
+  // Bank payout steps for approved payments (All Pending → Payments Initiated). Off for everyone until granted.
+  { key: 'payoutInitiate', label: 'Payout: Initiate payments', section: 'Accounting', permission: Permission.INITIATE_PAYOUT, grants: [Permission.INITIATE_PAYOUT], apiPrefixes: [] },
+  { key: 'payoutAuthorize', label: 'Payout: Authorise at bank', section: 'Accounting', permission: Permission.AUTHORIZE_PAYOUT, grants: [Permission.AUTHORIZE_PAYOUT], apiPrefixes: [] },
+  { key: 'payoutVerify', label: 'Payout: Verify next day', section: 'Accounting', permission: Permission.VERIFY_PAYOUT, grants: [Permission.VERIFY_PAYOUT], apiPrefixes: [] },
   // Fixed salaries and what was paid against them; read-only, hospital project only.
   { key: 'payroll', label: 'Payroll', section: 'Accounting', path: '/payroll', permission: Permission.VIEW_FINANCIALS, defaultFor: adminOrAccountant, grants: [], apiPrefixes: ['/payroll'] },
   { key: 'vouchers', label: 'Accounting Vouchers', section: 'Accounting', path: '/vouchers', permission: Permission.VIEW_FINANCIALS, grants: FIN_MANAGE, apiPrefixes: ['/vouchers'] },

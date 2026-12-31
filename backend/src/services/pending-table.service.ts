@@ -4,11 +4,12 @@
 import { prisma } from '../config/prisma';
 import { isModuleSwitchedOff } from '@hospital-erp/shared';
 import { getPending, type PendingViewer } from './pending.service';
-import { REMINDER_SWITCH, STAGE_OF, approversOf, creatorOf, openSteps, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
+import { REMINDER_SWITCH, STAGE_OF, approversOf, openSteps, own, type Candidate, type ReminderModule, type Workflow } from './reminder.service';
+import { holdersAmong, permissionForNext, statusOfStage, type PayoutStatus } from './payout.service';
 
 export type PendingType = 'APPROVAL' | 'PAYMENT';
 export interface Person { id: string; name: string }
-export type PendingStatus = 'PENDING_APPROVAL' | 'APPROVED_UNPAID';
+export type PendingStatus = 'PENDING_APPROVAL' | PayoutStatus;
 
 export interface PendingTableRow {
   key: string;
@@ -28,6 +29,8 @@ export interface PendingTableRow {
   pendingDays: number;
   status: PendingStatus;
   pendingType: PendingType;
+  /** Payments only: the bank payout in progress (bank reference, return reason, attempts), if one was started. */
+  payout: { attempts: number; bankReference: string | null; returnReason: string | null } | null;
   path: string;
 }
 
@@ -83,11 +86,12 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
   const idsOf = (m: ReminderModule) => items.filter((i) => moduleOf(i.stage) === m).map((i) => i.id);
 
   const wf = { approvalWorkflow: { select: { approvalPolicy: true, steps: { select: { approverRole: true, approverUserId: true, status: true } } } } } as const;
-  const [mprs, pos, pays, users] = await Promise.all([
+  const [mprs, pos, pays, payouts, users] = await Promise.all([
     // An MPR's requester is the person it was raised by, else its creator (as the MPR dialog shows it).
     prisma.materialPurchaseRequest.findMany({ where: { projectId, id: { in: idsOf('MPR') } }, select: { id: true, createdAt: true, createdBy: true, requestRaisedById: true, ...wf } }),
     prisma.purchaseOrder.findMany({ where: { projectId, id: { in: idsOf('PO') } }, select: { id: true, createdAt: true, createdBy: true, ...wf } }),
     prisma.paymentRequest.findMany({ where: { projectId, id: { in: idsOf('PAYMENT') } }, select: { id: true, createdAt: true, createdBy: true } }),
+    prisma.paymentPayout.findMany({ where: { projectId, paymentRequestId: { in: idsOf('PAYMENT') } }, select: { paymentRequestId: true, stage: true, attempts: true, bankReference: true, returnReason: true } }),
     prisma.user.findMany({
       where: { isActive: true, role: { not: 'PHOTO_UPLOADER' } },
       select: { id: true, name: true, role: true, extraPermissions: true, moduleAccess: true },
@@ -115,18 +119,22 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
     for (const w of found) workflowOf.set(w.entityId, w as unknown as Workflow);
   }
 
+  const payoutOf = new Map(payouts.map((p) => [p.paymentRequestId, p]));
   const now = Date.now();
   return items.map((i): PendingTableRow => {
     const module = moduleOf(i.stage);
-    // An approved payment waits on the person who raised it (the accountant), the same person the reminder goes to.
-    const responsible = module === 'PAYMENT' ? creatorOf(created.get(i.id)?.createdBy)(people) : approversOf(workflowOf.get(i.id) ?? null)(people);
+    // An approved payment waits on whoever holds the permission for its next payout step (initiate, authorise, verify),
+    // the same people a reminder goes to; nobody once it is paid.
+    const payout = module === 'PAYMENT' ? payoutOf.get(i.id) ?? null : null;
+    const nextPermission = module === 'PAYMENT' ? permissionForNext(payout?.stage) : null;
+    const responsible = module === 'PAYMENT' ? (nextPermission ? holdersAmong(people, nextPermission) as Candidate[] : []) : approversOf(workflowOf.get(i.id) ?? null)(people);
     const pendingOn = responsible
       .filter((u) => !isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, REMINDER_SWITCH[module]))
       .map((u): Person => ({ id: u.id, name: u.name }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     const off = (u: Candidate) => isModuleSwitchedOff({ role: u.role, extraPermissions: own(u), moduleAccess: u.moduleAccess }, REMINDER_SWITCH[module]);
     const wf = workflowOf.get(i.id) ?? null;
-    const unassignedReason = pendingOn.length ? null : whyNobody(module, wf, responsible, off);
+    const unassignedReason = pendingOn.length ? null : whyNobody(module, wf, responsible, off, nextPermission);
     const c = created.get(i.id);
     return {
       key: `${module}:${i.id}`,
@@ -142,8 +150,9 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
       unassignedReason,
       since: i.since,
       pendingDays: daysPending(i.since, now),
-      status: module === 'PAYMENT' ? 'APPROVED_UNPAID' : 'PENDING_APPROVAL',
+      status: module === 'PAYMENT' ? statusOfStage(payout?.stage) : 'PENDING_APPROVAL',
       pendingType: module === 'PAYMENT' ? 'PAYMENT' : 'APPROVAL',
+      payout: payout ? { attempts: payout.attempts, bankReference: payout.bankReference, returnReason: payout.returnReason } : null,
       path: i.path,
     };
   });
@@ -186,11 +195,10 @@ const sortKey = (r: PendingTableRow, f: SortField): string | number => {
 };
 
 /** The exact reason nobody can be named for a record, from the workflow and the user list. */
-export function whyNobody(module: ReminderModule, wf: Workflow | null, holders: Candidate[], switchedOff: (u: Candidate) => boolean): string {
+export function whyNobody(module: ReminderModule, wf: Workflow | null, holders: Candidate[], switchedOff: (u: Candidate) => boolean, permission: string | null = null): string {
   if (module === 'PAYMENT') {
-    return holders.length
-      ? `The person who raised this payment (${holders.map((u) => u.name).join(', ')}) has the Payments module switched off.`
-      : 'The person who raised this payment is no longer an active user.';
+    const step = permission === 'AUTHORIZE_PAYOUT' ? 'Payout: Authorise at bank' : permission === 'VERIFY_PAYOUT' ? 'Payout: Verify next day' : 'Payout: Initiate payments';
+    return `No active user has been given "${step}" in Module Access, so nobody can be named for this payment's next step.`;
   }
   if (!wf) return 'No approval workflow exists for this record, so no approval step can be matched to a person.';
   const steps = openSteps(wf);
@@ -243,7 +251,7 @@ export async function getPendingTable(projectId: string, viewer: PendingViewer, 
       requestedBy: sortedUnique(all.map((r) => r.requestedBy)),
       module: (['MPR', 'PO', 'PAYMENT'] as ReminderModule[]).filter((m) => all.some((r) => r.module === m)),
       vendor: sortedUnique(all.map((r) => r.vendor)),
-      status: (['PENDING_APPROVAL', 'APPROVED_UNPAID'] as PendingStatus[]).filter((s) => all.some((r) => r.status === s)),
+      status: (['PENDING_APPROVAL', 'APPROVED_UNPAID', 'AWAITING_AUTHORIZATION', 'PAYMENT_INITIATED', 'PAYMENT_RETURNED', 'REPAYMENT_INITIATED'] as PendingStatus[]).filter((s) => all.some((r) => r.status === s)),
     },
   };
 }

@@ -581,6 +581,8 @@ model PaymentRequest {
   allocations         PaymentAllocation[]
   approvalWorkflowId  String?             @unique @db.Uuid
   approvalWorkflow    ApprovalWorkflow?   @relation(fields: [approvalWorkflowId], references: [id])
+  payout              PaymentPayout?
+  payoutEvents        PaymentPayoutEvent[]
 
   @@unique([projectId, requestNumber])
   @@index([projectId, deletedAt])
@@ -2896,4 +2898,47 @@ model SitePlanPhotoReport {
   @@index([projectId, reportDate])
   @@index([projectId, userId, createdAt])
   @@map("site_plan_photo_reports")
+}
+
+// Bank payout of an approved payment request: initiated, authorised at the bank, verified next day.
+// The request stays APPROVED until the payout is verified as paid. Bank OTPs are never stored here.
+model PaymentPayout {
+  id               String    @id @default(uuid()) @db.Uuid
+  projectId        String    @db.Uuid
+  paymentRequestId String    @unique @db.Uuid
+  stage            String // AWAITING_AUTHORIZATION | PAYMENT_INITIATED | PAYMENT_RETURNED | REPAYMENT_INITIATED | PAID
+  plan             Json // how it is to be paid: mode, funding account, reference (the recordPayment body)
+  attempts         Int       @default(1)
+  initiatedBy      String    @db.Uuid
+  initiatedAt      DateTime  @default(now())
+  authorizedBy     String?   @db.Uuid
+  authorizedAt     DateTime?
+  bankReference    String?
+  returnReason     String?
+  verifiedBy       String?   @db.Uuid
+  verifiedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  paymentRequest PaymentRequest @relation(fields: [paymentRequestId], references: [id])
+
+  @@index([projectId, stage])
+  @@map("payment_payouts")
+}
+
+model PaymentPayoutEvent {
+  id               String   @id @default(uuid()) @db.Uuid
+  projectId        String   @db.Uuid
+  paymentRequestId String   @db.Uuid
+  type             String // INITIATED | AUTHORIZED | VERIFIED_PAID | RETURNED | REPAYMENT_INITIATED
+  attempt          Int      @default(1)
+  actorId          String   @db.Uuid
+  bankReference    String?
+  reason           String?
+  createdAt        DateTime @default(now())
+
+  paymentRequest PaymentRequest @relation(fields: [paymentRequestId], references: [id])
+
+  @@index([paymentRequestId, createdAt])
+  @@map("payment_payout_events")
 }

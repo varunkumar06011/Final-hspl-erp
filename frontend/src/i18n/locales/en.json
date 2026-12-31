@@ -309,7 +309,6 @@
     "Owner Account": "Owner Account",
     "Accounting Vouchers": "Accounting Vouchers",
     "Payroll": "Payroll",
-
     "Payments": "Payments",
     "Expenditure": "Expenditure",
     "Sales (Invoices)": "Sales (Invoices)",
@@ -342,7 +341,10 @@
     "All Pending": "All Pending",
     "Pending": "Pending",
     "Possible Duplicates": "Possible Duplicates",
-    "Add Inventory": "Add Inventory"
+    "Add Inventory": "Add Inventory",
+    "Payout: Initiate payments": "Payout: Initiate payments",
+    "Payout: Authorise at bank": "Payout: Authorise at bank",
+    "Payout: Verify next day": "Payout: Verify next day"
   },
   "roles": {
     "SUPERVISOR": "Supervisor",

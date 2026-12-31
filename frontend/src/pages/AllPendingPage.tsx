@@ -19,7 +19,9 @@ import {
   TableHead,
   TablePagination,
   TableRow,
+  Tab,
   TableSortLabel,
+  Tabs,
   TextField,
   Typography,
 } from '@mui/material';
@@ -28,6 +30,9 @@ import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import RefreshButton from '../components/RefreshButton';
 import ReminderButton from '../components/ReminderButton';
+import PayoutsView from '../components/pending/PayoutsView';
+import { AuthorizePayoutDialog, InitiatePayoutDialog, useRefreshPayouts, type PayoutTarget } from '../components/pending/PayoutDialogs';
+import { usePayoutCan, type PayoutStatus } from '../components/pending/payoutShared';
 import { useReminderSummary, type ReminderModule } from '../hooks/useReminders';
 import { useUrlState } from '../hooks/useUrlState';
 import { dateLocale } from '../i18n';
@@ -35,7 +40,7 @@ import { formatCurrency } from '../utils/enumOptions';
 
 // â”€â”€â”€ Types (mirror backend/src/services/pending-table.service.ts) â”€â”€â”€
 
-type Status = 'PENDING_APPROVAL' | 'APPROVED_UNPAID';
+type Status = 'PENDING_APPROVAL' | PayoutStatus;
 interface Person { id: string; name: string }
 interface Row {
   key: string;
@@ -77,7 +82,8 @@ interface Filters {
   pendingType: '' | 'APPROVAL' | 'PAYMENT';
   from: string;
   to: string;
-  minDays: number | null;
+  /** Pending Duration preset (see DURATIONS); '' = all. */
+  duration: string;
   sort: SortField | '';
   dir: 'asc' | 'desc';
   page: number;
@@ -85,10 +91,20 @@ interface Filters {
 }
 
 const EMPTY: Filters = {
-  q: '', pendingOn: [], requestedBy: [], module: [], vendor: [], status: [], pendingType: '', from: '', to: '', minDays: null,
+  q: '', pendingOn: [], requestedBy: [], module: [], vendor: [], status: [], pendingType: '', from: '', to: '', duration: '',
   sort: '', dir: 'desc', page: 1, pageSize: 25,
 };
-const DAY_PRESETS = [1, 3, 7, 15, 30];
+/** Pending Duration, counted from the original pending date, in whole days (both ends included). */
+const DURATIONS: { id: string; min?: number; max?: number }[] = [
+  { id: 'w1', max: 6 },
+  { id: 'w1_2', min: 7, max: 13 },
+  { id: 'w2_3', min: 14, max: 20 },
+  { id: 'w3_4', min: 21, max: 27 },
+  { id: 'w4_m1', min: 28, max: 30 },
+  { id: 'm1_2', min: 31, max: 60 },
+  { id: 'm2_3', min: 61, max: 90 },
+  { id: 'm3p', min: 91 },
+];
 const PAGE_SIZES = [25, 50, 100];
 const STORE_KEY = 'allPending.table.v2';
 
@@ -169,6 +185,16 @@ export default function AllPendingPage() {
   const restored = useRef(false);
   const [focusKey, setFocusKey] = useState<string | null>(() => params.get('focus'));
   const [flash, setFlash] = useState<string | null>(null);
+  const view = params.get('view') === 'payouts' ? 'payouts' : 'all';
+  const setView = (v: string) => {
+    const next = new URLSearchParams(params);
+    if (v === 'payouts') next.set('view', 'payouts');
+    else next.delete('view');
+    setParams(next, { replace: true });
+  };
+  const can = usePayoutCan();
+  const refreshAll = useRefreshPayouts();
+  const [payoutDialog, setPayoutDialog] = useState<{ kind: 'initiate' | 'repay' | 'authorize'; target: PayoutTarget } | null>(null);
 
   // Coming back through the menu (no filters in the URL) restores the last ones; a reminder shows everything.
   useEffect(() => {
@@ -207,7 +233,8 @@ export default function AllPendingPage() {
       pendingType: f.pendingType || undefined,
       from: f.from || undefined,
       to: f.to || undefined,
-      minDays: f.minDays ?? undefined,
+      minDays: DURATIONS.find((d) => d.id === f.duration)?.min,
+      maxDays: DURATIONS.find((d) => d.id === f.duration)?.max,
       sort: f.sort || undefined,
       dir: f.sort ? f.dir : undefined,
       page: f.page,
@@ -264,7 +291,7 @@ export default function AllPendingPage() {
       { id: 'since', label: t('pendingSince'), width: 115, sort: 'since' },
       { id: 'pendingDays', label: t('pendingDays'), width: 90, sort: 'pendingDays', align: 'right' },
       { id: 'status', label: t('status'), width: 175, sort: 'status' },
-      { id: 'action', label: t('action'), width: 90 },
+      { id: 'action', label: t('action'), width: 110 },
       { id: 'reminder', label: t('reminder'), width: 170 },
     ],
     [t],
@@ -325,6 +352,12 @@ export default function AllPendingPage() {
         <RefreshButton onClick={async () => { await refetch(); }} />
       </Box>
 
+      <Tabs value={view} onChange={(_e, v: string) => setView(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1, minHeight: 40 }}>
+        <Tab value="all" label={t('tabAll')} sx={{ minHeight: 40 }} />
+        <Tab value="payouts" label={t('tabPayouts')} sx={{ minHeight: 40 }} />
+      </Tabs>
+
+      {view === 'payouts' ? <PayoutsView /> : (<>
       {/* Filters: one compact band, no cards. */}
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 1 }}>
         <DebouncedField
@@ -347,9 +380,9 @@ export default function AllPendingPage() {
         {multi(t('status'), options?.status, filters.status, (v) => update({ status: v }), (v) => t(`statusLabel.${v}`))}
         <TextField size="small" type="date" label={t('dateFrom')} value={filters.from} onChange={(e) => update({ from: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
         <TextField size="small" type="date" label={t('dateTo')} value={filters.to} onChange={(e) => update({ to: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
-        <TextField select size="small" label={t('pendingDays')} value={filters.minDays ?? ''} onChange={(e) => update({ minDays: e.target.value === '' ? null : Number(e.target.value) })} sx={{ minWidth: 140 }}>
-          <MenuItem value="">{t('daysAny')}</MenuItem>
-          {DAY_PRESETS.map((n) => (<MenuItem key={n} value={n}>{t('daysMin', { n })}</MenuItem>))}
+        <TextField select size="small" label={t('pendingDuration')} value={filters.duration} onChange={(e) => update({ duration: e.target.value })} sx={{ minWidth: 190 }}>
+          <MenuItem value="">{t('all')}</MenuItem>
+          {DURATIONS.map((d) => (<MenuItem key={d.id} value={d.id}>{t(`duration.${d.id}`)}</MenuItem>))}
         </TextField>
         <Button size="small" variant="outlined" disabled={!filtered} onClick={() => { writeStored(''); setUrlValue(''); }}>
           {t('clearAll')}
@@ -359,8 +392,8 @@ export default function AllPendingPage() {
       {summary && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 0.75 }}>
           {t('summary', { count: summary.count, approvals: summary.approvalCount, payments: summary.paymentCount })}
-          {' Â· '}{t('totalAmount')}: <b>{formatCurrency(summary.totalAmount)}</b>
-          {summary.paymentCount > 0 && <>{' Â· '}{t('toBePaid')}: <b>{formatCurrency(summary.paymentAmount)}</b></>}
+          {' · '}{t('totalAmount')}: <b>{formatCurrency(summary.totalAmount)}</b>
+          {summary.paymentCount > 0 && <>{' · '}{t('toBePaid')}: <b>{formatCurrency(summary.paymentAmount)}</b></>}
           {isFetching && !isLoading && <CircularProgress size={12} sx={{ ml: 1 }} />}
         </Typography>
       )}
@@ -427,7 +460,17 @@ export default function AllPendingPage() {
                           <TableCell data-label={t('pendingDays')} align="right">{r.pendingDays}</TableCell>
                           <TableCell data-label={t('status')} sx={{ whiteSpace: 'nowrap' }}>{t(`statusLabel.${r.status}`)}</TableCell>
                           <TableCell data-label={t('action')} sx={{ whiteSpace: 'nowrap' }}>
-                            <Button size="small" variant="outlined" onClick={() => navigate(r.path)}>{t('open')}</Button>
+                            {r.module === 'PAYMENT' && r.status === 'APPROVED_UNPAID' && can.initiate ? (
+                              <Button size="small" variant="contained" onClick={() => setPayoutDialog({ kind: 'initiate', target: { id: r.id, number: r.number, vendor: r.vendor, amount: r.amount } })}>{t('initiateAction')}</Button>
+                            ) : r.module === 'PAYMENT' && r.status === 'PAYMENT_RETURNED' && can.initiate ? (
+                              <Button size="small" variant="contained" onClick={() => setPayoutDialog({ kind: 'repay', target: { id: r.id, number: r.number, vendor: r.vendor, amount: r.amount } })}>{t('repayAction')}</Button>
+                            ) : r.module === 'PAYMENT' && (r.status === 'AWAITING_AUTHORIZATION' || r.status === 'REPAYMENT_INITIATED') && can.authorize ? (
+                              <Button size="small" variant="contained" onClick={() => setPayoutDialog({ kind: 'authorize', target: { id: r.id, number: r.number, vendor: r.vendor, amount: r.amount } })}>{t('authorizeAction')}</Button>
+                            ) : r.module === 'PAYMENT' && r.status === 'PAYMENT_INITIATED' && can.verify ? (
+                              <Button size="small" variant="contained" onClick={() => setView('payouts')}>{t('verifyAction')}</Button>
+                            ) : (
+                              <Button size="small" variant="outlined" onClick={() => navigate(r.path)}>{t('open')}</Button>
+                            )}
                           </TableCell>
                           <TableCell data-label={t('reminder')} sx={{ whiteSpace: 'nowrap' }}>
                             <ReminderButton module={r.module} id={r.id} />
@@ -452,6 +495,13 @@ export default function AllPendingPage() {
             />
         </Paper>
       )}
+      </>)}
+
+      {payoutDialog?.kind === 'authorize' ? (
+        <AuthorizePayoutDialog target={payoutDialog.target} onClose={() => setPayoutDialog(null)} onDone={() => { setPayoutDialog(null); refreshAll(); void refetch(); }} />
+      ) : payoutDialog ? (
+        <InitiatePayoutDialog repay={payoutDialog.kind === 'repay'} target={payoutDialog.target} onClose={() => setPayoutDialog(null)} onDone={() => { setPayoutDialog(null); refreshAll(); void refetch(); }} />
+      ) : null}
     </Box>
   );
 }

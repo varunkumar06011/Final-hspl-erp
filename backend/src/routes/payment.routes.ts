@@ -53,6 +53,7 @@ import { sendPaymentDone, waNumber, whatsappConfigured } from '../services/whats
 import { loadConfirmation, messageFacts, confirmationRecipients, autoSendPaymentDone } from '../services/payment-confirmation.service';
 import { getStorageService, serveFile } from '../services/storage.service';
 import { postVoucher, generateVoucherNumber } from './voucher.routes';
+import { assertNoOpenPayout } from '../services/payout.service';
 import { LINK_CHECK_INCLUDE, LINKABLE_VOUCHER_TYPES, isVoucherLinked } from '../services/voucher-link.service';
 import { ensureVendorLedger, ensureBankLedger, ensureCashLedger, findLedgerByName } from './ledger.routes';
 import { getInvoicePaymentSummary, recalcInvoicePaymentStatus } from '../services/invoice-payment.service';
@@ -1423,7 +1424,285 @@ router.get(
   }
 );
 
-// POST /:id/pay — record payment after approval
+/** An error the route handlers report with its own status code. */
+class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+/** The recording of an approved payment: voucher posting, payment row, request marked PAID. Throws HttpError for refusals. */
+export async function recordApprovedPayment(args: {
+  projectId: string;
+  paymentRequestId: string;
+  body: Record<string, any>;
+  userId: string;
+}) {
+  const { projectId, paymentRequestId, body, userId } = args;
+    const pr = await prisma.paymentRequest.findFirst({
+      where: { id: paymentRequestId, projectId, deletedAt: null },
+      include: { payments: true, invoice: true, purchaseOrder: true },
+    });
+    if (!pr) {
+      throw new HttpError(404, 'Payment request not found');
+    }
+    if (pr.status !== PaymentStatus.APPROVED) {
+      throw new HttpError(400, `Payment request must be APPROVED. Current status: ${pr.status}`);
+    }
+    if (pr.payments.length > 0) {
+      throw new HttpError(409, 'Payment has already been recorded');
+    }
+    const againstVouchers = pr.type === VOUCHER_PAYMENT_TYPE;
+    if (Number(body.amount) !== Number(pr.amount)) {
+      throw new HttpError(400, `Payment amount must match the approved amount of ${pr.amount}`);
+    }
+
+    // A bank transfer needs the vendor account confirmed, now or when the request was raised.
+    const payee = body.mode === 'BANK_TRANSFER' && body.bankAccountId
+      ? await resolvePayee({ projectId, vendorId: pr.vendorId, accountId: body.vendorBankAccountId, confirmed: body.payeeConfirmed, earlier: pr })
+      : null;
+
+    // Last check before money is recorded: no held or duplicate bill, no reused reference.
+    await assertRequestBillsProcessable(prisma, pr);
+
+    const payment = await prisma.$transaction(async (tx) => {
+      const paymentAmount = Number(body.amount);
+      await assertPaymentReferenceUnused(tx, {
+        projectId,
+        vendorId: pr.vendorId,
+        reference: body.reference ?? pr.chequeNumber,
+        amount: paymentAmount,
+        paymentRequestId: pr.id,
+      });
+      const bankAccountId = (body.bankAccountId as string) ?? null;
+      const cashAccountId = (body.cashAccountId as string) ?? null;
+
+      // ── C20: Guard against overpaying beyond the current outstanding ──
+      // Check the invoice outstanding BEFORE marking this request as PAID.
+      // If we mark it first, getInvoicePaymentSummary would count this very
+      // request as an already-paid installment, making outstanding=0 and
+      // falsely rejecting the payment as "already fully paid".
+      //
+      // ── C30: Serialize concurrent payments on the same invoice ──
+      // Two different APPROVED payment requests for the same invoice can both
+      // compute the same outstanding balance and pay, because the read and the
+      // claim are separate. SELECT ... FOR UPDATE on the invoice row forces
+      // them to run one-at-a-time, so the outstanding check is always based on
+      // the latest recorded payments.
+      if (pr.invoiceId) {
+        await tx.$queryRaw`SELECT id FROM "vendor_invoices" WHERE id = ${pr.invoiceId}::uuid FOR UPDATE`;
+        const { outstanding } = await getInvoicePaymentSummary(pr.invoiceId, tx);
+        if (outstanding <= 0.01) {
+          throw new Error('Invoice is already fully paid; cannot record this payment');
+        }
+        if (paymentAmount > outstanding + 0.01) {
+          throw new Error(`Payment amount ${paymentAmount} exceeds current outstanding ${outstanding.toFixed(2)}`);
+        }
+      }
+
+      // Voucher balances are re-checked under lock before the request counts as paid.
+      const allocations = againstVouchers ? await assertSettlable(tx, pr) : [];
+      if (pr.type === 'ADVANCE' && pr.poId) await assertAdvanceFits(tx, pr.poId, Number(pr.amount));
+      // One debit and one funding line per budget head; a single head (or none) is one line each.
+      const heads = againstVouchers
+        ? splitByBudgetHead(allocations)
+        : [{ budgetHeadId: pr.budgetHeadId ?? null, amount: paymentAmount }];
+
+      // ── A15: Atomically claim the payment request to prevent double payment ──
+      // Two concurrent /pay calls can both pass the pre-transaction check
+      // (pr.payments.length === 0). This atomic updateMany ensures only one
+      // call can transition the request from APPROVED → PAID; the other gets
+      // count=0 and aborts. The `status: APPROVED` filter is the lock.
+      const claimed = await tx.paymentRequest.updateMany({
+        where: { id: pr.id, status: PaymentStatus.APPROVED },
+        data: { status: PaymentStatus.PAID },
+      });
+      if (claimed.count !== 1) {
+        throw new Error('Payment has already been recorded by another request');
+      }
+
+      // ── Enforce exactly one funding account ──
+      // A payment must debit either a bank account or a cash account, never both
+      // and never neither. Without this, a payment with no funding account would
+      // mark the request as PAID and increase budget paidAmount without actually
+      // decreasing any bank or cash balance — a phantom payment.
+      if (!bankAccountId && !cashAccountId) {
+        const err = new Error('A funding account (bankAccountId or cashAccountId) is required to record a payment');
+        (err as Error & { status: number }).status = 400;
+        throw err;
+      }
+      if (bankAccountId && cashAccountId) {
+        const err = new Error('Specify either a bank account or a cash account, not both');
+        (err as Error & { status: number }).status = 400;
+        throw err;
+      }
+
+      // ── Tally-style double-entry: post a PAYMENT voucher ──
+      // Dr Vendor ledger (reduces payable) or Dr Expense ledger (for EXPENSE type)
+      // Cr Bank or Cash ledger (reduces asset)
+      // postVoucher also handles bank/cash balance update + bank/cash transaction record.
+
+      // 1. Determine the debit ledger (vendor for INVOICE/ADVANCE, expense for EXPENSE)
+      let debitLedgerId: string;
+      if (pr.vendorId) {
+        debitLedgerId = await ensureVendorLedger(pr.vendorId, projectId);
+      } else {
+        // EXPENSE with no vendor: find an expense ledger by category, fall back to Miscellaneous Expense
+        const expenseName = pr.category || pr.description || 'Miscellaneous Expense';
+        debitLedgerId = (await findLedgerByName(expenseName, projectId))
+          ?? (await findLedgerByName('Miscellaneous Expense', projectId))!;
+        if (!debitLedgerId) {
+          throw new Error('No expense ledger found. Run ledger sync to seed default expense ledgers.');
+        }
+      }
+
+      // 2. Determine the credit ledger (bank or cash)
+      let creditLedgerId: string;
+      if (bankAccountId) {
+        creditLedgerId = await ensureBankLedger(bankAccountId, projectId);
+      } else if (cashAccountId) {
+        creditLedgerId = await ensureCashLedger(cashAccountId!, projectId);
+      } else {
+        throw new Error('A funding account (bankAccountId or cashAccountId) is required');
+      }
+
+      // 3. Fetch both ledgers for the ledgerMap
+      const debitLedger = await tx.ledger.findUnique({ where: { id: debitLedgerId } });
+      const creditLedger = await tx.ledger.findUnique({ where: { id: creditLedgerId } });
+      if (!debitLedger || !creditLedger) {
+        throw new Error('Failed to load debit or credit ledger');
+      }
+
+      const ledgerMap = new Map([
+        [debitLedger.id, { id: debitLedger.id, name: debitLedger.name, group: debitLedger.group, linkedEntityType: debitLedger.linkedEntityType, linkedEntityId: debitLedger.linkedEntityId }],
+        [creditLedger.id, { id: creditLedger.id, name: creditLedger.name, group: creditLedger.group, linkedEntityType: creditLedger.linkedEntityType, linkedEntityId: creditLedger.linkedEntityId }],
+      ]);
+
+      // 4. Pre-check insufficient balance (postVoucher also checks, but we want a clear error before claiming)
+      if (bankAccountId) {
+        const bankAccount = await tx.bankAccount.findFirst({ where: { id: bankAccountId, projectId, deletedAt: null } });
+        if (!bankAccount) throw new Error('Bank account not found in this project');
+        if (!bankAccount.isActive) throw new Error('Bank account is inactive');
+        if (Number(bankAccount.currentBalance) < paymentAmount) {
+          throw new Error(`Insufficient balance in bank account ${bankAccount.accountName}`);
+        }
+      } else if (cashAccountId) {
+        const cashAccount = await tx.cashAccount.findFirst({ where: { id: cashAccountId, projectId, deletedAt: null } });
+        if (!cashAccount) throw new Error('Cash account not found in this project');
+        if (!cashAccount.isActive) throw new Error('Cash account is inactive');
+        if (Number(cashAccount.currentBalance) < paymentAmount) {
+          throw new Error(`Insufficient balance in cash account ${cashAccount.name}`);
+        }
+      }
+
+      // 5. Over-budget check for payments with a budget head.
+      //    All payment types (EXPENSE/INVOICE/ADVANCE) increase actualAmount
+      //    when posted, so the check applies to all of them.
+      for (const share of heads) {
+        if (!share.budgetHeadId) continue;
+        const head = await tx.budgetHead.findFirst({
+          where: { id: share.budgetHeadId, projectId, deletedAt: null },
+        });
+        if (head) {
+          const projectedActual = Number(head.actualAmount) + share.amount;
+          if (projectedActual > Number(head.allocatedAmount) + 0.01) {
+            throw new Error(
+              `Payment of ₹${share.amount.toFixed(2)} would exceed the allocated budget for "${head.particulars}" ` +
+              `(allocated: ₹${Number(head.allocatedAmount).toFixed(2)}, current actual: ₹${Number(head.actualAmount).toFixed(2)})`
+            );
+          }
+        }
+      }
+
+      // 6. Generate voucher number and post.
+      //    budgetHeadId is passed to postVoucher so the bank/cash transaction
+      //    and the debit ledger entry are tagged with the budget head — this
+      //    makes the payment visible in the budget head's expenditure breakdown.
+      //    postVoucher also updates the budget head totals atomically:
+      //      actualAmount + paidAmount increase, committedAmount decreases
+      //      (capped at 0). GRNs no longer affect budget — they are inventory only.
+      const jvNumber = await generateVoucherNumber(VoucherType.PAYMENT, projectId);
+      const voucherResult = await postVoucher({
+        projectId,
+        jvNumber,
+        voucherType: VoucherType.PAYMENT,
+        voucherDate: new Date(),
+        description: againstVouchers
+          ? `${pr.paymentCode}: ${pr.description ?? 'Payment against vouchers'}`
+          : `Payment: ${pr.paymentCode} (${pr.type})`,
+        totalDebit: paymentAmount,
+        totalCredit: paymentAmount,
+        entries: [
+          ...heads.map((h) => ({ ledgerId: debitLedgerId, debit: h.amount, credit: 0, description: `Payment: ${pr.paymentCode}`, budgetHeadId: h.budgetHeadId ?? undefined })),
+          ...heads.map((h) => ({ ledgerId: creditLedgerId, debit: 0, credit: h.amount, description: `Payment: ${pr.paymentCode}`, txnBudgetHeadId: h.budgetHeadId })),
+        ],
+        ledgerMap,
+        budgetHeadMap: new Map(),
+        sourceInvoiceId: null,
+        billSettlements: [],
+        userId: userId,
+        tx,
+        budgetHeadId: againstVouchers ? null : (pr.budgetHeadId ?? null),
+        budgetSplit: againstVouchers ? heads : undefined,
+      });
+
+      // ── Create Payment record with finance links ──
+      const records = [];
+      for (const share of heads) {
+        records.push(
+          await tx.payment.create({
+            data: {
+              paymentRequestId: pr.id,
+              // A single record keeps what was actually paid (may differ from the approved amount by ≤ ₹1).
+              amount: share.amount,
+              mode: body.mode,
+              reference: body.reference ?? null,
+              bankAccountId,
+              cashAccountId,
+              budgetHeadId: share.budgetHeadId,
+              journalVoucherId: voucherResult.voucherId,
+              postedAt: new Date(),
+              ...(payee ? { payeeSnapshot: payee.snapshot } : {}),
+            },
+          }),
+        );
+      }
+      const created = records[0];
+
+      if (againstVouchers) {
+        await tx.paymentAllocation.updateMany({
+          where: { paymentRequestId: pr.id, budgetHeadId: { not: null } },
+          data: { budgetPosted: true },
+        });
+        await recalcAllocationInvoices(tx, pr.id);
+      }
+
+      // Recalculate invoice payment status inside the transaction
+      if (pr.invoiceId) {
+        await recalcInvoicePaymentStatus(pr.invoiceId, tx);
+      }
+
+      return created;
+    });
+
+    await logAudit({
+      userId: userId,
+      action: AuditAction.UPDATE,
+      entityType: 'PAYMENT_REQUEST',
+      entityId: pr.id,
+      projectId,
+      oldValue: { status: PaymentStatus.APPROVED },
+      newValue: { status: PaymentStatus.PAID, paymentAmount: String(body.amount) },
+    });
+    void notifyPaymentsMade(projectId, [pr.id], userId);
+    void autoSendPaymentDone(projectId, [pr.id]);
+
+  return payment;
+}
+
+// POST /:id/pay — record payment after approval.
+// Approved payments are paid through the payout flow (initiate, authorise at the bank, verify next day) so
+// nothing is marked Paid before the bank result is checked. Only voucher settlements post directly.
 router.post(
   '/:id/pay',
   idempotent,
@@ -1434,266 +1713,21 @@ router.post(
       const projectId = requireProjectId(req);
       const pr = await prisma.paymentRequest.findFirst({
         where: { id: req.params.id, projectId, deletedAt: null },
-        include: { payments: true, invoice: true, purchaseOrder: true },
+        select: { type: true, payout: { select: { stage: true } } },
       });
       if (!pr) {
         res.status(404).json({ error: 'Payment request not found' });
         return;
       }
-      if (pr.status !== PaymentStatus.APPROVED) {
-        res.status(400).json({ error: `Payment request must be APPROVED. Current status: ${pr.status}` });
+      if (pr.payout) {
+        res.status(409).json({ error: 'A bank payout is already in progress for this payment. It is marked Paid when it is verified.' });
         return;
       }
-      if (pr.payments.length > 0) {
-        res.status(409).json({ error: 'Payment has already been recorded' });
+      if (pr.type !== VOUCHER_PAYMENT_TYPE) {
+        res.status(409).json({ error: 'Approved payments are paid through All Pending → Payments Initiated: initiate, authorise at the bank, then verify.' });
         return;
       }
-      const againstVouchers = pr.type === VOUCHER_PAYMENT_TYPE;
-      if (Number(req.body.amount) !== Number(pr.amount)) {
-        res.status(400).json({ error: `Payment amount must match the approved amount of ${pr.amount}` });
-        return;
-      }
-
-      // A bank transfer needs the vendor account confirmed, now or when the request was raised.
-      const payee = req.body.mode === 'BANK_TRANSFER' && req.body.bankAccountId
-        ? await resolvePayee({ projectId, vendorId: pr.vendorId, accountId: req.body.vendorBankAccountId, confirmed: req.body.payeeConfirmed, earlier: pr })
-        : null;
-
-      // Last check before money is recorded: no held or duplicate bill, no reused reference.
-      await assertRequestBillsProcessable(prisma, pr);
-
-      const payment = await prisma.$transaction(async (tx) => {
-        const paymentAmount = Number(req.body.amount);
-        await assertPaymentReferenceUnused(tx, {
-          projectId,
-          vendorId: pr.vendorId,
-          reference: req.body.reference ?? pr.chequeNumber,
-          amount: paymentAmount,
-          paymentRequestId: pr.id,
-        });
-        const bankAccountId = (req.body.bankAccountId as string) ?? null;
-        const cashAccountId = (req.body.cashAccountId as string) ?? null;
-
-        // ── C20: Guard against overpaying beyond the current outstanding ──
-        // Check the invoice outstanding BEFORE marking this request as PAID.
-        // If we mark it first, getInvoicePaymentSummary would count this very
-        // request as an already-paid installment, making outstanding=0 and
-        // falsely rejecting the payment as "already fully paid".
-        //
-        // ── C30: Serialize concurrent payments on the same invoice ──
-        // Two different APPROVED payment requests for the same invoice can both
-        // compute the same outstanding balance and pay, because the read and the
-        // claim are separate. SELECT ... FOR UPDATE on the invoice row forces
-        // them to run one-at-a-time, so the outstanding check is always based on
-        // the latest recorded payments.
-        if (pr.invoiceId) {
-          await tx.$queryRaw`SELECT id FROM "vendor_invoices" WHERE id = ${pr.invoiceId}::uuid FOR UPDATE`;
-          const { outstanding } = await getInvoicePaymentSummary(pr.invoiceId, tx);
-          if (outstanding <= 0.01) {
-            throw new Error('Invoice is already fully paid; cannot record this payment');
-          }
-          if (paymentAmount > outstanding + 0.01) {
-            throw new Error(`Payment amount ${paymentAmount} exceeds current outstanding ${outstanding.toFixed(2)}`);
-          }
-        }
-
-        // Voucher balances are re-checked under lock before the request counts as paid.
-        const allocations = againstVouchers ? await assertSettlable(tx, pr) : [];
-        if (pr.type === 'ADVANCE' && pr.poId) await assertAdvanceFits(tx, pr.poId, Number(pr.amount));
-        // One debit and one funding line per budget head; a single head (or none) is one line each.
-        const heads = againstVouchers
-          ? splitByBudgetHead(allocations)
-          : [{ budgetHeadId: pr.budgetHeadId ?? null, amount: paymentAmount }];
-
-        // ── A15: Atomically claim the payment request to prevent double payment ──
-        // Two concurrent /pay calls can both pass the pre-transaction check
-        // (pr.payments.length === 0). This atomic updateMany ensures only one
-        // call can transition the request from APPROVED → PAID; the other gets
-        // count=0 and aborts. The `status: APPROVED` filter is the lock.
-        const claimed = await tx.paymentRequest.updateMany({
-          where: { id: pr.id, status: PaymentStatus.APPROVED },
-          data: { status: PaymentStatus.PAID },
-        });
-        if (claimed.count !== 1) {
-          throw new Error('Payment has already been recorded by another request');
-        }
-
-        // ── Enforce exactly one funding account ──
-        // A payment must debit either a bank account or a cash account, never both
-        // and never neither. Without this, a payment with no funding account would
-        // mark the request as PAID and increase budget paidAmount without actually
-        // decreasing any bank or cash balance — a phantom payment.
-        if (!bankAccountId && !cashAccountId) {
-          const err = new Error('A funding account (bankAccountId or cashAccountId) is required to record a payment');
-          (err as Error & { status: number }).status = 400;
-          throw err;
-        }
-        if (bankAccountId && cashAccountId) {
-          const err = new Error('Specify either a bank account or a cash account, not both');
-          (err as Error & { status: number }).status = 400;
-          throw err;
-        }
-
-        // ── Tally-style double-entry: post a PAYMENT voucher ──
-        // Dr Vendor ledger (reduces payable) or Dr Expense ledger (for EXPENSE type)
-        // Cr Bank or Cash ledger (reduces asset)
-        // postVoucher also handles bank/cash balance update + bank/cash transaction record.
-
-        // 1. Determine the debit ledger (vendor for INVOICE/ADVANCE, expense for EXPENSE)
-        let debitLedgerId: string;
-        if (pr.vendorId) {
-          debitLedgerId = await ensureVendorLedger(pr.vendorId, projectId);
-        } else {
-          // EXPENSE with no vendor: find an expense ledger by category, fall back to Miscellaneous Expense
-          const expenseName = pr.category || pr.description || 'Miscellaneous Expense';
-          debitLedgerId = (await findLedgerByName(expenseName, projectId))
-            ?? (await findLedgerByName('Miscellaneous Expense', projectId))!;
-          if (!debitLedgerId) {
-            throw new Error('No expense ledger found. Run ledger sync to seed default expense ledgers.');
-          }
-        }
-
-        // 2. Determine the credit ledger (bank or cash)
-        let creditLedgerId: string;
-        if (bankAccountId) {
-          creditLedgerId = await ensureBankLedger(bankAccountId, projectId);
-        } else if (cashAccountId) {
-          creditLedgerId = await ensureCashLedger(cashAccountId!, projectId);
-        } else {
-          throw new Error('A funding account (bankAccountId or cashAccountId) is required');
-        }
-
-        // 3. Fetch both ledgers for the ledgerMap
-        const debitLedger = await tx.ledger.findUnique({ where: { id: debitLedgerId } });
-        const creditLedger = await tx.ledger.findUnique({ where: { id: creditLedgerId } });
-        if (!debitLedger || !creditLedger) {
-          throw new Error('Failed to load debit or credit ledger');
-        }
-
-        const ledgerMap = new Map([
-          [debitLedger.id, { id: debitLedger.id, name: debitLedger.name, group: debitLedger.group, linkedEntityType: debitLedger.linkedEntityType, linkedEntityId: debitLedger.linkedEntityId }],
-          [creditLedger.id, { id: creditLedger.id, name: creditLedger.name, group: creditLedger.group, linkedEntityType: creditLedger.linkedEntityType, linkedEntityId: creditLedger.linkedEntityId }],
-        ]);
-
-        // 4. Pre-check insufficient balance (postVoucher also checks, but we want a clear error before claiming)
-        if (bankAccountId) {
-          const bankAccount = await tx.bankAccount.findFirst({ where: { id: bankAccountId, projectId, deletedAt: null } });
-          if (!bankAccount) throw new Error('Bank account not found in this project');
-          if (!bankAccount.isActive) throw new Error('Bank account is inactive');
-          if (Number(bankAccount.currentBalance) < paymentAmount) {
-            throw new Error(`Insufficient balance in bank account ${bankAccount.accountName}`);
-          }
-        } else if (cashAccountId) {
-          const cashAccount = await tx.cashAccount.findFirst({ where: { id: cashAccountId, projectId, deletedAt: null } });
-          if (!cashAccount) throw new Error('Cash account not found in this project');
-          if (!cashAccount.isActive) throw new Error('Cash account is inactive');
-          if (Number(cashAccount.currentBalance) < paymentAmount) {
-            throw new Error(`Insufficient balance in cash account ${cashAccount.name}`);
-          }
-        }
-
-        // 5. Over-budget check for payments with a budget head.
-        //    All payment types (EXPENSE/INVOICE/ADVANCE) increase actualAmount
-        //    when posted, so the check applies to all of them.
-        for (const share of heads) {
-          if (!share.budgetHeadId) continue;
-          const head = await tx.budgetHead.findFirst({
-            where: { id: share.budgetHeadId, projectId, deletedAt: null },
-          });
-          if (head) {
-            const projectedActual = Number(head.actualAmount) + share.amount;
-            if (projectedActual > Number(head.allocatedAmount) + 0.01) {
-              throw new Error(
-                `Payment of ₹${share.amount.toFixed(2)} would exceed the allocated budget for "${head.particulars}" ` +
-                `(allocated: ₹${Number(head.allocatedAmount).toFixed(2)}, current actual: ₹${Number(head.actualAmount).toFixed(2)})`
-              );
-            }
-          }
-        }
-
-        // 6. Generate voucher number and post.
-        //    budgetHeadId is passed to postVoucher so the bank/cash transaction
-        //    and the debit ledger entry are tagged with the budget head — this
-        //    makes the payment visible in the budget head's expenditure breakdown.
-        //    postVoucher also updates the budget head totals atomically:
-        //      actualAmount + paidAmount increase, committedAmount decreases
-        //      (capped at 0). GRNs no longer affect budget — they are inventory only.
-        const jvNumber = await generateVoucherNumber(VoucherType.PAYMENT, projectId);
-        const voucherResult = await postVoucher({
-          projectId,
-          jvNumber,
-          voucherType: VoucherType.PAYMENT,
-          voucherDate: new Date(),
-          description: againstVouchers
-            ? `${pr.paymentCode}: ${pr.description ?? 'Payment against vouchers'}`
-            : `Payment: ${pr.paymentCode} (${pr.type})`,
-          totalDebit: paymentAmount,
-          totalCredit: paymentAmount,
-          entries: [
-            ...heads.map((h) => ({ ledgerId: debitLedgerId, debit: h.amount, credit: 0, description: `Payment: ${pr.paymentCode}`, budgetHeadId: h.budgetHeadId ?? undefined })),
-            ...heads.map((h) => ({ ledgerId: creditLedgerId, debit: 0, credit: h.amount, description: `Payment: ${pr.paymentCode}`, txnBudgetHeadId: h.budgetHeadId })),
-          ],
-          ledgerMap,
-          budgetHeadMap: new Map(),
-          sourceInvoiceId: null,
-          billSettlements: [],
-          userId: req.user!.id,
-          tx,
-          budgetHeadId: againstVouchers ? null : (pr.budgetHeadId ?? null),
-          budgetSplit: againstVouchers ? heads : undefined,
-        });
-
-        // ── Create Payment record with finance links ──
-        const records = [];
-        for (const share of heads) {
-          records.push(
-            await tx.payment.create({
-              data: {
-                paymentRequestId: pr.id,
-                // A single record keeps what was actually paid (may differ from the approved amount by ≤ ₹1).
-                amount: share.amount,
-                mode: req.body.mode,
-                reference: req.body.reference ?? null,
-                bankAccountId,
-                cashAccountId,
-                budgetHeadId: share.budgetHeadId,
-                journalVoucherId: voucherResult.voucherId,
-                postedAt: new Date(),
-                ...(payee ? { payeeSnapshot: payee.snapshot } : {}),
-              },
-            }),
-          );
-        }
-        const created = records[0];
-
-        if (againstVouchers) {
-          await tx.paymentAllocation.updateMany({
-            where: { paymentRequestId: pr.id, budgetHeadId: { not: null } },
-            data: { budgetPosted: true },
-          });
-          await recalcAllocationInvoices(tx, pr.id);
-        }
-
-        // Recalculate invoice payment status inside the transaction
-        if (pr.invoiceId) {
-          await recalcInvoicePaymentStatus(pr.invoiceId, tx);
-        }
-
-        return created;
-      });
-
-      await logAudit({
-        userId: req.user!.id,
-        action: AuditAction.UPDATE,
-        entityType: 'PAYMENT_REQUEST',
-        entityId: pr.id,
-        projectId,
-        oldValue: { status: PaymentStatus.APPROVED },
-        newValue: { status: PaymentStatus.PAID, paymentAmount: String(req.body.amount) },
-      });
-      void notifyPaymentsMade(projectId, [pr.id], req.user!.id);
-      void autoSendPaymentDone(projectId, [pr.id]);
-
+      const payment = await recordApprovedPayment({ projectId, paymentRequestId: req.params.id, body: req.body, userId: req.user!.id });
       res.status(201).json(payment);
     } catch (error) {
       next(error);
@@ -1813,6 +1847,8 @@ router.post(
             throw err;
           }
         }
+
+        await assertNoOpenPayout(tx, pr.id);
 
         const claimed = await tx.paymentRequest.updateMany({
           where: { id: pr.id, status: PaymentStatus.APPROVED },
@@ -1993,6 +2029,8 @@ router.post(
             throw err;
           }
         }
+
+        await assertNoOpenPayout(tx, pr.id);
 
         const claimed = await tx.paymentRequest.updateMany({
           where: { id: pr.id, status: PaymentStatus.APPROVED },
@@ -2236,6 +2274,8 @@ router.post(
               throw err;
             }
           }
+
+          await assertNoOpenPayout(tx, pr.id);
 
           const claimed = await tx.paymentRequest.updateMany({
             where: { id: pr.id, status: PaymentStatus.APPROVED },
