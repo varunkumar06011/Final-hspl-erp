@@ -13,6 +13,7 @@
 import crypto from 'crypto';
 import path from 'path';
 import sharp from 'sharp';
+import { PDFDocument, degrees as pdfDegrees } from 'pdf-lib';
 import { AuditAction, Permission, hasPermission } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { isUnlocked } from '../routes/document.routes';
@@ -230,6 +231,28 @@ export async function rotateImage(input: Buffer, degrees: number): Promise<{ dat
   return { data: await img.toBuffer(), mimeType: ENCODABLE[format], ext };
 }
 
+/**
+ * Turns a PDF clockwise by setting each page's own rotation, so nothing is redrawn or re-compressed: the content stays
+ * exactly as uploaded. `total` is measured from the file as first uploaded, like the image rotation.
+ */
+export async function rotatePdf(input: Buffer, total: number): Promise<{ data: Buffer; mimeType: string; ext: string }> {
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(input, { ignoreEncryption: false });
+  } catch {
+    throw new RotationError('This PDF cannot be rotated (it may be protected or damaged)', 415);
+  }
+  for (const page of doc.getPages()) page.setRotation(pdfDegrees((((page.getRotation().angle + total) % 360) + 360) % 360));
+  return { data: Buffer.from(await doc.save()), mimeType: 'application/pdf', ext: 'pdf' };
+}
+
+const isPdf = (b: Buffer) => b.subarray(0, 1024).includes('%PDF-');
+
+/** An image or a PDF, turned `total` degrees clockwise from the file as first uploaded. */
+export async function rotateFile(input: Buffer, total: number) {
+  return isPdf(input) ? rotatePdf(input, total) : rotateImage(input, total);
+}
+
 const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
 
 /**
@@ -272,7 +295,7 @@ export async function saveRotation(actor: Actor, fileRoute: string, degrees: num
   const total = ((last?.degrees ?? 0) + degrees) % 360;
 
   const original = await getStorageService().getFile(originalPath);
-  const rotated = await rotateImage(original, total);
+  const rotated = await rotateFile(original, total);
   setStorageModule(moduleFromEntityType(target.folder));
   const stem = path.parse(target.fileName).name.replace(/[^\w.() -]+/g, '_').replace(/ \(rotated\)$/, '') || 'image';
   const fileName = mode === 'NEW' ? `${stem} (rotated).${rotated.ext}` : target.fileName;

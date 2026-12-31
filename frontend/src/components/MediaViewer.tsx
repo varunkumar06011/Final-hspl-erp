@@ -212,6 +212,8 @@ interface MediaViewerProps {
   maxHeight?: string | number;
   /** Given when this person may save the turned image on the server. */
   onSaveRotation?: (degrees: number, mode: RotationMode) => void;
+  /** Save every turn at once (replacing the file for everyone) instead of asking for "Save rotation". */
+  autoSave?: boolean;
   saving?: boolean;
   /** True while there is a turn that could be saved but has not been. */
   onDirtyChange?: (dirty: boolean) => void;
@@ -228,7 +230,7 @@ interface MediaViewerProps {
  *
  * PDFs are drawn page by page with pdf.js (an iframe on a blob link shows nothing in the iOS app).
  */
-export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh', onSaveRotation, saving, onDirtyChange, onSwipe }: MediaViewerProps) {
+export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh', onSaveRotation, autoSave = false, saving, onDirtyChange, onSwipe }: MediaViewerProps) {
   const { t } = useTranslation();
   const [pages, setPages] = useState<PageSrc[]>([]);
   const [loading, setLoading] = useState(true);
@@ -247,6 +249,7 @@ export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh', 
     setPages([]);
     setStrokes([]);
     setRot(0);
+    flushed.current = null;
     setZoom(1);
     setDrawing(false);
     setFailed(false);
@@ -307,12 +310,29 @@ export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh', 
 
   const edited = strokes.length > 0 || rot !== 0;
   const baseName = fileName.replace(/\.[^.]+$/, '') || 'file';
-  const canPersist = kind === 'image' && !!onSaveRotation && rot !== 0 && !loading && !failed;
+  const canPersist = !!onSaveRotation && rot !== 0 && !loading && !failed;
   const [saveMenu, setSaveMenu] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
-    onDirtyChange?.(canPersist);
-  }, [canPersist, onDirtyChange]);
+    onDirtyChange?.(canPersist && !autoSave);
+  }, [canPersist, autoSave, onDirtyChange]);
+
+  // Auto-save: a short pause after the last turn stores it; closing or moving to another file stores it at once.
+  const latest = useRef({ rot, canPersist, save: onSaveRotation, saving });
+  latest.current = { rot, canPersist, save: onSaveRotation, saving };
+  const flushed = useRef<Rot | null>(null);
+  useEffect(() => {
+    if (!autoSave || !canPersist || saving) return undefined;
+    const id = window.setTimeout(() => {
+      flushed.current = rot;
+      onSaveRotation?.(rot * 90, 'REPLACE');
+    }, 600);
+    return () => window.clearTimeout(id);
+  }, [autoSave, canPersist, saving, rot, onSaveRotation]);
+  useEffect(() => () => {
+    const l = latest.current;
+    if (autoSave && l.canPersist && !l.saving && flushed.current !== l.rot) l.save?.(l.rot * 90, 'REPLACE');
+  }, [autoSave]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   // swipe to the previous / next file, unless the finger is drawing or panning a zoomed picture
@@ -397,8 +417,8 @@ export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh', 
   return (
     <Box sx={{ width: '100%' }}>
       <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.5} sx={{ mb: 1 }}>
-        <Tooltip title={t('shared.viewer.rotateLeft')}><IconButton size="small" onClick={() => turn(-1)}><RotateLeftIcon /></IconButton></Tooltip>
-        <Tooltip title={t('shared.viewer.rotateRight')}><IconButton size="small" onClick={() => turn(1)}><RotateRightIcon /></IconButton></Tooltip>
+        <Tooltip title={t('shared.viewer.rotateLeft')}><IconButton size="small" disabled={saving} onClick={() => turn(-1)}><RotateLeftIcon /></IconButton></Tooltip>
+        <Tooltip title={t('shared.viewer.rotateRight')}><IconButton size="small" disabled={saving} onClick={() => turn(1)}><RotateRightIcon /></IconButton></Tooltip>
         <Tooltip title={t('shared.zoomOut')}><span><IconButton size="small" disabled={zoom <= ZOOM_MIN} onClick={() => setZoomBy(1 / 1.25)}><ZoomOutIcon /></IconButton></span></Tooltip>
         <Typography variant="caption" sx={{ minWidth: 38, textAlign: 'center' }}>{Math.round(zoom * 100)}%</Typography>
         <Tooltip title={t('shared.zoomIn')}><span><IconButton size="small" disabled={zoom >= ZOOM_MAX} onClick={() => setZoomBy(1.25)}><ZoomInIcon /></IconButton></span></Tooltip>
@@ -429,14 +449,14 @@ export default function MediaViewer({ blob, kind, fileName, maxHeight = '75vh', 
         )}
         {edited && (
           <Stack direction="row" flexWrap="wrap" gap={0.5} sx={{ ml: 'auto' }}>
-            {canPersist && (
+            {canPersist && !autoSave && (
               <Button size="small" variant="contained" color="success" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <SaveIcon />} disabled={saving} onClick={(e) => setSaveMenu(e.currentTarget)}>
                 {t('shared.viewer.saveRotation')}
               </Button>
             )}
             {/* downloads a marked-up copy; not needed when only a turn that can be saved was made */}
-            {(!canPersist || strokes.length > 0) && (
-              <Button size="small" variant="contained" startIcon={<SaveIcon />} disabled={busy || loading} onClick={() => void save()}>{t(canPersist ? 'shared.viewer.downloadCopy' : 'shared.viewer.save')}</Button>
+            {(!(canPersist && !autoSave) || strokes.length > 0) && (
+              <Button size="small" variant="contained" startIcon={<SaveIcon />} disabled={busy || loading} onClick={() => void save()}>{t(canPersist && !autoSave ? 'shared.viewer.downloadCopy' : 'shared.viewer.save')}</Button>
             )}
             <Button size="small" variant="outlined" startIcon={<CopyIcon />} disabled={busy || loading} onClick={() => void copy()}>{t('shared.viewer.copy')}</Button>
           </Stack>

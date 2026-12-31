@@ -199,7 +199,7 @@ export default function LinkedFiles({ recordType, recordId, readOnly, size = 'sm
               />
               <Box sx={{ display: 'flex', flexShrink: 0 }}>
                 <Tooltip title={t('shared.view')}>
-                  <IconButton size="small" onClick={() => openGallery(rows.map((r) => ({ path: r.fileRoute, fileName: r.fileName })), row.fileRoute)}>
+                  <IconButton size="small" onClick={() => openGallery(rows.map((r) => ({ path: r.fileRoute, fileName: r.fileName, autoSaveRotation: recordType === 'PO' })), row.fileRoute)}>
                     <ViewIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
