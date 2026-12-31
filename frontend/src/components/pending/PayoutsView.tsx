@@ -35,13 +35,15 @@ export interface PayoutRow {
   flag: PaymentFlag;
   overdueDays: number;
   path: string;
+  /** The PO this payment belongs to, opened in Combined Records. */
+  poId: string | null;
 }
 export interface PayoutPayload { data: PayoutRow[] }
 export type PayoutScope = 'initiated' | 'returned' | 'paid';
 /** Which stages each view shows; the same records the All Pending table lists, never copies. */
 const inDuration = (days: number, id: string) => {
   const d = DURATIONS.find((x) => x.id === id);
-  return !d || days >= d.min;
+  return !d || ((d.min === undefined || days >= d.min) && (d.max === undefined || days <= d.max));
 };
 export const SCOPE_STATUSES: Record<PayoutScope, PayoutRow['status'][]> = {
   initiated: ['AWAITING_AUTHORIZATION', 'PAYMENT_INITIATED', 'REPAYMENT_INITIATED'],
@@ -138,6 +140,7 @@ export default function PayoutsView({ scope }: { scope: PayoutScope }) {
     }
   };
 
+  const openPath = (r: PayoutRow) => (r.poId ? `/combined-records?type=po&id=${r.poId}` : r.path);
   const target = (r: PayoutRow): PayoutTarget => ({ id: r.id, number: r.number, vendor: r.vendor, amount: r.amount });
   const doneDialog = () => { setDialog(null); refreshAll(); void refetch(); };
 
@@ -147,7 +150,7 @@ export default function PayoutsView({ scope }: { scope: PayoutScope }) {
     return {
       key: r.id,
       number: r.number,
-      onOpen: () => navigate(r.path),
+      onOpen: () => navigate(openPath(r)),
       vendor: r.vendor,
       amount: r.amount,
       pendingOn: who,
@@ -174,7 +177,7 @@ export default function PayoutsView({ scope }: { scope: PayoutScope }) {
           {can.authorize && r.status === 'AWAITING_AUTHORIZATION' && <Button size="small" variant="contained" onClick={() => setDialog({ kind: 'authorize', target: target(r) })}>{t('authorizeAction')}</Button>}
           {can.initiate && r.status === 'PAYMENT_RETURNED' && <Button size="small" variant="contained" onClick={() => setDialog({ kind: 'repay', target: target(r) })}>{t('repayAction')}</Button>}
           {!verifiable(r) && !(can.authorize && r.status === 'AWAITING_AUTHORIZATION') && !(can.initiate && r.status === 'PAYMENT_RETURNED') && (
-            <Button size="small" variant="outlined" onClick={() => navigate(r.path)}>{t('open')}</Button>
+            <Button size="small" variant="outlined" onClick={() => navigate(openPath(r))}>{t('open')}</Button>
           )}
         </>
       ),

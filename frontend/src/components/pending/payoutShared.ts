@@ -11,7 +11,9 @@ export function usePayoutCan() {
 }
 
 /** Pending Duration: pending for at least this many whole days, counted from the original pending date. */
-export const DURATIONS: { id: string; min: number }[] = [
+export const DURATIONS: { id: string; min?: number; max?: number }[] = [
+  // Pending for 7 days or less: the default view of All Pending PO.
+  { id: 'last1w', max: 7 },
   { id: 'd7', min: 7 },
   { id: 'd14', min: 14 },
   { id: 'd21', min: 21 },

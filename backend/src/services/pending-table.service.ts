@@ -36,6 +36,8 @@ export interface PendingTableRow {
   /** Payments only: the bank payout in progress (bank reference, return reason, attempts), if one was started. */
   payout: { attempts: number; bankReference: string | null; returnReason: string | null } | null;
   path: string;
+  /** The Combined Records entry for this record (a payment opens the PO it is linked to); null when it has no PO. */
+  combined: { type: 'mpr' | 'po'; id: string } | null;
 }
 
 export const SORT_FIELDS = ['number', 'module', 'description', 'vendor', 'amount', 'requestedBy', 'requestedAt', 'pendingOn', 'since', 'pendingDays', 'status'] as const;
@@ -95,7 +97,7 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
     // An MPR's requester is the person it was raised by, else its creator (as the MPR dialog shows it).
     prisma.materialPurchaseRequest.findMany({ where: { projectId, id: { in: idsOf('MPR') } }, select: { id: true, createdAt: true, createdBy: true, requestRaisedById: true, ...wf } }),
     prisma.purchaseOrder.findMany({ where: { projectId, id: { in: idsOf('PO') } }, select: { id: true, createdAt: true, createdBy: true, ...wf } }),
-    prisma.paymentRequest.findMany({ where: { projectId, id: { in: idsOf('PAYMENT') } }, select: { id: true, createdAt: true, createdBy: true } }),
+    prisma.paymentRequest.findMany({ where: { projectId, id: { in: idsOf('PAYMENT') } }, select: { id: true, createdAt: true, createdBy: true, poId: true, invoice: { select: { poId: true } } } }),
     prisma.paymentPayout.findMany({ where: { projectId, paymentRequestId: { in: idsOf('PAYMENT') } }, select: { paymentRequestId: true, stage: true, attempts: true, bankReference: true, returnReason: true } }),
     prisma.user.findMany({
       where: { isActive: true, role: { not: 'PHOTO_UPLOADER' } },
@@ -108,6 +110,7 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
   const created = new Map<string, { createdAt: Date; createdBy: string }>();
   for (const r of mprs) created.set(r.id, { createdAt: r.createdAt, createdBy: r.requestRaisedById ?? r.createdBy });
   for (const r of [...pos, ...pays]) created.set(r.id, r);
+  const poOfPayment = new Map(pays.map((p) => [p.id, p.poId ?? p.invoice?.poId ?? null]));
   const missing = [...created.values()].map((c) => c.createdBy).filter((id) => !nameOf.has(id));
   if (missing.length) {
     for (const u of await prisma.user.findMany({ where: { id: { in: [...new Set(missing)] } }, select: { id: true, name: true } })) nameOf.set(u.id, u.name);
@@ -160,6 +163,7 @@ async function buildRows(projectId: string, viewer: PendingViewer): Promise<Pend
       pendingType: module === 'PAYMENT' ? 'PAYMENT' : 'APPROVAL',
       payout: payout ? { attempts: payout.attempts, bankReference: payout.bankReference, returnReason: payout.returnReason } : null,
       path: i.path,
+      combined: module === 'MPR' ? { type: 'mpr', id: i.id } : module === 'PO' ? { type: 'po', id: i.id } : poOfPayment.get(i.id) ? { type: 'po', id: poOfPayment.get(i.id)! } : null,
     };
   });
 }

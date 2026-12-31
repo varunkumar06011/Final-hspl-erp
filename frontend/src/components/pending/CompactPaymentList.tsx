@@ -103,13 +103,13 @@ export default function CompactPaymentList({ rows, empty, sort, leadHeader, hasL
             <TableRow>
               {hasLead && <TableCell padding="checkbox" sx={{ width: 44 }}>{leadHeader}</TableCell>}
               <TableCell sx={{ width: 40 }} />
+              {head('flag', t('paymentFlag'))}
               {head('number', t('reference'))}
               {head('vendor', t('vendor'))}
               {head('amount', t('amount'), true)}
               {head('pendingOn', t('pendingOn'))}
               {head('pendingDays', t('pendingDuration'))}
-              {head('status', t('paymentStatus'))}
-              {head('flag', t('paymentFlag'))}
+              {head('status', t('paymentProcess'))}
               {head('action', t('action'))}
             </TableRow>
           </TableHead>
@@ -133,6 +133,7 @@ function RowGroup({ r, open, toggle, hasLead, span, days }: { r: CompactRow; ope
         <TableCell padding="none">
           <IconButton size="small" aria-label={t('details')} aria-expanded={open} onClick={toggle}>{open ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}</IconButton>
         </TableCell>
+        <TableCell><PaymentFlagCell flag={r.flag} overdueDays={r.overdueDays} /></TableCell>
         <TableCell sx={{ whiteSpace: 'nowrap' }}>
           <Link component="button" type="button" underline="hover" onClick={r.onOpen} sx={{ fontWeight: 700 }}>{r.number}</Link>
         </TableCell>
@@ -141,7 +142,6 @@ function RowGroup({ r, open, toggle, hasLead, span, days }: { r: CompactRow; ope
         <TableCell title={r.pendingOnTitle} sx={{ fontWeight: 600, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.pendingOn}</TableCell>
         <TableCell sx={{ whiteSpace: 'nowrap' }}>{days(r.pendingDays)}</TableCell>
         <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.statusLabel}</TableCell>
-        <TableCell><PaymentFlagCell flag={r.flag} overdueDays={r.overdueDays} /></TableCell>
         <TableCell sx={{ maxWidth: 230 }}><Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center', flexWrap: 'wrap' }}>{r.action}</Box></TableCell>
       </TableRow>
       {open && (

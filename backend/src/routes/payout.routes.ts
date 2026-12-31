@@ -27,7 +27,7 @@ import {
 const PAYOUT_INCLUDE = {
   paymentRequest: {
     select: {
-      id: true, paymentCode: true, requestNumber: true, amount: true, description: true, createdAt: true, createdBy: true,
+      id: true, paymentCode: true, requestNumber: true, amount: true, description: true, createdAt: true, createdBy: true, poId: true, invoice: { select: { poId: true } },
       vendor: { select: { name: true } },
       approvalWorkflow: { select: { approvalPolicy: true, createdAt: true, steps: { select: { approverRole: true, approverUserId: true, status: true, decidedAt: true } } } },
     },
@@ -287,6 +287,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response, next: NextFunct
           pendingDays: Math.max(0, Math.floor((now - new Date(since).getTime()) / 86_400_000)),
           ...paymentFlag(since, p.stage === 'PAID', now),
           path: `/all-pending?focus=PAYMENT:${p.paymentRequestId}`,
+          poId: p.paymentRequest.poId ?? p.paymentRequest.invoice?.poId ?? null,
         };
       }),
       can: {

@@ -60,6 +60,7 @@ interface Row {
   status: Status;
   pendingType: 'APPROVAL' | 'PAYMENT';
   path: string;
+  combined: { type: 'mpr' | 'po'; id: string } | null;
 }
 interface Result {
   rows: Row[];
@@ -82,7 +83,7 @@ interface Filters {
   pendingType: '' | 'APPROVAL' | 'PAYMENT';
   from: string;
   to: string;
-  /** Pending Duration preset (see DURATIONS); '' = all. */
+  /** Pending Duration preset (see DURATIONS), 'custom' or 'all'. Opens on Last 1 Week. */
   duration: string;
   /** Payment Flag filter; '' = all. */
   flag: '' | PaymentFlag;
@@ -93,7 +94,7 @@ interface Filters {
 }
 
 const EMPTY: Filters = {
-  q: '', pendingOn: [], requestedBy: [], module: [], vendor: [], status: [], pendingType: '', from: '', to: '', duration: '', flag: '',
+  q: '', pendingOn: [], requestedBy: [], module: [], vendor: [], status: [], pendingType: '', from: '', to: '', duration: 'last1w', flag: '',
   sort: '', dir: 'desc', page: 1, pageSize: 25,
 };
 const PAGE_SIZES = [25, 50, 100];
@@ -101,7 +102,14 @@ const STORE_KEY = 'allPending.table.v2';
 
 const readStored = (): string => {
   try {
-    return sessionStorage.getItem(STORE_KEY) ?? '';
+    const raw = sessionStorage.getItem(STORE_KEY);
+    if (!raw) return '';
+    // The duration always starts from Last 1 Week when the page is opened again.
+    const rest = JSON.parse(raw) as Record<string, unknown>;
+    delete rest.duration;
+    delete rest.from;
+    delete rest.to;
+    return Object.keys(rest).length ? JSON.stringify(rest) : '';
   } catch {
     return '';
   }
@@ -201,7 +209,7 @@ export default function AllPendingPage() {
     if (!urlValue && stored) setUrlValue(stored);
   }, [urlValue, setUrlValue, focusKey]);
 
-  const filters = useMemo(() => (focusKey ? EMPTY : parseFilters(urlValue)), [urlValue, focusKey]);
+  const filters = useMemo(() => (focusKey ? { ...EMPTY, duration: 'all' } : parseFilters(urlValue)), [urlValue, focusKey]);
   const update = useCallback(
     (patch: Partial<Filters>, keepPage = false) => {
       const next = { ...filters, ...patch, page: keepPage || 'page' in patch ? (patch.page ?? filters.page) : 1 };
@@ -226,6 +234,7 @@ export default function AllPendingPage() {
       from: f.from || undefined,
       to: f.to || undefined,
       minDays: DURATIONS.find((d) => d.id === f.duration)?.min,
+      maxDays: DURATIONS.find((d) => d.id === f.duration)?.max,
       flag: f.flag ? [f.flag] : undefined,
       sort: f.sort || undefined,
       dir: f.sort ? f.dir : undefined,
@@ -251,7 +260,7 @@ export default function AllPendingPage() {
     const next = new URLSearchParams(params);
     next.delete('focus');
     next.delete('pf');
-    if (hit && data.page > 1) next.set('pf', serialize({ ...EMPTY, page: data.page }));
+    if (hit) next.set('pf', serialize({ ...EMPTY, duration: 'all', page: data.page }));
     setParams(next, { replace: true });
     setFocusKey(null);
     if (!hit) return undefined;
@@ -277,6 +286,8 @@ export default function AllPendingPage() {
     else update({ sort: field, dir: field === 'pendingDays' || field === 'amount' ? 'desc' : 'asc' });
   };
 
+  // Open goes to the record in Combined Records (a payment opens the PO it belongs to); a payment with no PO keeps its own page.
+  const openPath = (r: Row) => (r.combined ? `/combined-records?type=${r.combined.type}&id=${r.combined.id}` : r.path);
   const target = (r: Row): PayoutTarget => ({ id: r.id, number: r.number, vendor: r.vendor, amount: r.amount });
   const listRows: CompactRow[] = (data?.rows ?? []).map((r) => {
     const isPayment = r.module === 'PAYMENT';
@@ -289,7 +300,7 @@ export default function AllPendingPage() {
     return {
       key: r.key,
       number: r.number,
-      onOpen: () => navigate(r.path),
+      onOpen: () => navigate(openPath(r)),
       vendor: r.vendor,
       amount: r.amount,
       pendingOn: names || t('unassigned'),
@@ -305,7 +316,7 @@ export default function AllPendingPage() {
             : isPayment && r.status === 'PAYMENT_RETURNED' && can.initiate ? button(t('repayAction'), () => setPayoutDialog({ kind: 'repay', target: target(r) }))
             : isPayment && r.status === 'AWAITING_AUTHORIZATION' && can.authorize ? button(t('authorizeAction'), () => setPayoutDialog({ kind: 'authorize', target: target(r) }))
             : verifyStep && can.verify ? button(t('verifyAction'), () => setView('initiated'))
-            : button(t('open'), () => navigate(r.path), 'outlined')}
+            : button(t('open'), () => navigate(openPath(r)), 'outlined')}
         </>
       ),
       details: (
@@ -350,7 +361,7 @@ export default function AllPendingPage() {
   const moreActive = (filters.requestedBy.length ? 1 : 0) + (filters.module.length ? 1 : 0) + (filters.vendor.length ? 1 : 0) + (filters.pendingType ? 1 : 0);
   const [moreOpen, setMoreOpen] = useState(false);
   const showMore = moreOpen || moreActive > 0;
-  const custom = filters.duration === 'custom' || (!filters.duration && !!(filters.from || filters.to));
+  const custom = filters.duration === 'custom';
   const GRID = { display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(5, minmax(0, 1fr))' } } as const;
 
   const summary = data?.summary;
@@ -403,8 +414,8 @@ export default function AllPendingPage() {
           />
           {multi(t('pendingOn'), options?.pendingOn.map((p) => p.id), filters.pendingOn, (v) => update({ pendingOn: v }), (id) => (id === '' ? t('unassigned') : options?.pendingOn.find((p) => p.id === id)?.name ?? id))}
           {multi(t('paymentStatus'), options?.status, filters.status, (v) => update({ status: v }), (v) => t(`statusLabel.${v}`))}
-          <TextField select size="small" fullWidth label={t('pendingDuration')} value={custom ? 'custom' : DURATIONS.some((d) => d.id === filters.duration) ? filters.duration : ''} onChange={(e) => update(e.target.value === 'custom' ? { duration: 'custom' } : { duration: e.target.value, from: '', to: '' })}>
-            <MenuItem value="">{t('durationAll')}</MenuItem>
+          <TextField select size="small" fullWidth label={t('pendingDuration')} value={custom ? 'custom' : DURATIONS.some((d) => d.id === filters.duration) ? filters.duration : 'all'} onChange={(e) => update(e.target.value === 'custom' ? { duration: 'custom' } : { duration: e.target.value, from: '', to: '' })}>
+            <MenuItem value="all">{t('durationAll')}</MenuItem>
             {DURATIONS.map((d) => (<MenuItem key={d.id} value={d.id}>{t(`duration.${d.id}`)}</MenuItem>))}
             <MenuItem value="custom">{t('duration.custom')}</MenuItem>
           </TextField>

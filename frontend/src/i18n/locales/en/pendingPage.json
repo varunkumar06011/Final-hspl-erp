@@ -1,5 +1,5 @@
 {
-  "title": "All Pending",
+  "title": "All Pending PO",
   "subtitle": "Requests and POs to approve, and payments to make",
   "all": "All",
   "loadError": "Could not load pending items",
@@ -51,7 +51,7 @@
   "noMatchRows": "No pending records match these filters.",
   "dash": "—",
   "pendingDuration": "Pending Duration",
-  "tabAll": "All Pending",
+  "tabAll": "All Pending PO",
   "tabPayouts": "Payments Initiated",
   "initiateTitle": "Initiate payment {{number}}",
   "repayTitle": "Repay {{number}}",
@@ -97,6 +97,7 @@
   "initiatedAt": "Initiated Date & Time",
   "paymentStatus": "Payment Status",
   "duration": {
+    "last1w": "Last 1 Week",
     "d7": "1 Week Pending",
     "d14": "2 Weeks Pending",
     "d21": "3 Weeks Pending",
@@ -138,5 +139,6 @@
   "paymentHistory": "Payment history",
   "authorisedBy": "Authorised By",
   "verifiedBy": "Verified By",
-  "durationAll": "All Pending"
+  "durationAll": "All Pending",
+  "paymentProcess": "Payment Process"
 }
