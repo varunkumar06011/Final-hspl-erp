@@ -79,14 +79,18 @@
   "returnReasonPlaceholder": "Reason (required)",
   "verifyAction": "Verify",
   "verifyChoose": "Bank result…",
-  "verifyHint": "Choose Paid or Returned for each payment, then save. Paid is set only here, after you have checked the bank.",
+  "verifyHint": "Choose Paid or Returned for each payment, then save. Paid is set only here, after you have checked the bank. A returned payment needs a reason and goes back for repayment.",
   "verifySome": "{{ok}} verified, {{failed}} could not be verified.",
   "verifyDone": "{{count}} payment(s) verified.",
   "markSelectedPaid": "Mark selected Paid",
   "markSelectedReturned": "Mark selected Returned",
   "saveVerified": "Save verified ({{count}})",
   "selectAll": "Select all",
-  "noPayouts": "No payments have been initiated",
+  "noPayouts": {
+    "initiated": "No payments are waiting at the bank",
+    "returned": "No returned payments",
+    "paid": "No payments have been verified as paid yet"
+  },
   "nobody": "No one",
   "paymentAmount": "Payment Amount",
   "initiatedBy": "Initiated By",
@@ -125,5 +129,13 @@
   },
   "fromDate": "From Date",
   "toDate": "To Date",
-  "moreFilters": "More Filters"
+  "moreFilters": "More Filters",
+  "tabReturned": "Returned Payments",
+  "tabPaid": "Paid Payments",
+  "details": "Details",
+  "daysCount_one": "{{count}} day",
+  "daysCount_other": "{{count}} days",
+  "paymentHistory": "Payment history",
+  "authorisedBy": "Authorised By",
+  "verifiedBy": "Verified By"
 }

@@ -21,7 +21,18 @@ import {
   repayPayout,
   verifyPayout,
   type VerifyOutcome,
+  permissionForNext,
 } from '../services/payout.service';
+
+const PAYOUT_INCLUDE = {
+  paymentRequest: {
+    select: {
+      id: true, paymentCode: true, requestNumber: true, amount: true, description: true, createdAt: true, createdBy: true,
+      vendor: { select: { name: true } },
+      approvalWorkflow: { select: { approvalPolicy: true, createdAt: true, steps: { select: { approverRole: true, approverUserId: true, status: true, decidedAt: true } } } },
+    },
+  },
+} as const;
 
 const router = Router();
 router.use(authMiddleware);
@@ -232,36 +243,52 @@ router.get('/', async (req: AuthenticatedRequest, res: Response, next: NextFunct
       return;
     }
     const projectId = requireProjectId(req);
-    const since = new Date(Date.now() - 30 * 86_400_000);
-    const payouts = await prisma.paymentPayout.findMany({
-      where: { projectId, OR: [{ stage: { not: 'PAID' } }, { verifiedAt: { gt: since } }], paymentRequest: { deletedAt: null } },
-      orderBy: { initiatedAt: 'asc' },
-      include: { paymentRequest: { select: { id: true, paymentCode: true, requestNumber: true, amount: true, createdAt: true, vendor: { select: { name: true } }, approvalWorkflow: { select: { approvalPolicy: true, createdAt: true, steps: { select: { approverRole: true, approverUserId: true, status: true, decidedAt: true } } } } } } },
+    // Everything still open, plus the 500 most recently verified Paid payments.
+    const base = { projectId, paymentRequest: { deletedAt: null } };
+    const [open, paid] = await Promise.all([
+      prisma.paymentPayout.findMany({ where: { ...base, stage: { not: 'PAID' } }, orderBy: { initiatedAt: 'asc' }, include: PAYOUT_INCLUDE }),
+      prisma.paymentPayout.findMany({ where: { ...base, stage: 'PAID' }, orderBy: { verifiedAt: 'desc' }, take: 500, include: PAYOUT_INCLUDE }),
+    ]);
+    const payouts = [...open, ...paid];
+    const people = await prisma.user.findMany({
+      where: { id: { in: [...new Set(payouts.flatMap((p) => [p.initiatedBy, p.authorizedBy, p.verifiedBy, p.paymentRequest.createdBy].filter((v): v is string => !!v)))] } },
+      select: { id: true, name: true },
     });
-    const people = await prisma.user.findMany({ where: { id: { in: [...new Set(payouts.flatMap((p) => [p.initiatedBy, p.authorizedBy, p.verifiedBy].filter((v): v is string => !!v)))] } }, select: { id: true, name: true } });
     const nameOf = new Map(people.map((u) => [u.id, u.name]));
     const [initiators, authorizers, verifiers] = await Promise.all([holdersOf(Permission.INITIATE_PAYOUT), holdersOf(Permission.AUTHORIZE_PAYOUT), holdersOf(Permission.VERIFY_PAYOUT)]);
-    const pendingOnFor = (stage: string) =>
-      stage === 'PAID' ? [] : stage === 'AWAITING_AUTHORIZATION' || stage === 'REPAYMENT_INITIATED' ? authorizers : stage === 'PAYMENT_INITIATED' ? verifiers : initiators;
+    const pendingOnFor = (stage: string) => {
+      const permission = permissionForNext(stage);
+      return permission === Permission.AUTHORIZE_PAYOUT ? authorizers : permission === Permission.VERIFY_PAYOUT ? verifiers : permission === Permission.INITIATE_PAYOUT ? initiators : [];
+    };
+    const now = Date.now();
     res.json({
-      data: payouts.map((p) => ({
-        id: p.paymentRequestId,
-        number: p.paymentRequest.paymentCode,
-        requestNumber: p.paymentRequest.requestNumber,
-        vendor: p.paymentRequest.vendor?.name ?? null,
-        amount: Number(p.paymentRequest.amount),
-        initiatedBy: nameOf.get(p.initiatedBy) ?? null,
-        initiatedAt: p.initiatedAt.toISOString(),
-        authorizedBy: p.authorizedBy ? nameOf.get(p.authorizedBy) ?? null : null,
-        status: p.stage,
-        attempts: p.attempts,
-        pendingOn: pendingOnFor(p.stage),
-        bankReference: p.bankReference,
-        returnReason: p.returnReason,
-        requestedAt: p.paymentRequest.createdAt.toISOString(),
-        ...paymentFlag(describeWaiting(p.paymentRequest.approvalWorkflow, p.paymentRequest.createdAt).since.toISOString(), p.stage === 'PAID'),
-        path: `/all-pending?focus=PAYMENT:${p.paymentRequestId}`,
-      })),
+      data: payouts.map((p) => {
+        const since = describeWaiting(p.paymentRequest.approvalWorkflow, p.paymentRequest.createdAt).since.toISOString();
+        return {
+          id: p.paymentRequestId,
+          number: p.paymentRequest.paymentCode,
+          requestNumber: p.paymentRequest.requestNumber,
+          vendor: p.paymentRequest.vendor?.name ?? null,
+          description: p.paymentRequest.description,
+          amount: Number(p.paymentRequest.amount),
+          requestedBy: nameOf.get(p.paymentRequest.createdBy) ?? null,
+          initiatedBy: nameOf.get(p.initiatedBy) ?? null,
+          initiatedAt: p.initiatedAt.toISOString(),
+          authorizedBy: p.authorizedBy ? nameOf.get(p.authorizedBy) ?? null : null,
+          verifiedBy: p.verifiedBy ? nameOf.get(p.verifiedBy) ?? null : null,
+          verifiedAt: p.verifiedAt?.toISOString() ?? null,
+          status: p.stage,
+          attempts: p.attempts,
+          pendingOn: pendingOnFor(p.stage),
+          bankReference: p.bankReference,
+          returnReason: p.returnReason,
+          requestedAt: p.paymentRequest.createdAt.toISOString(),
+          since,
+          pendingDays: Math.max(0, Math.floor((now - new Date(since).getTime()) / 86_400_000)),
+          ...paymentFlag(since, p.stage === 'PAID', now),
+          path: `/all-pending?focus=PAYMENT:${p.paymentRequestId}`,
+        };
+      }),
       can: {
         initiate: hasPermission(user.role, Permission.INITIATE_PAYOUT, user.extraPermissions),
         authorize: hasPermission(user.role, Permission.AUTHORIZE_PAYOUT, user.extraPermissions),

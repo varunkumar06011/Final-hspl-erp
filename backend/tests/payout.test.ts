@@ -82,6 +82,15 @@ describe('payout flow', () => {
     expect(db.paymentPayoutEvent.create).not.toHaveBeenCalled();
   });
 
+  it('a repayment is verified the next morning exactly like the first attempt, and can be returned again', async () => {
+    db.paymentPayout.findUnique.mockResolvedValue(payout('REPAYMENT_INITIATED', { attempts: 2, bankReference: 'UTR2' }));
+    const record = vi.fn().mockResolvedValue(undefined);
+    expect(await verifyPayout({ ...base, actorId: 'shafi', result: 'PAID', record })).toBe('PAID');
+    expect(db.paymentPayout.updateMany.mock.calls.at(-1)![0].where).toMatchObject({ stage: 'REPAYMENT_INITIATED' });
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ reference: 'UTR2' }));
+    expect(await verifyPayout({ ...base, actorId: 'shafi', result: 'RETURNED', reason: 'Returned again', record })).toBe('PAYMENT_RETURNED');
+  });
+
   it('the initiator and the authoriser cannot verify, and nobody verifies twice', async () => {
     db.paymentPayout.findUnique.mockResolvedValue(payout('PAYMENT_INITIATED', { authorizedBy: 'vinod' }));
     const record = vi.fn();
@@ -130,7 +139,7 @@ describe('payout flow', () => {
 
   it('who acts next: initiator, authoriser, verifier, initiator again, nobody once paid', () => {
     expect([null, 'AWAITING_AUTHORIZATION', 'PAYMENT_INITIATED', 'PAYMENT_RETURNED', 'REPAYMENT_INITIATED', 'PAID'].map(permissionForNext)).toEqual([
-      'INITIATE_PAYOUT', 'AUTHORIZE_PAYOUT', 'VERIFY_PAYOUT', 'INITIATE_PAYOUT', 'AUTHORIZE_PAYOUT', null,
+      'INITIATE_PAYOUT', 'AUTHORIZE_PAYOUT', 'VERIFY_PAYOUT', 'INITIATE_PAYOUT', 'VERIFY_PAYOUT', null,
     ]);
   });
 });

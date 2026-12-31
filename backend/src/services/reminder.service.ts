@@ -179,7 +179,7 @@ export async function loadTarget(projectId: string, module: ReminderModule, id: 
     // An approved payment waits on whoever holds the permission for its next payout step: the same people All Pending shows.
     const payout = await prisma.paymentPayout.findUnique({ where: { paymentRequestId: id }, select: { stage: true } });
     const permission = permissionForNext(payout?.stage);
-    const action: ReminderAction = payout?.stage === 'PAYMENT_INITIATED' ? 'VERIFY_PAYMENT' : permission === Permission.AUTHORIZE_PAYOUT ? 'AUTHORIZE_PAYMENT' : payout?.stage === 'PAYMENT_RETURNED' ? 'REPAY_PAYMENT' : 'RECORD_PAYMENT';
+    const action: ReminderAction = payout?.stage === 'PAYMENT_INITIATED' || payout?.stage === 'REPAYMENT_INITIATED' ? 'VERIFY_PAYMENT' : permission === Permission.AUTHORIZE_PAYOUT ? 'AUTHORIZE_PAYMENT' : payout?.stage === 'PAYMENT_RETURNED' ? 'REPAY_PAYMENT' : 'RECORD_PAYMENT';
     return { number: hit.number, action, kind: 'PAYMENT', path, since, responsible: (users) => (permission ? (holdersAmong(users, permission) as Candidate[]) : []) };
   }
   return { number: hit.number, action: 'APPROVE', kind: 'APPROVAL', path, since, responsible: approversOf(await workflowOf(projectId, module, id)) };

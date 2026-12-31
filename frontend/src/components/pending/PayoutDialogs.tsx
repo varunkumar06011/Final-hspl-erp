@@ -152,32 +152,36 @@ export function AuthorizePayoutDialog({ target, onClose, onDone }: { target: Pay
 interface HistoryEvent { id: string; type: string; attempt: number; by: string | null; at: string; bankReference: string | null; reason: string | null }
 
 /** Every step of every attempt, oldest first. */
-export function PayoutHistoryDialog({ target, onClose }: { target: PayoutTarget; onClose: () => void }) {
+export function PaymentHistoryList({ id }: { id: string }) {
   const { t } = useTranslation('pendingPage');
   const { data, isLoading, isError } = useQuery<{ data: HistoryEvent[] }>({
-    queryKey: ['/payouts', target.id, 'history'],
-    queryFn: async () => (await api.get(`/payouts/${target.id}/history`)).data,
+    queryKey: ['/payouts', id, 'history'],
+    queryFn: async () => (await api.get(`/payouts/${id}/history`)).data,
   });
+  if (isLoading) return <CircularProgress size={20} />;
+  if (isError) return <Alert severity="error">{t('loadError')}</Alert>;
+  if ((data?.data.length ?? 0) === 0) return <Typography variant="body2" color="text.secondary">{t('historyEmpty')}</Typography>;
+  return (
+    <Box component="ol" sx={{ m: 0, pl: 2.5, display: 'grid', gap: 0.75 }}>
+      {data!.data.map((e) => (
+        <li key={e.id}>
+          <Typography variant="body2">
+            <b>{t(`event.${e.type}`)}</b> · {t('attempt', { n: e.attempt })} · {e.by ?? '—'} · {new Date(e.at).toLocaleString()}
+          </Typography>
+          {e.bankReference && <Typography variant="caption" color="text.secondary" display="block">{t('bankReference')}: {e.bankReference}</Typography>}
+          {e.reason && <Typography variant="caption" color="error" display="block">{t('returnReason')}: {e.reason}</Typography>}
+        </li>
+      ))}
+    </Box>
+  );
+}
+
+export function PayoutHistoryDialog({ target, onClose }: { target: PayoutTarget; onClose: () => void }) {
+  const { t } = useTranslation('pendingPage');
   return (
     <ResponsiveDialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>{t('historyTitle', { number: target.number })}</DialogTitle>
-      <DialogContent>
-        {isLoading ? <CircularProgress size={20} /> : isError ? <Alert severity="error">{t('loadError')}</Alert> : (data?.data.length ?? 0) === 0 ? (
-          <Typography color="text.secondary">{t('historyEmpty')}</Typography>
-        ) : (
-          <Box component="ol" sx={{ m: 0, pl: 2.5, display: 'grid', gap: 1 }}>
-            {data!.data.map((e) => (
-              <li key={e.id}>
-                <Typography variant="body2">
-                  <b>{t(`event.${e.type}`)}</b> · {t('attempt', { n: e.attempt })} · {e.by ?? '—'} · {new Date(e.at).toLocaleString()}
-                </Typography>
-                {e.bankReference && <Typography variant="caption" color="text.secondary" display="block">{t('bankReference')}: {e.bankReference}</Typography>}
-                {e.reason && <Typography variant="caption" color="error" display="block">{t('returnReason')}: {e.reason}</Typography>}
-              </li>
-            ))}
-          </Box>
-        )}
-      </DialogContent>
+      <DialogContent><PaymentHistoryList id={target.id} /></DialogContent>
       <DialogActions><Button onClick={onClose}>{t('close')}</Button></DialogActions>
     </ResponsiveDialog>
   );

@@ -143,7 +143,7 @@ describe('sendReminder', () => {
     ['AWAITING_AUTHORIZATION', 'auth'],
     ['PAYMENT_INITIATED', 'ver'],
     ['PAYMENT_RETURNED', 'ini'],
-    ['REPAYMENT_INITIATED', 'auth'],
+    ['REPAYMENT_INITIATED', 'ver'],
   ])('reminds the holder of the next payout step for a payment at %s, and no one else', async (stage, who) => {
     pending.getPending.mockResolvedValue([row('PAYMENT', 'pay1', 'VGH-PAY001')]);
     db.paymentPayout.findUnique.mockResolvedValue(stage ? { stage } : null);

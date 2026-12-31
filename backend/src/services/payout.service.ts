@@ -27,9 +27,9 @@ export const statusOfStage = (stage: PayoutStage | string | null | undefined): P
 export function permissionForNext(stage: PayoutStage | string | null | undefined): Permission | null {
   switch (stage) {
     case 'AWAITING_AUTHORIZATION':
-    case 'REPAYMENT_INITIATED':
       return Permission.AUTHORIZE_PAYOUT;
     case 'PAYMENT_INITIATED':
+    case 'REPAYMENT_INITIATED': // a repayment is submitted to the bank by the initiator; the next morning it is verified like any other
       return Permission.VERIFY_PAYOUT;
     case 'PAID':
       return null;
@@ -42,7 +42,7 @@ export const NEXT_STEP_TEXT: Record<string, string> = {
   APPROVED_UNPAID: 'initiate the payment for',
   PAYMENT_RETURNED: 'repay the returned payment',
   AWAITING_AUTHORIZATION: 'authorise at the bank the payment',
-  REPAYMENT_INITIATED: 'authorise at the bank the repayment',
+  REPAYMENT_INITIATED: 'verify against the bank the repayment',
   PAYMENT_INITIATED: 'verify against the bank the payment',
 };
 
@@ -160,7 +160,7 @@ export async function authorizePayout(args: { projectId: string; paymentRequestI
   const pr = await loadRequest(projectId, paymentRequestId);
   const payout = await prisma.paymentPayout.findUnique({ where: { paymentRequestId } });
   if (!payout) throw new PayoutError(404, 'No payout has been initiated for this payment');
-  if (payout.stage !== 'AWAITING_AUTHORIZATION' && payout.stage !== 'REPAYMENT_INITIATED') throw new PayoutError(409, `This payment is ${payout.stage}, not waiting for authorisation`);
+  if (payout.stage !== 'AWAITING_AUTHORIZATION') throw new PayoutError(409, `This payment is ${payout.stage}, not waiting for authorisation`);
   if (payout.initiatedBy === actorId) throw new PayoutError(403, 'The person who initiated a payment cannot also authorise it');
   const bankReference = clean(args.bankReference);
   await prisma.$transaction(async (tx) => {
@@ -194,7 +194,8 @@ export async function verifyPayout(args: {
   const pr = await loadRequest(projectId, paymentRequestId);
   const payout = await prisma.paymentPayout.findUnique({ where: { paymentRequestId } });
   if (!payout) throw new PayoutError(404, 'No payout has been initiated for this payment');
-  if (payout.stage !== 'PAYMENT_INITIATED') throw new PayoutError(409, `This payment is ${payout.stage}, not waiting for verification`);
+  if (payout.stage !== 'PAYMENT_INITIATED' && payout.stage !== 'REPAYMENT_INITIATED') throw new PayoutError(409, `This payment is ${payout.stage}, not waiting for verification`);
+  const fromStage = payout.stage;
   if (payout.initiatedBy === actorId || payout.authorizedBy === actorId) throw new PayoutError(403, 'The person who initiated or authorised a payment cannot also verify it');
   const bankReference = clean(args.bankReference) ?? payout.bankReference;
 
@@ -203,20 +204,20 @@ export async function verifyPayout(args: {
     if (!reason || reason.length < RETURN_REASON_MIN) throw new PayoutError(400, 'Enter the reason the payment failed or was returned');
     await prisma.$transaction(async (tx) => {
       const claimed = await tx.paymentPayout.updateMany({
-        where: { paymentRequestId, stage: 'PAYMENT_INITIATED' },
+        where: { paymentRequestId, stage: fromStage },
         data: { stage: 'PAYMENT_RETURNED', returnReason: reason, bankReference, verifiedBy: actorId, verifiedAt: new Date() },
       });
       if (claimed.count !== 1) throw new PayoutError(409, 'This payment was just updated by someone else');
       await tx.paymentPayoutEvent.create({ data: { projectId, paymentRequestId, type: 'RETURNED', attempt: payout.attempts, actorId, bankReference, reason } });
     });
-    await logAudit({ userId: actorId, action: AuditAction.UPDATE, entityType: 'PAYMENT_REQUEST', entityId: paymentRequestId, projectId, oldValue: { payout: 'PAYMENT_INITIATED' }, newValue: { payout: 'PAYMENT_RETURNED', reason } });
+    await logAudit({ userId: actorId, action: AuditAction.UPDATE, entityType: 'PAYMENT_REQUEST', entityId: paymentRequestId, projectId, oldValue: { payout: fromStage }, newValue: { payout: 'PAYMENT_RETURNED', reason } });
     void notifyHolders(Permission.INITIATE_PAYOUT, actorId, 'Payment returned: repay', `${pr.paymentCode} (${rupees(pr.amount)}) was returned: ${reason}`, paymentRequestId, [payout.initiatedBy]);
     return 'PAYMENT_RETURNED' as const;
   }
 
   // PAID: claim the verification first so two people cannot record it twice, then post the payment.
   const claimed = await prisma.paymentPayout.updateMany({
-    where: { paymentRequestId, stage: 'PAYMENT_INITIATED' },
+    where: { paymentRequestId, stage: fromStage },
     data: { stage: 'PAID', bankReference, verifiedBy: actorId, verifiedAt: new Date() },
   });
   if (claimed.count !== 1) throw new PayoutError(409, 'This payment was just updated by someone else');
@@ -224,7 +225,7 @@ export async function verifyPayout(args: {
     const plan = payout.plan as unknown as PayoutPlan;
     await args.record({ ...plan, reference: bankReference ?? clean(plan.reference) });
   } catch (err) {
-    await prisma.paymentPayout.updateMany({ where: { paymentRequestId, stage: 'PAID' }, data: { stage: 'PAYMENT_INITIATED', verifiedBy: null, verifiedAt: null } });
+    await prisma.paymentPayout.updateMany({ where: { paymentRequestId, stage: 'PAID' }, data: { stage: fromStage, verifiedBy: null, verifiedAt: null } });
     throw err;
   }
   await prisma.paymentPayoutEvent.create({ data: { projectId, paymentRequestId, type: 'VERIFIED_PAID', attempt: payout.attempts, actorId, bankReference } });
@@ -246,11 +247,11 @@ export async function repayPayout(args: { projectId: string; paymentRequestId: s
   await prisma.$transaction(async (tx) => {
     const claimed = await tx.paymentPayout.updateMany({
       where: { paymentRequestId, stage: 'PAYMENT_RETURNED' },
-      data: { stage: 'REPAYMENT_INITIATED', plan: plan as Prisma.InputJsonValue, attempts: attempt, initiatedBy: actorId, initiatedAt: new Date(), authorizedBy: null, authorizedAt: null, bankReference: null, verifiedBy: null, verifiedAt: null },
+      data: { stage: 'REPAYMENT_INITIATED', plan: plan as Prisma.InputJsonValue, attempts: attempt, initiatedBy: actorId, initiatedAt: new Date(), authorizedBy: null, authorizedAt: null, bankReference: clean(plan.reference), verifiedBy: null, verifiedAt: null },
     });
     if (claimed.count !== 1) throw new PayoutError(409, 'This payment was just updated by someone else');
     await tx.paymentPayoutEvent.create({ data: { projectId, paymentRequestId, type: 'REPAYMENT_INITIATED', attempt, actorId } });
   });
   await logAudit({ userId: actorId, action: AuditAction.UPDATE, entityType: 'PAYMENT_REQUEST', entityId: paymentRequestId, projectId, oldValue: { payout: 'PAYMENT_RETURNED' }, newValue: { payout: 'REPAYMENT_INITIATED', attempt } });
-  void notifyHolders(Permission.AUTHORIZE_PAYOUT, actorId, 'Repayment awaiting bank authorisation', `${pr.paymentCode} (${rupees(pr.amount)}) is ready to authorise again at the bank.`, paymentRequestId);
+  void notifyHolders(Permission.VERIFY_PAYOUT, actorId, 'Repayment to verify', `${pr.paymentCode} (${rupees(pr.amount)}) was paid again. Verify it against the bank next morning.`, paymentRequestId);
 }

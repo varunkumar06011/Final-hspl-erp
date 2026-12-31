@@ -171,7 +171,7 @@ describe('getPendingTable', () => {
     ['AWAITING_AUTHORIZATION', 'Vinod'],
     ['PAYMENT_INITIATED', 'Shafi'],
     ['PAYMENT_RETURNED', 'Srinivas'],
-    ['REPAYMENT_INITIATED', 'Vinod'],
+    ['REPAYMENT_INITIATED', 'Shafi'],
   ])('a payout at %s is pending on %s', async (stage, who) => {
     db.paymentPayout.findMany.mockResolvedValue([{ paymentRequestId: 'pay1', stage, attempts: 2, bankReference: 'UTR1', returnReason: 'Account closed' }]);
     const pay = (await getPendingTable('p1', viewer, { module: ['PAYMENT'] })).rows[0];
