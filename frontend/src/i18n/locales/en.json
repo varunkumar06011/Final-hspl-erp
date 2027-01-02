@@ -395,7 +395,7 @@
     "signingInTo": "Signing in to",
     "changeProject": "Change project",
     "loadingProjects": "Loading projects…",
-    "signInsUsed": "You have used all your sign-ins for today. You can sign in again tomorrow.",
+    "signInsUsed": "We have detected unusual activity in this account. Please try logging in tomorrow.",
     "sessionEnded": "Your session has ended. Please sign in again."
   },
   "dashboard": {

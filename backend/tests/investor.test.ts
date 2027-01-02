@@ -142,11 +142,11 @@ describe('daily sign-ins', () => {
 });
 
 describe('the session', () => {
-  it('lasts 30 minutes and is never renewed', async () => {
+  it('lasts 15 minutes and is never renewed', async () => {
     const { token } = (await signIn()).body;
     const { exp, iat } = jwt.decode(token) as { exp: number; iat: number };
     expect(exp - iat).toBe(INVESTOR_SESSION_MINUTES * 60);
-    expect(INVESTOR_SESSION_MINUTES).toBe(30);
+    expect(INVESTOR_SESSION_MINUTES).toBe(15);
     const open = await call(token);
     expect(open.ok).toBe(true);
     expect(open.res.headers['x-refreshed-token']).toBeUndefined();
@@ -186,7 +186,7 @@ describe('the session', () => {
 describe('made an investor while signed in', () => {
   const old = () => jwt.sign({ userId: 'i1', projectId: 'other' }, SECRET, { expiresIn: '30d' });
 
-  it('moves the open screen to one counted 30-minute session in the investor’s project', async () => {
+  it('moves the open screen to one counted 15-minute session in the investor’s project', async () => {
     await offerHandover('i1', 'admin');
     const first = await call(old());
     const again = await call(old()); // another request of the same screen
@@ -194,7 +194,7 @@ describe('made an investor while signed in', () => {
     const sids = [first, again].map((r) => jwt.verify(r.res.headers['x-refreshed-token'], SECRET) as { sid: string; exp: number; projectId: string });
     expect(sids[0].sid).toBe(sids[1].sid);
     expect(sids[0].projectId).toBe('home');
-    expect(sids[0].exp - Date.now() / 1000).toBeLessThanOrEqual(30 * 60);
+    expect(sids[0].exp - Date.now() / 1000).toBeLessThanOrEqual(15 * 60);
     expect((await call(first.res.headers['x-refreshed-token'])).ok).toBe(true);
     expect((await call(old(), 'POST')).res.code).toBe(403);
     expect(db.rows.filter((r) => r.kind === 'SIGN_IN')).toHaveLength(1);

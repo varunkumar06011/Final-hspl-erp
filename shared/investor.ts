@@ -9,7 +9,7 @@
 import { Permission, UserRole } from './enums.js';
 
 export const INVESTOR_SIGN_INS_PER_DAY = 3;
-export const INVESTOR_SESSION_MINUTES = 30;
+export const INVESTOR_SESSION_MINUTES = 15;
 
 export function isInvestorRole(role: string | null | undefined): boolean {
   return role === UserRole.INVESTOR;

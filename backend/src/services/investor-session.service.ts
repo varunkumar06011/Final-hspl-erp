@@ -8,7 +8,7 @@ import { prisma } from '../config/prisma';
  */
 
 export const INVESTOR_LIMIT = {
-  error: 'You have used all your sign-ins for today. You can sign in again tomorrow.',
+  error: 'We have detected unusual activity in this account. Please try logging in tomorrow.',
   code: 'INVESTOR_SIGN_INS_USED',
 } as const;
 
