@@ -26,6 +26,7 @@ import {
   Send as SendIcon,
 } from '@mui/icons-material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isInvestorRole } from '@hospital-erp/shared';
 import api, { extractErrorMessage } from '../config/api';
 import { insertRow, patchRow, pendingProps, useOptimistic } from '../utils/optimistic';
 import i18n, { dateLocale } from '../i18n';
@@ -172,7 +173,8 @@ export default function CommentsButton({
 }: CommentsButtonProps) {
   const { t: tr } = useTranslation('comments');
   const [open, setOpen] = useState(false);
-  if (!entityId) return null;
+  const investor = useAuthStore((s) => isInvestorRole(s.user?.role));
+  if (!entityId || investor) return null;
   const onOpen = (e: MouseEvent) => {
     e.stopPropagation();
     setOpen(true);

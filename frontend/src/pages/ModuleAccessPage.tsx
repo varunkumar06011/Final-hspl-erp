@@ -47,14 +47,18 @@ import { useTranslation } from 'react-i18next';
 import {
   APP_MODULES,
   MODULE_SECTIONS,
+  isInvestorRole,
   isModuleEnabled,
   isModuleOnByDefault,
+  isSuperAdmin,
+  offeredModules,
   type AppModule,
   type ModuleAccessMap,
   type ModuleSection,
 } from '@hospital-erp/shared';
 import api, { extractErrorMessage } from '../config/api';
 import ResponsiveDialog from '../components/ResponsiveDialog';
+import InvestorLoginsPanel from '../components/InvestorLoginsPanel';
 import { useToast } from '../components/ToastProvider';
 import { useAuthStore } from '../stores/authStore';
 import { canManageModuleAccess } from '../utils/moduleAccess';
@@ -80,6 +84,9 @@ const BY_SECTION: { section: ModuleSection; modules: AppModule[] }[] = MODULE_SE
   section,
   modules: APP_MODULES.filter((m) => m.section === section),
 }));
+
+/** Investors can only be given the view-only modules (shared/investor.ts). */
+const offered = (u: AccessUser, m: AppModule) => offeredModules(u.role).includes(m);
 
 const subject = (u: AccessUser) => ({ role: u.role, extraPermissions: u.extraPermissions, moduleAccess: u.moduleAccess });
 const enabled = (u: AccessUser, key: string) => isModuleEnabled(subject(u), key);
@@ -107,7 +114,7 @@ export default function ModuleAccessPage() {
   const queryClient = useQueryClient();
   const me = useAuthStore((s) => s.user);
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<'user' | 'matrix'>('user');
+  const [tab, setTab] = useState<'user' | 'matrix' | 'investors'>('user');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [copyOpen, setCopyOpen] = useState(false);
@@ -116,6 +123,7 @@ export default function ModuleAccessPage() {
   const [columnMenu, setColumnMenu] = useState<{ anchor: HTMLElement; module: AppModule } | null>(null);
 
   const allowed = canManageModuleAccess(me);
+  const superAdmin = isSuperAdmin(me?.directPermissions ?? me?.extraPermissions);
   const { data, isLoading, error } = useQuery<{ data: AccessUser[] }>({
     queryKey: QUERY_KEY,
     queryFn: async () => (await api.get('/module-access/users')).data,
@@ -252,7 +260,7 @@ export default function ModuleAccessPage() {
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               {ta('modulesOn', {
                 on: APP_MODULES.filter((m) => enabled(selected, m.key)).length,
-                total: APP_MODULES.length,
+                total: offeredModules(selected.role).length,
               })}
               {customCount(selected) > 0 && ` · ${ta('customCount', { count: customCount(selected) })}`}
             </Typography>
@@ -273,7 +281,7 @@ export default function ModuleAccessPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      {isInvestorRole(selected.role) ? <Alert severity="info">{ta('investorModulesHint')}</Alert> : <Card>
         <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography variant="body2" fontWeight={600}>{ta('approvalPopup')}</Typography>
@@ -285,9 +293,11 @@ export default function ModuleAccessPage() {
             inputProps={{ 'aria-label': ta('approvalPopup') }}
           />
         </Box>
-      </Card>
+      </Card>}
 
-      {BY_SECTION.map(({ section, modules }) => {
+      {BY_SECTION.map(({ section, modules: all }) => {
+        const modules = all.filter((m) => offered(selected, m));
+        if (modules.length === 0) return null;
         const onCount = modules.filter((m) => enabled(selected, m.key)).length;
         return (
           <Card key={section}>
@@ -412,6 +422,7 @@ export default function ModuleAccessPage() {
                         <Checkbox
                           size="small"
                           checked={enabled(u, m.key)}
+                          disabled={!offered(u, m)}
                           onChange={(e) => save([u.id], { [m.key]: changeFor(u, m, e.target.checked) })}
                           inputProps={{ 'aria-label': `${u.name} – ${moduleLabel(m)}` }}
                         />
@@ -428,7 +439,7 @@ export default function ModuleAccessPage() {
     </Card>
   );
 
-  const columnTargets = filtered;
+  const columnTargets = columnMenu ? filtered.filter((u) => offered(u, columnMenu.module)) : filtered;
   const setColumn = (m: AppModule, on: boolean | 'default') => {
     setColumnMenu(null);
     // One request per distinct change keeps role defaults intact for each user.
@@ -455,10 +466,13 @@ export default function ModuleAccessPage() {
       <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ mb: 2 }}>
         <Tab value="user" label={ta('tabByUser')} />
         <Tab value="matrix" label={ta('tabMatrix')} />
+        {superAdmin && <Tab value="investors" label={ta('tabInvestors')} />}
       </Tabs>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{extractErrorMessage(error)}</Alert>}
-      {isLoading ? (
+      {tab === 'investors' ? (
+        <InvestorLoginsPanel onModules={(id) => { selectUser(id); setTab('user'); }} />
+      ) : isLoading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>
       ) : tab === 'user' ? (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '300px 1fr' }, gap: 2, alignItems: 'start' }}>
@@ -518,7 +532,7 @@ export default function ModuleAccessPage() {
             onClick={() => {
               if (!selected || !copySourceUser) return;
               const changes: Changes = {};
-              for (const m of APP_MODULES) {
+              for (const m of offeredModules(selected.role)) {
                 const value = changeFor(selected, m, enabled(copySourceUser, m.key));
                 if (value !== null) changes[m.key] = value;
               }

@@ -3,6 +3,7 @@ import { useNetworkStore } from '../stores/networkStore';
 import { useAuthStore } from '../stores/authStore';
 import { API_BASE_URL } from './appConfig';
 import { clearPersistedProjectData } from '../utils/sessionCleanup';
+import { noteSessionEnded } from '../utils/loginNotice';
 import { duplicateHandler, idempotencyKeyFor, type DuplicateRefusal } from './duplicates';
 
 const api = axios.create({
@@ -88,6 +89,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       try {
         if (localStorage.getItem('firebaseToken')) {
+          if (error.response.data?.code === 'INVESTOR_SESSION_ENDED') noteSessionEnded();
           localStorage.removeItem('firebaseToken');
           localStorage.removeItem('user');
           clearPersistedProjectData();

@@ -54,7 +54,7 @@ import {
   ExpandMore as ExpandMoreIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '../stores/authStore';
-import { APP_MODULES, UserRole, isAdminRole, moduleForPath, type UserResponse } from '@hospital-erp/shared';
+import { APP_MODULES, UserRole, isAdminRole, isInvestorRole, moduleForPath, type UserResponse } from '@hospital-erp/shared';
 import { canManageModuleAccess, canUseModule } from '../utils/moduleAccess';
 import { useSessionProfile } from '../hooks/useSessionProfile';
 import { useDataSync } from '../hooks/useDataSync';
@@ -64,6 +64,7 @@ import { DuplicateBillGuard } from './DuplicateBill';
 import ApprovalPopup from './ApprovalPopup';
 import ReminderPopupHost from './ReminderPopupHost';
 import { useEditLock } from '../hooks/useEditLock';
+import { useInvestorSession } from '../hooks/useInvestorSession';
 import { onForegroundMessage, enableNotifications, isPushSupported, getPermissionState, PUSH_DEEP_LINK_KEY } from '../config/notifications';
 import NotificationBell from './NotificationBell';
 import api from '../config/api';
@@ -257,6 +258,7 @@ const ROLE_COLORS: Record<string, string> = {
   [UserRole.ACCOUNTS_HEAD]: '#00695C',
   [UserRole.ADMIN]: '#ED6C02',
   [UserRole.ADMIN_2]: '#9C27B0',
+  [UserRole.INVESTOR]: '#455A64',
 };
 
 function getRoleColor(role: string): string {
@@ -275,6 +277,7 @@ const TRANSLATED_ROLES: string[] = [
   UserRole.ACCOUNTS_HEAD,
   UserRole.ADMIN,
   UserRole.ADMIN_2,
+  UserRole.INVESTOR,
 ];
 
 function getRoleLabelLocal(role: string, t: TFunction): string {
@@ -301,10 +304,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const { t } = useTranslation();
   const { t: tAssistant } = useTranslation('assistant');
+  // Investors only look: none of the office's live tools are loaded for them (the server refuses them too).
+  const investor = useAuthStore((s) => isInvestorRole(s.user?.role));
+  useInvestorSession();
   // The AI assistant is hidden unless the server has it switched on and configured.
   const { data: assistantStatus } = useQuery<{ enabled: boolean }>({
     queryKey: ['assistant-status'],
     queryFn: async () => (await api.get('/assistant/status')).data,
+    enabled: !investor,
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
@@ -332,6 +339,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   // Cmd+K / Ctrl+K opens global search, Cmd+J / Ctrl+J opens NL query
   useEffect(() => {
+    if (investor) return;
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -343,7 +351,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [investor]);
   const [fgNotification, setFgNotification] = useState<{ open: boolean; title: string; body: string; url?: string }>({
     open: false,
     title: '',
@@ -362,6 +370,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     document.documentElement.toggleAttribute('data-no-edit', editLocked);
     return () => document.documentElement.removeAttribute('data-no-edit');
   }, [editLocked]);
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-view-only', investor);
+    return () => document.documentElement.removeAttribute('data-view-only');
+  }, [investor]);
   const { allowed: payroll } = usePayrollAccess();
   const chatOn = canUseModule(user, 'chat');
   const assistantOn = !!assistantStatus?.enabled && canUseModule(user, 'assistant');
@@ -394,7 +406,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const { data: unreadComments = 0 } = useQuery<number>({
     queryKey: ['/comments/unread-count'],
     queryFn: async () => (await api.get('/comments/unread-count')).data?.count ?? 0,
-    enabled: !!user,
+    enabled: !!user && !investor,
     // Refreshed by comment / attachment changes (entitySync); the timer is only a safety net.
     refetchInterval: 90000,
   });
@@ -433,7 +445,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     async function autoEnable() {
-      if (!user) return;
+      if (!user || investor) return;
       const supported = await isPushSupported();
       if (!supported) return;
 
@@ -450,7 +462,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     }
     autoEnable();
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user, investor]);
 
   // Consume a pending notification deep link — a push tapped while the app
   // was closed stores its target before the router (and possibly the login
@@ -470,17 +482,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // overlaps the lazy dashboard chunk download instead of starting after it.
   useEffect(() => {
     if (!user) return;
-    const admin = isAdminRole(user.role ?? '') || user.role === UserRole.ACCOUNTANT;
+    if (investor && !canUseModule(user, 'dashboard')) return;
+    const admin = investor || isAdminRole(user.role ?? '') || user.role === UserRole.ACCOUNTANT;
     const path = admin ? '/dashboard/admin-summary' : '/dashboard/summary';
     void queryClient.prefetchQuery({
       queryKey: ['/dashboard', admin ? 'admin-summary' : 'summary'],
       queryFn: async () => (await api.get(path)).data,
       staleTime: 30_000,
     });
-  }, [queryClient, user]);
+  }, [queryClient, user, investor]);
 
   // Update favicon to the project logo when it changes
   useEffect(() => {
+    if (investor) return;
     let objectUrl: string | null = null;
     async function updateFavicon() {
       try {
@@ -511,7 +525,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     return () => {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, []);
+  }, [investor]);
 
   const handleFgNotificationClick = useCallback(() => {
     if (fgNotification.url) {
@@ -681,13 +695,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </Typography>
           {/* On phones the app title is dropped so the project chip gets the room. */}
           <Box sx={{ flexGrow: 1, display: { xs: 'block', sm: 'none' } }} />
-          <ProjectSwitcher />
+          {!investor && <ProjectSwitcher />}
           <Box sx={{ mr: { xs: 0.5, sm: 1 }, flexShrink: 0, display: { xs: 'none', sm: 'block' } }}>
             <LanguageToggle onDark />
           </Box>
-          <IconButton color="inherit" onClick={() => setNlQueryOpen(true)} title={t('shell.askErp')} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
-            <AutoAwesomeIcon />
-          </IconButton>
+          {!investor && (
+            <IconButton color="inherit" onClick={() => setNlQueryOpen(true)} title={t('shell.askErp')} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
+              <AutoAwesomeIcon />
+            </IconButton>
+          )}
           {assistantOn && (
             <IconButton color="inherit" onClick={() => setAssistantOpen(true)} title={tAssistant('open')} aria-label={tAssistant('open')} sx={{ [NARROW]: { display: 'none' } }}>
               <AssistantIcon />
@@ -706,13 +722,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <IconButton color="inherit" onClick={handleManualRefresh} title={t('common.refresh')} disabled={manualRefreshing} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
             {manualRefreshing ? <CircularProgress size={20} color="inherit" /> : <RefreshIcon />}
           </IconButton>
-          <IconButton color="inherit" onClick={() => setSearchOpen(true)} title={t('common.search')} aria-label={t('common.search')} sx={{ [NARROW]: { display: 'none' } }}>
-            <SearchIcon />
-          </IconButton>
+          {!investor && (
+            <IconButton color="inherit" onClick={() => setSearchOpen(true)} title={t('common.search')} aria-label={t('common.search')} sx={{ [NARROW]: { display: 'none' } }}>
+              <SearchIcon />
+            </IconButton>
+          )}
           {/* Notifications stay one tap away on phones too. */}
-          <Box sx={{ display: 'inline-flex' }}>
-            <NotificationBell />
-          </Box>
+          {!investor && (
+            <Box sx={{ display: 'inline-flex' }}>
+              <NotificationBell />
+            </Box>
+          )}
           {/* Phones: the less-used actions live in one overflow menu. */}
           <IconButton
             color="inherit"
@@ -724,17 +744,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <MoreIcon />
           </IconButton>
           <Menu anchorEl={moreAnchor} open={Boolean(moreAnchor)} onClose={() => setMoreAnchor(null)}>
-            <MenuItem sx={{ display: 'none', [NARROW]: { display: 'flex' }, minHeight: 44 }} onClick={() => { setMoreAnchor(null); setSearchOpen(true); }}>
-              <SearchIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('common.search')}
-            </MenuItem>
+            {!investor && (
+              <MenuItem sx={{ display: 'none', [NARROW]: { display: 'flex' }, minHeight: 44 }} onClick={() => { setMoreAnchor(null); setSearchOpen(true); }}>
+                <SearchIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('common.search')}
+              </MenuItem>
+            )}
             {assistantOn && (
               <MenuItem sx={{ display: 'none', [NARROW]: { display: 'flex' }, minHeight: 44 }} onClick={() => { setMoreAnchor(null); setAssistantOpen(true); }}>
                 <AssistantIcon fontSize="small" sx={{ mr: 1.5 }} /> {tAssistant('open')}
               </MenuItem>
             )}
-            <MenuItem sx={{ minHeight: 44 }} onClick={() => { setMoreAnchor(null); setNlQueryOpen(true); }}>
-              <AutoAwesomeIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('shell.askErp')}
-            </MenuItem>
+            {!investor && (
+              <MenuItem sx={{ minHeight: 44 }} onClick={() => { setMoreAnchor(null); setNlQueryOpen(true); }}>
+                <AutoAwesomeIcon fontSize="small" sx={{ mr: 1.5 }} /> {t('shell.askErp')}
+              </MenuItem>
+            )}
             <MenuItem sx={{ minHeight: 44 }} onClick={() => { setMoreAnchor(null); toggleColorMode(); }}>
               {mode === 'dark' ? <LightModeIcon fontSize="small" sx={{ mr: 1.5 }} /> : <DarkModeIcon fontSize="small" sx={{ mr: 1.5 }} />}
               {mode === 'dark' ? t('shell.switchToLight') : t('shell.switchToDark')}
@@ -838,7 +862,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </IconButton>
         )}
         {/* Related records of the record opened on this page */}
-        <RelatedRecordsMenu />
+        {!investor && <RelatedRecordsMenu />}
         {children}
       </Box>
 
@@ -863,22 +887,22 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       </Snackbar>
 
       {/* Global search — Cmd+K / Ctrl+K */}
-      <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      {!investor && <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />}
 
       {/* Natural Language Query — Ctrl+J */}
-      <NLQueryBar open={nlQueryOpen} onClose={() => setNlQueryOpen(false)} />
+      {!investor && <NLQueryBar open={nlQueryOpen} onClose={() => setNlQueryOpen(false)} />}
 
       {/* AI assistant — reads records and prepares creates for confirmation */}
       {assistantOn && <AssistantDrawer open={assistantOpen} onClose={() => setAssistantOpen(false)} />}
 
       {/* Approve / reject pop-up for users it is switched on for (Module Access) */}
-      <ApprovalPopup />
+      {!investor && <ApprovalPopup />}
       <DuplicateBillGuard />
       {/* Reminders someone sent this user for a pending request: pop-up + ringing sound */}
-      <ReminderPopupHost />
+      {!investor && <ReminderPopupHost />}
 
       {/* Real-time presence — shows other users viewing the same page */}
-      <PresenceBar />
+      {!investor && <PresenceBar />}
     </Box>
   );
 }

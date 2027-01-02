@@ -1,8 +1,9 @@
 import { Router, Response, NextFunction } from 'express';
-import { Permission } from '@hospital-erp/shared';
+import { Permission, isInvestorRole } from '@hospital-erp/shared';
 import { prisma } from '../config/prisma';
 import { authMiddleware, AuthenticatedRequest, requireProjectId } from '../middleware/auth';
 import { rbacMiddleware } from '../middleware/rbac';
+import { investorDashboard } from '../services/investor-dashboard.service';
 import { EXCLUDE_PART_POS } from '../services/part-po.service';
 
 const router = Router();
@@ -1305,7 +1306,7 @@ router.get(
         })),
       ].sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
 
-      res.json({
+      const summary = {
         project: project ? { name: project.name, status: project.status } : null,
         // Accounting-first summary
         pureBankInward,
@@ -1439,7 +1440,8 @@ router.get(
           endDate: project.endDate?.toISOString() ?? null,
           totalBudget: Number(project.totalBudget),
         } : null,
-      });
+      };
+      res.json(isInvestorRole(req.user!.role) ? investorDashboard(summary) : summary);
     } catch (error) {
       next(error);
     }

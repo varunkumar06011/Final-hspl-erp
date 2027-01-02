@@ -26,7 +26,9 @@ import {
 import { Area, AreaChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import api from '../config/api';
 import { formatCurrency, formatDate } from '../utils/enumOptions';
+import { isInvestorRole } from '@hospital-erp/shared';
 import { useAuthStore } from '../stores/authStore';
+import { canUseModule } from '../utils/moduleAccess';
 import { useTimedReveal } from '../hooks/useTimedReveal';
 import RateTrackerWidget from '../components/RateTrackerWidget';
 import { AP, AdminPaletteVars } from '../config/adminPalette';
@@ -239,6 +241,9 @@ export default function DenseAdminDashboard() {
   const { t } = useTranslation('dash');
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  // An investor sees the totals; the server leaves vendors, accounts, people and documents out.
+  const investor = isInvestorRole(user?.role);
+  const openBudgetHeads = !investor || canUseModule(user, 'budgetHeads') ? () => navigate('/budget-heads') : undefined;
   const { revealed, toggle: toggleReveal } = useTimedReveal(10000);
   const { data, isLoading } = useQuery<DashboardData>({
     queryKey: ['/dashboard', 'admin-summary'],
@@ -300,6 +305,7 @@ export default function DenseAdminDashboard() {
   const { data: inwardFeed, isLoading: inwardFeedLoading } = useQuery<InwardDetailData>({
     queryKey: ['/dashboard', 'admin-inflow-detail', 'feed'],
     queryFn: async () => (await api.get('/dashboard/admin-inflow-detail', { params: { limit: 100 } })).data,
+    enabled: !investor,
     refetchInterval: 60000,
   });
   const inwardFeedRows = (inwardFeed?.transactions ?? []).filter((t) => t.accountType === 'BANK' && ['DEPOSIT', 'MANUAL_DEPOSIT', 'REVERSAL_OUT'].includes(t.type));
@@ -321,6 +327,7 @@ export default function DenseAdminDashboard() {
       });
       return res.data;
     },
+    enabled: !investor,
     refetchInterval: 60000,
   });
   const workTasks = workTasksData?.data ?? [];
@@ -386,14 +393,14 @@ export default function DenseAdminDashboard() {
 
       {/* ── KPI cards — 2×2 on mobile, 4-across on desktop, sparklines under values ── */}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, gap: { xs: 1, md: 1.2 }, mb: 1.4 }}>
-        <KpiCard title={t('inwardFunds')} revealed={revealed} onToggleReveal={toggleReveal} value={data?.pureBankInward ?? 0} subtitle={t('allFundsReceived')} color={D.teal} spark={inwardSpark} onClick={() => setInwardOpen(true)} />
-        <KpiCard title={t('totalExpenditure')} revealed={revealed} onToggleReveal={toggleReveal} value={data?.totalExpenditure ?? 0} subtitle={t('spendExclLoan')} color={D.red} delta={expenditureDelta} spark={expenditureSpark} onClick={() => setExpenditureOpen(true)} />
-        <KpiCard title={t('shortAdvanceLoan')} revealed={revealed} onToggleReveal={toggleReveal} value={data?.outstandingLoans ?? 0} subtitle={t('stillToRepayLenders')} color={D.violet} onClick={() => setShortAdvanceOpen(true)} />
-        <KpiCard title={t('balance')} revealed={revealed} onToggleReveal={toggleReveal} value={data?.balance ?? 0} subtitle={t('balanceFormula')} color={D.blue} onClick={() => setBalanceOpen(true)} />
+        <KpiCard title={t('inwardFunds')} revealed={revealed} onToggleReveal={toggleReveal} value={data?.pureBankInward ?? 0} subtitle={t('allFundsReceived')} color={D.teal} spark={inwardSpark} onClick={investor ? undefined : () => setInwardOpen(true)} />
+        <KpiCard title={t('totalExpenditure')} revealed={revealed} onToggleReveal={toggleReveal} value={data?.totalExpenditure ?? 0} subtitle={t('spendExclLoan')} color={D.red} delta={expenditureDelta} spark={expenditureSpark} onClick={investor ? undefined : () => setExpenditureOpen(true)} />
+        <KpiCard title={t('shortAdvanceLoan')} revealed={revealed} onToggleReveal={toggleReveal} value={data?.outstandingLoans ?? 0} subtitle={t('stillToRepayLenders')} color={D.violet} onClick={investor ? undefined : () => setShortAdvanceOpen(true)} />
+        <KpiCard title={t('balance')} revealed={revealed} onToggleReveal={toggleReveal} value={data?.balance ?? 0} subtitle={t('balanceFormula')} color={D.blue} onClick={investor ? undefined : () => setBalanceOpen(true)} />
       </Box>
 
       {/* ── Overview row: donut + action + work + spend range ── */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)' }, gap: { xs: 1, md: 1.2 }, mb: 1.4 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: investor ? 'minmax(0, 1fr)' : { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)' }, gap: { xs: 1, md: 1.2 }, mb: 1.4 }}>
         {/* Business/Budget overview donut */}
         <Section title={t('budgetOverview')} icon={<MoneyIcon sx={{ fontSize: 15, color: D.blue }} />}
           action={
@@ -435,6 +442,7 @@ export default function DenseAdminDashboard() {
           )}
         </Section>
 
+        {!investor && (<>
         {/* Action Required — red gradient card matching the other cards */}
         <Card sx={{ ...darkCard, borderColor: 'rgba(255,92,122,.35)', background: `linear-gradient(165deg, rgba(255,92,122,.15), rgba(255,92,122,.03) 65%), ${D.card}`, animation: `${sirenPulse} 1.8s infinite`, display: 'flex', flexDirection: 'column' }}>
           <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 }, height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -555,9 +563,11 @@ export default function DenseAdminDashboard() {
             {(expDateStart || expDateEnd) && <Button size="small" onClick={() => { setExpDateStart(''); setExpDateEnd(''); }} sx={{ mt: 0.3, fontSize: '0.6rem', color: D.textDim }}>{t('clearDates')}</Button>}
           </CardContent>
         </Card>
+        </>)}
       </Box>
 
       {/* ── Inward funds feed: 6 rows visible, scrolls for the rest ── */}
+      {!investor && (
       <Card sx={{ ...darkCard, borderColor: 'rgba(47,217,164,.3)', background: `linear-gradient(165deg, rgba(47,217,164,.11), rgba(47,217,164,.02) 65%), ${D.card}`, mb: 1.4 }}>
         <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
           <Stack direction="row" justifyContent="space-between" alignItems="flex-start" sx={{ mb: 1 }}>
@@ -588,6 +598,7 @@ export default function DenseAdminDashboard() {
           </Box>
         </CardContent>
       </Card>
+      )}
 
       {/* ── Middle: activity feed + expenditure trend ── */}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) minmax(0, 1.4fr)' }, gap: { xs: 1, md: 1.2 }, mb: 1.4 }}>
@@ -603,7 +614,7 @@ export default function DenseAdminDashboard() {
                   <Typography sx={{ fontSize: '0.62rem', color: D.textDim }}>{t('latestActivities')}</Typography>
                 </Box>
               </Stack>
-              <Chip size="small" clickable onClick={() => setExpenditureOpen(true)} label={t('viewAll')} sx={{ height: 20, fontSize: '0.6rem', fontWeight: 700, color: D.teal, borderColor: 'rgba(47,217,164,.45)', bgcolor: 'rgba(47,217,164,.1)' }} variant="outlined" />
+              {!investor && <Chip size="small" clickable onClick={() => setExpenditureOpen(true)} label={t('viewAll')} sx={{ height: 20, fontSize: '0.6rem', fontWeight: 700, color: D.teal, borderColor: 'rgba(47,217,164,.45)', bgcolor: 'rgba(47,217,164,.1)' }} variant="outlined" />}
             </Stack>
             <Box sx={{ display: 'grid', gridTemplateColumns: '76px minmax(0,1fr) auto auto', gap: '0 10px', px: 0.6, pb: 0.6, borderBottom: `1px solid ${D.cardBorder}` }}>
               {['date', 'description', 'amount', 'type'].map((h) => <Typography key={h} sx={{ fontSize: '0.58rem', fontWeight: 700, color: D.textDim, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{t(h)}</Typography>)}
@@ -614,7 +625,7 @@ export default function DenseAdminDashboard() {
                   <Typography sx={{ fontSize: '0.66rem', color: D.textDim, fontFamily: NUM_FONT }} noWrap>{formatDate(tx.date)}</Typography>
                   <Stack direction="row" spacing={0.7} alignItems="center" sx={{ minWidth: 0 }}>
                     <ReceiptIcon sx={{ fontSize: 13, color: D.textDim, flexShrink: 0 }} />
-                    <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: D.text }} noWrap>{tx.description || tx.account}</Typography>
+                    <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: D.text }} noWrap>{investor ? (tx.accountType === 'BANK' ? t('bank') : t('cash')) : tx.description || tx.account}</Typography>
                   </Stack>
                   <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, color: tx.isInflow ? D.teal : D.red, fontFamily: NUM_FONT, textAlign: 'right' }}>{tx.isInflow ? '+' : '−'}{formatCurrency(tx.amount)}</Typography>
                   <Chip size="small" label={tx.isInflow ? t('received') : t('paid')} sx={{ height: 18, fontSize: '0.58rem', fontWeight: 700, color: tx.isInflow ? D.teal : D.amber, bgcolor: tx.isInflow ? 'rgba(47,217,164,.12)' : 'rgba(247,185,85,.12)', width: 62 }} />
@@ -673,7 +684,7 @@ export default function DenseAdminDashboard() {
       </Box>
 
       {/* ── Budget heads table + Bank & Cash ── */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 2fr) minmax(0, 1fr)' }, gap: { xs: 1, md: 1.2 }, mb: 1.4 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: investor ? 'minmax(0, 1fr)' : 'minmax(0, 2fr) minmax(0, 1fr)' }, gap: { xs: 1, md: 1.2 }, mb: 1.4 }}>
         <Card sx={{ ...darkCard, borderColor: 'rgba(247,185,85,.28)', background: `linear-gradient(165deg, rgba(247,185,85,.09), rgba(247,185,85,.02) 65%), ${D.card}`, height: '100%' }}>
           <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 }, height: '100%', display: 'flex', flexDirection: 'column' }}>
             <Stack direction="row" justifyContent="space-between" alignItems="flex-start" sx={{ mb: 1 }}>
@@ -686,21 +697,21 @@ export default function DenseAdminDashboard() {
                   <Typography sx={{ fontSize: '0.62rem', color: D.textDim }}>{t('approvedVsActual')}</Typography>
                 </Box>
               </Stack>
-              <Chip size="small" clickable onClick={() => navigate('/budget-heads')} label={t('viewAll')} sx={{ height: 20, fontSize: '0.6rem', fontWeight: 700, color: D.blue, borderColor: 'rgba(79,156,249,.4)', bgcolor: 'rgba(79,156,249,.08)' }} variant="outlined" />
+              {openBudgetHeads && <Chip size="small" clickable onClick={openBudgetHeads} label={t('viewAll')} sx={{ height: 20, fontSize: '0.6rem', fontWeight: 700, color: D.blue, borderColor: 'rgba(79,156,249,.4)', bgcolor: 'rgba(79,156,249,.08)' }} variant="outlined" />}
             </Stack>
             <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto auto 18px', gap: '0 12px', px: 0.6, pb: 0.6, borderBottom: `1px solid ${D.cardBorder}` }}>
               {['colBudgetHead', 'colApproved', 'colActual', ''].map((h) => <Typography key={h} sx={{ fontSize: '0.58rem', fontWeight: 700, color: D.textDim, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: h === 'colBudgetHead' || h === '' ? 'left' : 'right' }}>{h ? t(h) : ''}</Typography>)}
             </Box>
             <Box sx={{ flex: 1, maxHeight: 250, overflowY: 'auto', '&::-webkit-scrollbar': { width: 5 }, '&::-webkit-scrollbar-thumb': { bgcolor: 'var(--d-ov-30)', borderRadius: 3 } }}>
               {heads.map((head) => (
-                <Box key={head.id} onClick={() => navigate('/budget-heads')} sx={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto auto 18px', gap: '0 12px', alignItems: 'center', px: 0.6, py: 0.85, borderBottom: `1px solid ${D.cardBorder}`, cursor: 'pointer', '&:hover': { bgcolor: 'var(--d-ov-05)' } }}>
+                <Box key={head.id} onClick={openBudgetHeads} sx={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto auto 18px', gap: '0 12px', alignItems: 'center', px: 0.6, py: 0.85, borderBottom: `1px solid ${D.cardBorder}`, cursor: openBudgetHeads ? 'pointer' : 'default', '&:hover': { bgcolor: 'var(--d-ov-05)' } }}>
                   <Stack direction="row" spacing={0.8} alignItems="center" sx={{ minWidth: 0 }}>
                     <ReceiptIcon sx={{ fontSize: 14, color: D.amber, flexShrink: 0 }} />
                     <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: D.text }} noWrap title={head.particulars}>{head.particulars}</Typography>
                   </Stack>
                   <Typography sx={{ fontSize: '0.7rem', fontWeight: 700, color: D.text, fontFamily: NUM_FONT, textAlign: 'right' }}>{formatCurrency(head.allocated)}</Typography>
                   <Typography sx={{ fontSize: '0.7rem', fontWeight: 700, color: head.available < 0 ? D.red : D.teal, fontFamily: NUM_FONT, textAlign: 'right' }}>{formatCurrency(head.actual)}</Typography>
-                  <Typography sx={{ fontSize: '0.9rem', color: D.textDim, fontWeight: 700 }}>›</Typography>
+                  <Typography sx={{ fontSize: '0.9rem', color: D.textDim, fontWeight: 700 }}>{openBudgetHeads ? '›' : ''}</Typography>
                 </Box>
               ))}
               {!loading && heads.length === 0 && <Typography sx={{ fontSize: '0.7rem', color: D.textDim, textAlign: 'center', py: 2 }}>{t('noBudgetHeads')}</Typography>}
@@ -708,7 +719,7 @@ export default function DenseAdminDashboard() {
           </CardContent>
         </Card>
 
-        <Card sx={{ ...darkCard, borderColor: 'rgba(79,156,249,.28)', background: `linear-gradient(165deg, rgba(79,156,249,.1), rgba(79,156,249,.02) 65%), ${D.card}`, height: '100%' }}>
+        {!investor && <Card sx={{ ...darkCard, borderColor: 'rgba(79,156,249,.28)', background: `linear-gradient(165deg, rgba(79,156,249,.1), rgba(79,156,249,.02) 65%), ${D.card}`, height: '100%' }}>
           <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 }, height: '100%', display: 'flex', flexDirection: 'column' }}>
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.1 }}>
               <Box sx={{ width: 34, height: 34, borderRadius: 2, bgcolor: D.blue, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -751,9 +762,10 @@ export default function DenseAdminDashboard() {
               })}
             </Box>
           </CardContent>
-        </Card>
+        </Card>}
       </Box>
 
+      {!investor && (<>
       {/* ── Recent records + rate tracker ── */}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr)' }, gap: { xs: 1, md: 1.2 }, minWidth: 0 }}>
         <CompactRecordsDark title={t('recentQuotations')} subtitle={t('latestQuotations')} color={D.blue} rows={(data?.recentQuotations ?? []).slice(0, 3)} codeKey="quotationNumber" amountKey="grandTotal" onAll={() => navigate('/quotations')} onRow={(r) => navigate(`/quotations?id=${r.id}`)} />
@@ -765,6 +777,7 @@ export default function DenseAdminDashboard() {
       <Box sx={{ mt: { xs: 1, md: 1.2 } }}>
         <RecentActivityPanel />
       </Box>
+      </>)}
 
       {/* ── Detail dialogs (unchanged behavior) ── */}
       {/* Payment reversal alert — pops when a payment voucher is cancelled and

@@ -147,6 +147,15 @@ Admin 1, Admin 2 and super admins can switch any module on or off per user (Modu
 - `authMiddleware` folds module grants into the user's permissions and rejects writes into a switched-off module with `MODULE_DISABLED`. Admin 1 / Admin 2 / super admins are never restricted.
 - The sidebar, route guard, top bar, transaction register and global search all honour the overrides, and open sessions refresh via a socket event. When adding a module, register it in `shared/access.ts`.
 
+## Investor logins (view only)
+
+Role `INVESTOR` (rules and numbers in `shared/investor.ts`): looks only, 3 sign-ins a day (India time), 30 minutes each, one device at a time. Only super admins (`'*'`) create, change or see these logins (Module Access -> Investors; `/api/module-access/investors`).
+
+- **Closed by default.** `authMiddleware` refuses every write (`VIEW_ONLY`) and every GET not listed in `INVESTOR_MODULES` for a module switched on for that investor. They start with the dashboard only; modules with vendors, bank accounts or salaries cannot be switched on. To offer another module, list its GET paths there and check the page shows nothing it should not.
+- **Dashboard**: the admin dashboard; `investorDashboard()` picks the fields an investor gets (totals, budget heads, unnamed transactions). New summary fields stay out until listed.
+- **Sessions** (`services/investor-session.service.ts`, table `investor_sign_ins`, migration `20270102000000`): `signInToken` in `auth.controller.ts` (PIN login and set-PIN) uses one sign-in, ends the previous session and puts its id in the token (`sid`); never renewed, and Firebase tokens are refused. An `EXTRA` row is one more sign-in that day. The investor is never told how many are left, only when they are used up.
+- **Frontend**: AppShell skips search, Miko, chat, notifications and the project switcher for them; `data-view-only` hides add/edit/delete buttons (`index.css`); `useInvestorSession` closes the screen on time. Tests: `tests/investor.test.ts`.
+
 ## Unified data sync (edit anywhere, shown everywhere)
 
 - **Server** (`backend/src/services/data-sync/`): one Prisma `$use` hook (`startDataSync()` in `index.ts`) sees every write from any route, service or scheduler. It (1) sends `SocketEvents.DATA_CHANGED` (`{changes:[{model,ids,actions}], by}`) to the project room, batched, and held back while a transaction is open; (2) reconciles mirrored fields from `mirrors.ts` (vendor / cash account / owner account name <-> linked ledger name, both directions, reading the committed row). `context.ts` carries project + user from `authMiddleware` (AsyncLocalStorage). Excluded tables: `DATA_SYNC_EXCLUDED_MODELS`. Frozen snapshots (an asset's purchase chain) are intentionally not mirrored.

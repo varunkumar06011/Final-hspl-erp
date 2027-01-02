@@ -105,6 +105,22 @@ html[data-no-edit] button:has([data-testid='EditIcon']):not(:where([data-edit-ke
   display: none !important;
 }
 
+/* ── Investors only look ───────────────────────────────────────────────────
+ * AppShell sets data-view-only on <html> for them: every button that adds, changes,
+ * uploads or removes something is hidden. The server refuses those requests anyway. */
+html[data-view-only] main button:has(
+    [data-testid='AddIcon'],
+    [data-testid='AddAPhotoIcon'],
+    [data-testid='EditIcon'],
+    [data-testid='TuneIcon'],
+    [data-testid='UploadIcon'],
+    [data-testid='CheckIcon'],
+    [data-testid='CheckCircleIcon'],
+    [data-testid='DeleteIcon']
+  ) {
+  display: none !important;
+}
+
 /* ══════════════════════════════════════════════════════════════════════════
    Mobile / touch responsiveness layer
    Everything below is scoped to phones/tablets or coarse pointers, so the

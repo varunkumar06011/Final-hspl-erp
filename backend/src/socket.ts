@@ -4,7 +4,8 @@ import { verifyFirebaseToken } from './config/firebase';
 import { prisma } from './config/prisma';
 import jwt from 'jsonwebtoken';
 import { activeProjectId } from './middleware/auth';
-import { SocketEvents } from '@hospital-erp/shared';
+import { SocketEvents, isInvestorRole } from '@hospital-erp/shared';
+import { isInvestorSessionLive } from './services/investor-session.service';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
@@ -40,9 +41,11 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
       // The web/iOS app stores the app JWT issued at PIN login (it carries the
       // project chosen on the login page); fall back to a Firebase ID token.
       let claimedProjectId: string | undefined;
+      let investorSession: string | undefined;
       let user = null;
       try {
-        const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; projectId?: string };
+        const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; projectId?: string; sid?: string };
+        investorSession = decoded.sid;
         claimedProjectId = decoded.projectId;
         user = await prisma.user.findUnique({ where: { id: decoded.userId } });
       } catch {
@@ -55,6 +58,9 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
       }
 
       if (!user || !user.isActive) {
+        return next(new Error('Unauthorized'));
+      }
+      if (isInvestorRole(user.role) && !(await isInvestorSessionLive(user.id, investorSession))) {
         return next(new Error('Unauthorized'));
       }
 
@@ -72,6 +78,11 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
 
   io.on('connection', (socket: Socket) => {
     const user = socket.data.user;
+    // Investors only hear about their own module changes: no project feed, chat or presence.
+    if (isInvestorRole(user?.role)) {
+      socket.join(`user:${user.id}`);
+      return;
+    }
     if (user?.projectId) {
       socket.join(`project:${user.projectId}`);
     }

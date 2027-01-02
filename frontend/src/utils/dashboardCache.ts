@@ -19,6 +19,7 @@
  */
 
 import type { QueryClient } from '@tanstack/react-query';
+import { isInvestorRole } from '@hospital-erp/shared';
 
 const STORAGE_KEY = 'dashboard-cache-v1';
 const KEY_PREFIX = '/dashboard';
@@ -31,6 +32,15 @@ interface Snapshot {
   // Project the snapshot belongs to — never shown to a session in another project.
   projectId?: string | null;
   entries: Array<[readonly unknown[], unknown]>;
+}
+
+/** An investor's figures are never left on the device after the session. */
+function isInvestorDevice(): boolean {
+  try {
+    return isInvestorRole((JSON.parse(localStorage.getItem('user') ?? '{}') as { role?: string }).role);
+  } catch {
+    return false;
+  }
 }
 
 function currentProjectId(): string | null {
@@ -70,6 +80,7 @@ export function watchDashboardCache(queryClient: QueryClient): void {
     if (query.queryKey[0] !== KEY_PREFIX || query.state.status !== 'success') return;
     clearTimeout(timer);
     timer = setTimeout(() => {
+      if (isInvestorDevice()) return;
       try {
         const entries = queryClient
           .getQueryCache()

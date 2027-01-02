@@ -37,7 +37,7 @@ import {
   Photo as PhotoIcon,
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { IssueSeverity, IssueCategory, IssueStatus } from '@hospital-erp/shared';
+import { IssueSeverity, IssueCategory, IssueStatus, isInvestorRole } from '@hospital-erp/shared';
 import { enumToOptions, formatDate, STATUS_COLORS, enumLabel } from '../utils/enumOptions';
 import api, { extractErrorMessage } from '../config/api';
 import { useFileViewer } from '../components/FileViewerDialog';
@@ -109,6 +109,7 @@ export default function IssuesPage() {
       const response = await api.get('/gate-passes/heads');
       return response.data?.data ?? [];
     },
+    enabled: !isInvestorRole(user?.role),
   });
 
   const { apply, undo } = useOptimistic();
