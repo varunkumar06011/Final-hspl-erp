@@ -13,6 +13,7 @@ import { validateMiddleware } from '../middleware/validate';
 import { logAudit } from '../services/audit.service';
 import { generateProjectSequenceNumber } from '../services/sequence.service';
 import { notifyAllHeads } from '../services/push.service';
+import { createReceiptFromGatePass } from './goods-receipt.routes';
 import { streamGatePassPdf } from '../services/gate-pass-pdf.service';
 import { getStorageService } from '../services/storage.service';
 import multer from 'multer';
@@ -281,6 +282,8 @@ router.post(
         projectId,
         newValue: { photoAdded: true },
       });
+      // A pass issued before photos were mandatory becomes receivable once its photo is added.
+      if (updated.poId) await createReceiptFromGatePass(updated.id, projectId, { id: req.user!.id });
       res.json(updated);
     } catch (error) {
       next(error);
@@ -560,6 +563,7 @@ router.post(
       });
 
       if (gatePass.poId) await syncPoDeliveryStatus(gatePass.poId);
+      if (gatePass.poId) await createReceiptFromGatePass(gatePass.id, projectId, { id: req.user!.id });
 
       // Notify all heads about the new gate pass
       notifyAllHeads(projectId, {
@@ -603,6 +607,7 @@ router.post(
         include: gatePassInclude,
       });
       if (gatePass.poId) await syncPoDeliveryStatus(gatePass.poId);
+      if (gatePass.poId) await createReceiptFromGatePass(gatePass.id, projectId, { id: req.user!.id });
 
       await logAudit({
         userId: req.user!.id,

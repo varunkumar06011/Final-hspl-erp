@@ -75,5 +75,10 @@
   "sitePhotoOptional": "Optional",
   "sitePhotoFailed": "The receipt was created but the site photo could not be attached.",
   "ordered": "Ordered",
-  "postTitle": "Post {{n}} to inventory"
+  "postTitle": "Post {{n}} to inventory",
+  "acceptAll": "Accept all",
+  "rejectAll": "Reject all",
+  "inspectAutoHelp": "Accept all finishes the inspection and adds the goods to inventory. To reject, use Reject all or enter a rejected quantity with a reason, then Complete Inspection; a person then posts it.",
+  "autoPosted": "Accepted and added to inventory",
+  "autoPostBlocked": "Inspection saved, but the goods were not added to inventory yet. Check the final checklist and post them."
 }
