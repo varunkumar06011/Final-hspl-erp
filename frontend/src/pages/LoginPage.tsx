@@ -19,7 +19,10 @@ import {
 import { Business as ProjectIcon, SupportAgent, Visibility, VisibilityOff } from '@mui/icons-material';
 import { useNavigate, Navigate, Link as RouterLink } from 'react-router-dom';
 import { isConfigured, getFirebase, type FirebaseHandles } from '../config/firebase';
+import axios from 'axios';
 import api, { extractErrorMessage } from '../config/api';
+import { formatPhone } from '../utils/phone';
+import { clearSessionEnded, sessionEndedNoted } from '../utils/loginNotice';
 import { useAuthStore } from '../stores/authStore';
 import loginBg from '../assets/login-doctor-entrance.webp';
 import { useTranslation } from 'react-i18next';
@@ -35,14 +38,8 @@ const fadeInUp = keyframes`
 type Step = 'project' | 'phone' | 'pin' | 'otp' | 'setPin' | 'verifying';
 type AuthMode = 'signin' | 'signup';
 
-function formatPhone(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
-  if (digits.length === 10) return `+91${digits}`;
-  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
-  if (digits.length === 11 && digits.startsWith('91')) return `+${digits}`;
-  if (raw.startsWith('+')) return raw.replace(/\s/g, '');
-  return `+91${digits}`;
-}
+/** An investor out of sign-ins gets that message in the app's language, as is. */
+const signInsUsed = (err: unknown) => axios.isAxiosError(err) && err.response?.data?.code === 'INVESTOR_SIGN_INS_USED';
 
 const LAST_PROJECT_KEY = 'lastProjectId';
 
@@ -63,6 +60,8 @@ export default function LoginPage() {
   const [otp, setOtp] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState('');
+  const [sessionEnded] = useState(sessionEndedNoted);
+  useEffect(clearSessionEnded, []);
   const [loading, setLoading] = useState(false);
   const [showPin, setShowPin] = useState(false);
   const [confirmationResult, setConfirmationResult] = useState<any>(null);
@@ -274,7 +273,7 @@ export default function LoginPage() {
       setUser(response.data.user);
       navigate('/', { replace: true });
     } catch (err: unknown) {
-      setError(extractErrorMessage(err));
+      setError(signInsUsed(err) ? t('login.signInsUsed') : extractErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -345,7 +344,7 @@ export default function LoginPage() {
       setUser(response.data.user);
       navigate('/', { replace: true });
     } catch (err: unknown) {
-      setError(extractErrorMessage(err));
+      setError(signInsUsed(err) ? t('login.signInsUsed') : extractErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -704,6 +703,9 @@ export default function LoginPage() {
 
           <div id="recaptcha-container" />
 
+          {sessionEnded && !error && (
+            <Alert severity="info" sx={{ ...glassAlertSx, mt: 2 }}>{t('login.sessionEnded')}</Alert>
+          )}
           {error && (
             <Alert severity="error" sx={glassAlertSx} onClose={() => setError('')}>
               {error}

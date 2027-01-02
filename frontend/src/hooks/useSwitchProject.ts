@@ -4,6 +4,18 @@ import { useAuthStore } from '../stores/authStore';
 import { resetClientState } from '../utils/sessionCleanup';
 import { isNative } from '../config/appConfig';
 
+/** Wipes everything cached for the session and loads the app afresh, so nothing of the old view survives. */
+export function reloadAt(landing: string): void {
+  resetClientState();
+  if (isNative) {
+    // HashRouter app: stay on the same document, go to the landing page, reload.
+    window.location.hash = `#${landing}`;
+    window.location.reload();
+  } else {
+    window.location.assign(landing);
+  }
+}
+
 /**
  * Moves the signed-in user to another project. The backend re-issues the session
  * token with the new project; we then wipe everything cached for the old project
@@ -23,14 +35,7 @@ export function useSwitchProject() {
         const res = await api.post('/auth/switch-project', { projectId });
         setToken(res.data.token);
         setUser(res.data.user);
-        resetClientState();
-        if (isNative) {
-          // HashRouter app: stay on the same document, go to the landing page, reload.
-          window.location.hash = `#${landing}`;
-          window.location.reload();
-        } else {
-          window.location.assign(landing);
-        }
+        reloadAt(landing);
         return true;
       } catch (err: unknown) {
         setError(extractErrorMessage(err));

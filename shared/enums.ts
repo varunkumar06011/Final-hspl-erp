@@ -12,6 +12,8 @@ export enum UserRole {
   ACCOUNTS_HEAD = 'ACCOUNTS_HEAD',
   ADMIN = 'ADMIN',
   ADMIN_2 = 'ADMIN_2',
+  /** View-only owner login with a daily sign-in limit; see shared/investor.ts. */
+  INVESTOR = 'INVESTOR',
   // Dynamic admin roles (ADMIN_3, ADMIN_4, ...) are generated at runtime.
   // They are NOT in this enum but are valid roles stored in the DB.
   // Use isAdminRole() to check if a role string is any admin role.
@@ -48,6 +50,7 @@ export function getRoleLabel(role: string): string {
     [UserRole.ACCOUNTS_HEAD]: 'Accounts Head',
     [UserRole.ADMIN]: 'Admin 1',
     [UserRole.ADMIN_2]: 'Admin 2',
+    [UserRole.INVESTOR]: 'Investor',
   };
   if (labels[role]) return labels[role];
   if (/^ADMIN_\d+$/.test(role)) {
@@ -724,6 +727,8 @@ export enum Permission {
 }
 
 export const PERMISSION_MATRIX: Record<UserRole, Permission[]> = {
+  // View only. What an investor can open is decided by shared/investor.ts.
+  [UserRole.INVESTOR]: [Permission.VIEW_DASHBOARD],
   [UserRole.SUPERVISOR]: [
     Permission.LOG_SITE_WORK,
     Permission.ADD_INVENTORY,

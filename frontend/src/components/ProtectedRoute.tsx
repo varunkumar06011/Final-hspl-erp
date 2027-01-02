@@ -1,6 +1,6 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
-import { hasPermission, isAdminRole, moduleForPath, Permission, UserRole } from '@hospital-erp/shared';
+import { hasPermission, isAdminRole, isInvestorRole, moduleForPath, Permission, UserRole } from '@hospital-erp/shared';
 import { firstModulePath, moduleSwitchedOff, canUseModule } from '../utils/moduleAccess';
 
 interface ProtectedRouteProps {
@@ -27,6 +27,11 @@ export default function ProtectedRoute({ children, permission, roles, fallback }
 
   // Pages of a module an admin switched off for this user (also covers deep links).
   const module = moduleForPath(location.pathname);
+  // Investors: only the pages of the modules switched on for them.
+  if (isInvestorRole(user?.role)) {
+    if (location.pathname === NO_ACCESS_PATH || (module && canUseModule(user, module.key))) return <>{children}</>;
+    return <Navigate to={firstModulePath(user) ?? NO_ACCESS_PATH} replace />;
+  }
   const goElsewhere = () => {
     // The work calendar stays the landing page unless it is switched off (or is this page).
     const home =

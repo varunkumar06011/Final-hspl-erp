@@ -7,12 +7,16 @@ import {
   ModuleAccessMap,
   blockingModuleForApiPath,
   effectiveExtraPermissions,
+  enabledModuleKeys,
+  investorMayRead,
+  isInvestorRole,
   normalizeModuleAccess,
 } from '@hospital-erp/shared';
 import type { User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import { isProjectUsable } from '../services/project.service';
 import { enterSyncContext } from '../services/data-sync/context';
+import { INVESTOR_SESSION_ENDED, isInvestorSessionLive, takeHandover } from '../services/investor-session.service';
 import { recordCache } from '../services/perf/perfMonitor';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
@@ -57,7 +61,8 @@ export function toRequestUser(user: User, projectId: string | null): RequestUser
       extraPermissions: user.extraPermissions,
       moduleAccess,
     }),
-    directPermissions: user.extraPermissions,
+    // An investor has no personal grants, whatever an earlier role left behind.
+    directPermissions: isInvestorRole(user.role) ? [] : user.extraPermissions,
     moduleAccess,
   };
 }
@@ -135,6 +140,19 @@ function passModuleGuard(req: AuthenticatedRequest, res: Response, next: NextFun
   // Attribute every database write of this request to its project and user (data sync).
   if (user) enterSyncContext({ projectId: user.projectId, userId: user.id });
   const url = req.originalUrl || req.url;
+  // Investors look, nothing else: no writes, and only the reads of the modules switched on for them.
+  if (user && isInvestorRole(user.role)) {
+    const apiPath = (url ?? '').split('?')[0].replace(/^\/api(?=\/)/, '');
+    if (!READ_METHODS.has(req.method)) {
+      res.status(403).json({ error: 'Your login is view only.', code: 'VIEW_ONLY' });
+      return;
+    }
+    const modules = enabledModuleKeys({ role: user.role, moduleAccess: user.moduleAccess });
+    if (!investorMayRead(modules, apiPath)) {
+      res.status(403).json({ error: 'This is not available for your login.', code: 'VIEW_ONLY' });
+      return;
+    }
+  }
   if (user && url && req.method && !READ_METHODS.has(req.method)) {
     const apiPath = url.split('?')[0].replace(/^\/api(?=\/)/, '');
     const blocked = blockingModuleForApiPath(
@@ -196,7 +214,7 @@ export async function authMiddleware(
     // JWT token (from PIN-based login) — 3-part dot-separated token
     if (idToken.split('.').length === 3) {
       try {
-        const decoded = jwt.verify(idToken, JWT_SECRET) as { userId: string; projectId?: string; exp?: number };
+        const decoded = jwt.verify(idToken, JWT_SECRET) as { userId: string; projectId?: string; sid?: string; exp?: number };
         const user = await cachedUser(`id:${decoded.userId}`, () =>
           prisma.user.findUnique({ where: { id: decoded.userId } }),
         );
@@ -212,10 +230,26 @@ export async function authMiddleware(
           res.status(403).json(TERMS_REQUIRED);
           return;
         }
-        req.user = toRequestUser(user, await activeProjectId(decoded.projectId, user.projectId));
+        const investor = isInvestorRole(user.role);
+        if (investor && !decoded.sid) {
+          // Signed in before they were made an investor: their screen moves over once.
+          const session = await takeHandover(user.id, req.headers['user-agent']);
+          if (!session) {
+            res.status(401).json(INVESTOR_SESSION_ENDED);
+            return;
+          }
+          const exp = Math.floor(session.expiresAt.getTime() / 1000);
+          res.setHeader('x-refreshed-token', jwt.sign({ userId: user.id, projectId: user.projectId, sid: session.id, exp }, JWT_SECRET));
+        } else if (investor && !(await isInvestorSessionLive(user.id, decoded.sid))) {
+          res.status(401).json(INVESTOR_SESSION_ENDED);
+          return;
+        }
+        // Investors stay in the project they were given, whatever an older token says.
+        req.user = toRequestUser(user, await activeProjectId(investor ? user.projectId : decoded.projectId, user.projectId));
         // Sliding session: a token in its last half of life is swapped for a fresh one, so people
         // who use the app are never logged out; only someone away for the full period is.
-        if (decoded.exp && decoded.exp - Date.now() / 1000 < SESSION_RENEW_BELOW_SECONDS) {
+        // (Never an investor's: their session ends on time.)
+        if (!investor && decoded.exp && decoded.exp - Date.now() / 1000 < SESSION_RENEW_BELOW_SECONDS) {
           res.setHeader('x-refreshed-token', jwt.sign({ userId: decoded.userId, projectId: decoded.projectId }, JWT_SECRET, { expiresIn: SESSION_DAYS * 86400 }));
         }
         passModuleGuard(req, res, next);
@@ -245,6 +279,12 @@ export async function authMiddleware(
 
     if (!hasAcceptedTerms(user)) {
       res.status(403).json(TERMS_REQUIRED);
+      return;
+    }
+
+    // Investors sign in with their PIN, where the daily limit is counted.
+    if (isInvestorRole(user.role)) {
+      res.status(401).json(INVESTOR_SESSION_ENDED);
       return;
     }
 

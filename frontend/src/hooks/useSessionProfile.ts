@@ -4,6 +4,7 @@ import { SocketEvents, type UserResponse } from '@hospital-erp/shared';
 import api from '../config/api';
 import { useAuthStore } from '../stores/authStore';
 import { getSocket } from './usePresence';
+import { reloadAt } from './useSwitchProject';
 
 const ME_KEY = ['/auth/me'];
 
@@ -40,7 +41,14 @@ export function useSessionProfile(): void {
     const changed = (['name', 'role', 'extraPermissions', 'directPermissions', 'moduleAccess'] as const).some(
       (k) => JSON.stringify(next[k]) !== JSON.stringify(user[k]),
     );
-    if (changed) setUser(next);
+    if (!changed) return;
+    if (me.role === user.role) {
+      setUser(next);
+      return;
+    }
+    // A new role (say, made an investor): start over, so nothing loaded for the old one stays on screen.
+    setUser({ ...next, projectId: me.projectId });
+    reloadAt('/');
   }, [me, user, setUser]);
 
   useEffect(() => {

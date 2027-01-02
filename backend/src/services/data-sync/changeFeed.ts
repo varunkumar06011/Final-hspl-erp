@@ -32,6 +32,7 @@ export const DATA_SYNC_EXCLUDED_MODELS = new Set([
   'PushSubscription',
   'AppNotification', // has its own `notification` socket event
   'AssistantAction',
+  'InvestorSignIn',
   'FileFingerprint',
   'ProofNumber',
   'IdempotencyKey',

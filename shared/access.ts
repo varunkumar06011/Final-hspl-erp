@@ -13,6 +13,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { Permission, SUPER_ADMIN_GRANT, UserRole, hasPermission, isAdminRole } from './enums.js';
+import { INVESTOR_MODULES, isInvestorModule, isInvestorRole } from './investor.js';
 
 export type ModuleSection =
   | 'General'
@@ -168,6 +169,7 @@ export function hasFullModuleControl(
   role: string,
   extraPermissions?: readonly string[] | null,
 ): boolean {
+  if (isInvestorRole(role)) return false;
   return role === UserRole.ADMIN || role === UserRole.ADMIN_2 || !!extraPermissions?.includes(SUPER_ADMIN_GRANT);
 }
 
@@ -177,6 +179,8 @@ export function isModuleOnByDefault(
   role: string,
   extraPermissions?: readonly string[] | null,
 ): boolean {
+  // Investors start with the dashboard only.
+  if (isInvestorRole(role)) return module.key === 'dashboard';
   if (module.defaultFor && !module.defaultFor(role)) return false;
   return !module.permission || hasPermission(role, module.permission, extraPermissions);
 }
@@ -197,6 +201,8 @@ export function moduleOverride(subject: ModuleAccessSubject, key: string): boole
 export function isModuleEnabled(subject: ModuleAccessSubject, key: string): boolean {
   const module = MODULE_BY_KEY.get(key);
   if (!module) return true;
+  // Modules with vendors, bank accounts or salaries never open for an investor.
+  if (isInvestorRole(subject.role) && !isInvestorModule(key)) return false;
   const override = moduleOverride(subject, key);
   if (override !== undefined) return override;
   // A super admin ('*') has every module unless an admin switched it off.
@@ -209,8 +215,22 @@ export function isModuleSwitchedOff(subject: ModuleAccessSubject, key: string): 
   return moduleOverride(subject, key) === false;
 }
 
+/** Keys of every module on for the user. */
+export function enabledModuleKeys(subject: ModuleAccessSubject): string[] {
+  return APP_MODULES.filter((m) => isModuleEnabled(subject, m.key)).map((m) => m.key);
+}
+
+/** Modules that can be offered to a role on the Module Access page. */
+export function offeredModules(role: string): readonly AppModule[] {
+  return isInvestorRole(role) ? APP_MODULES.filter((m) => isInvestorModule(m.key)) : APP_MODULES;
+}
+
 /** The user's own extra permissions plus everything granted by modules switched on for them. */
 export function effectiveExtraPermissions(subject: ModuleAccessSubject): string[] {
+  // An investor only ever gets the view permissions of their modules.
+  if (isInvestorRole(subject.role)) {
+    return [...new Set(enabledModuleKeys(subject).flatMap((key) => INVESTOR_MODULES[key].permissions))];
+  }
   const out = new Set(subject.extraPermissions ?? []);
   for (const [key, on] of Object.entries(subject.moduleAccess ?? {})) {
     if (on !== true) continue;
@@ -238,5 +258,6 @@ export function canManageModuleAccess(
   role: string,
   extraPermissions?: readonly string[] | null,
 ): boolean {
+  if (isInvestorRole(role)) return false;
   return hasFullModuleControl(role, extraPermissions) || !!extraPermissions?.includes(Permission.MANAGE_MODULE_ACCESS);
 }

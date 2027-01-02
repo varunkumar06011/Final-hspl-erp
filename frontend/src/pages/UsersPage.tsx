@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import ResponsiveDialog from '../components/ResponsiveDialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { UserRole, isAdminRole } from '@hospital-erp/shared';
+import { UserRole, isAdminRole, isInvestorRole, isSuperAdmin } from '@hospital-erp/shared';
 import { roleLabel } from '../utils/enumOptions';
 import api, { extractErrorMessage } from '../config/api';
 import { patchRow, useOptimistic } from '../utils/optimistic';
@@ -54,6 +54,7 @@ const FIXED_ROLE_LABELS: Record<string, string> = {
   [UserRole.ACCOUNTS_HEAD]: 'Accounts Head',
   [UserRole.ADMIN]: 'Admin 1',
   [UserRole.ADMIN_2]: 'Admin 2',
+  [UserRole.INVESTOR]: 'Investor',
 };
 
 // All selectable roles in the dropdown (fixed enum values)
@@ -64,7 +65,10 @@ export default function UsersPage() {
   const { t: ta } = useTranslation('access');
   const navigate = useNavigate();
   // Admin 1 / Admin 2 jump from a user to their module access.
-  const showModuleAccess = canManageModuleAccess(useAuthStore((s) => s.user));
+  const me = useAuthStore((s) => s.user);
+  const showModuleAccess = canManageModuleAccess(me);
+  // Investor logins belong to super admins.
+  const superAdmin = isSuperAdmin(me?.directPermissions ?? me?.extraPermissions);
   const columns = showModuleAccess ? 6 : 5;
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -157,7 +161,7 @@ export default function UsersPage() {
   });
 
   const users: UserRow[] = data?.data ?? [];
-  const nonAdminUsers = users.filter((u) => !isAdminRole(u.role));
+  const nonAdminUsers = users.filter((u) => !isAdminRole(u.role) && !isInvestorRole(u.role));
 
   // Get label for any role (fixed or dynamic)
   const getRoleDisplayLabel = (role: string): string => {
@@ -197,6 +201,7 @@ export default function UsersPage() {
               ) : users.length === 0 ? (
                 <TableRow><TableCell colSpan={columns} align="center" sx={{ py: 4 }}>{tr('none')}</TableCell></TableRow>
               ) : users.map((user) => {
+                const locked = isInvestorRole(user.role) && !superAdmin;
                 const isEditing = editingPhone[user.id] !== undefined;
                 const isDynamicAdmin = isAdminRole(user.role) && !(user.role in FIXED_ROLE_LABELS);
                 return (
@@ -225,7 +230,7 @@ export default function UsersPage() {
                     ) : (
                       <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                         <Typography variant="body2">{user.phone}</Typography>
-                        <Button size="small" onClick={() => setEditingPhone({ ...editingPhone, [user.id]: user.phone })}>{tr('edit')}</Button>
+                        <Button size="small" disabled={locked} onClick={() => setEditingPhone({ ...editingPhone, [user.id]: user.phone })}>{tr('edit')}</Button>
                       </Box>
                     )}
                   </TableCell>
@@ -239,10 +244,10 @@ export default function UsersPage() {
                         size="small"
                         value={user.role}
                         onChange={(e) => updateMutation.mutate({ id: user.id, updates: { role: e.target.value } })}
-                        disabled={updateMutation.isPending}
+                        disabled={updateMutation.isPending || locked}
                         sx={{ minWidth: 210 }}
                       >
-                        {SELECTABLE_ROLES.map((role) => (
+                        {SELECTABLE_ROLES.filter((role) => superAdmin || !isInvestorRole(role) || role === user.role).map((role) => (
                           <MenuItem key={role} value={role}>{roleLabel(role)}</MenuItem>
                         ))}
                       </TextField>
@@ -254,7 +259,7 @@ export default function UsersPage() {
                         <Switch
                           checked={user.isActive}
                           onChange={(e) => updateMutation.mutate({ id: user.id, updates: { isActive: e.target.checked } })}
-                          disabled={updateMutation.isPending}
+                          disabled={updateMutation.isPending || locked}
                         />
                       }
                       label={<Chip size="small" label={user.isActive ? tr('active') : tr('inactive')} color={user.isActive ? 'success' : 'default'} />}
@@ -263,7 +268,7 @@ export default function UsersPage() {
                   <TableCell data-label={tr('joined')}>{formatDate(user.createdAt)}</TableCell>
                   {showModuleAccess && (
                     <TableCell data-label={ta('manage')}>
-                      <Button size="small" variant="outlined" onClick={() => navigate(`/module-access?user=${user.id}`)}>
+                      <Button size="small" disabled={locked} variant="outlined" onClick={() => navigate(`/module-access?user=${user.id}`)}>
                         {ta('manage')}
                       </Button>
                     </TableCell>

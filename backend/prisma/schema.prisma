@@ -2942,3 +2942,21 @@ model PaymentPayoutEvent {
   @@index([paymentRequestId, createdAt])
   @@map("payment_payout_events")
 }
+
+// Sign-ins of investor logins (role INVESTOR): a few a day, one live session at a time.
+// kind SIGN_IN = a session; EXTRA = one more sign-in a super admin allowed for that day.
+model InvestorSignIn {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  day         String // 'YYYY-MM-DD', India
+  kind        String    @default("SIGN_IN") // SIGN_IN | EXTRA | HANDOVER (made an investor while signed in; becomes a SIGN_IN on their next request)
+  device      String? // browser / phone, from the User-Agent
+  grantedById String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime?
+  endedAt     DateTime? // replaced by a newer sign-in
+
+  @@index([userId, day])
+  @@index([userId, createdAt])
+  @@map("investor_sign_ins")
+}

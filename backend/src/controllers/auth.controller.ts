@@ -2,11 +2,13 @@ import { Request, Response, NextFunction } from 'express';
 import { verifyFirebaseToken } from '../config/firebase';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { APPROVER_ROLES, UserRole, getNextAdminRole, effectiveExtraPermissions, normalizeModuleAccess } from '@hospital-erp/shared';
-import type { User } from '@prisma/client';
+import { APPROVER_ROLES, INVESTOR_SESSION_MINUTES, UserRole, getNextAdminRole, effectiveExtraPermissions, isInvestorChange, isInvestorRole, isSuperAdmin, normalizeModuleAccess, SocketEvents } from '@hospital-erp/shared';
+import { Prisma, type User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { isProjectUsable, resolveLoginProjectId } from '../services/project.service';
+import { disconnectUser, emitToUsers } from '../socket';
+import { INVESTOR_LIMIT, offerHandover, startInvestorSession } from '../services/investor-session.service';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 const JWT_EXPIRES_IN = '30d'; // renewed on use, see authMiddleware
@@ -22,12 +24,28 @@ function signJwt(userId: string, projectId: string): string {
   return jwt.sign({ userId, projectId }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 }
 
+/**
+ * The token for a sign-in. An investor's uses one of the day's sign-ins and ends
+ * with the session; null when none is left.
+ */
+async function signInToken(req: Request, user: User, projectId: string): Promise<string | null> {
+  if (!isInvestorRole(user.role)) return signJwt(user.id, projectId);
+  const session = await startInvestorSession(user.id, req.headers['user-agent']);
+  if (!session) return null;
+  return jwt.sign({ userId: user.id, projectId, sid: session.id }, JWT_SECRET, { expiresIn: INVESTOR_SESSION_MINUTES * 60 });
+}
+
+/** Investors stay in their own project; everyone else enters the one they picked. */
+const requestedProject = (user: User, requested: string | undefined) => (isInvestorRole(user.role) ? undefined : requested);
+
+const INVESTOR_SUPER_ADMIN_ONLY = { error: 'Only a super admin can add or change an investor login.', code: 'SUPER_ADMIN_ONLY' };
+
 // Session permissions for login responses: the user's own grants plus module grants.
 function accessFields(user: User) {
   const moduleAccess = normalizeModuleAccess(user.moduleAccess);
   return {
     extraPermissions: effectiveExtraPermissions({ role: user.role, extraPermissions: user.extraPermissions, moduleAccess }),
-    directPermissions: user.extraPermissions,
+    directPermissions: isInvestorRole(user.role) ? [] : user.extraPermissions,
     moduleAccess,
   };
 }
@@ -158,6 +176,11 @@ export async function createUser(
   try {
     const { phone, name, role, projectId } = req.body;
 
+    if (isInvestorChange(null, role) && !isSuperAdmin(req.user!.directPermissions)) {
+      res.status(403).json(INVESTOR_SUPER_ADMIN_ONLY);
+      return;
+    }
+
     const existing = await prisma.user.findUnique({ where: { phone } });
     if (existing) {
       res.status(409).json({ error: 'User with this phone number already exists' });
@@ -204,6 +227,11 @@ export async function updateUser(
       return;
     }
 
+    if (isInvestorChange(existing.role, role) && !isSuperAdmin(req.user!.directPermissions)) {
+      res.status(403).json(INVESTOR_SUPER_ADMIN_ONLY);
+      return;
+    }
+
     if (id === req.user!.id && isActive === false) {
       res.status(400).json({ error: 'You cannot deactivate your own account' });
       return;
@@ -241,6 +269,9 @@ export async function updateUser(
     // since each is a distinct role. Only the fixed ADMIN and ADMIN_2 are
     // limited to one active user each (handled by the APPROVER_ROLES check above).
 
+    const becomesInvestor = isInvestorRole(role) && !isInvestorRole(existing.role);
+    // Before the role changes, so their open screen is never refused in between.
+    if (becomesInvestor) await offerHandover(id, req.user!.id);
     const updated = await prisma.user.update({
       where: { id },
       data: {
@@ -249,8 +280,18 @@ export async function updateUser(
         ...(role && { role }),
         ...(isActive !== undefined && { isActive }),
         ...(projectId && { projectId }),
+        // Someone made an investor starts clean: no leftover grants, modules or approval pop-up,
+        // in the project the super admin is working in (they may have signed up in another).
+        ...(becomesInvestor && { projectId: req.user!.projectId, extraPermissions: [], moduleAccess: Prisma.DbNull, approvalPopup: false }),
       },
     });
+    // ...and their phones stop getting the office's notifications.
+    if (becomesInvestor) await prisma.pushSubscription.deleteMany({ where: { userId: id } });
+    if (updated.role !== existing.role) {
+      // Their open screens reload with the new role; the old live connection closes.
+      emitToUsers([id], SocketEvents.MODULE_ACCESS_CHANGED, {});
+      disconnectUser(id);
+    }
 
     res.json({
       id: updated.id,
@@ -508,7 +549,7 @@ export async function pinLogin(
     pinAttempts.delete(phone);
 
     // Validated after the PIN so project ids can't be probed without credentials.
-    const projectId = await resolveLoginProjectId(requestedProjectId, user.projectId);
+    const projectId = await resolveLoginProjectId(requestedProject(user, requestedProjectId), user.projectId);
     if (!projectId) {
       res.status(400).json(INVALID_PROJECT);
       return;
@@ -520,7 +561,11 @@ export async function pinLogin(
       await prisma.user.update({ where: { id: user.id }, data: { termsAcceptedAt } });
     }
 
-    const token = signJwt(user.id, projectId);
+    const token = await signInToken(req, user, projectId);
+    if (!token) {
+      res.status(403).json(INVESTOR_LIMIT);
+      return;
+    }
     res.json({
       token,
       user: {
@@ -559,9 +604,15 @@ export async function setPin(
       return;
     }
 
-    const projectId = await resolveLoginProjectId(requestedProjectId, user.projectId);
+    const projectId = await resolveLoginProjectId(requestedProject(user, requestedProjectId), user.projectId);
     if (!projectId) {
       res.status(400).json(INVALID_PROJECT);
+      return;
+    }
+
+    const token = await signInToken(req, user, projectId);
+    if (!token) {
+      res.status(403).json(INVESTOR_LIMIT);
       return;
     }
 
@@ -572,7 +623,6 @@ export async function setPin(
       data: { pinHash, termsAcceptedAt },
     });
 
-    const token = signJwt(user.id, projectId);
     res.json({
       token,
       user: {

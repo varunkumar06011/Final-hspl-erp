@@ -2,7 +2,7 @@ import { useState, Suspense } from 'react';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Box, Card, CardContent, Typography, Skeleton, Alert, Chip, useMediaQuery, useTheme, CircularProgress } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
-import { UserRole, isAdminRole, canOverrideApprovals } from '@hospital-erp/shared';
+import { UserRole, isAdminRole, isInvestorRole, canOverrideApprovals } from '@hospital-erp/shared';
 import api from '../config/api';
 import { formatCurrency } from '../utils/enumOptions';
 import { AnimatedNumber } from '../components/AnimatedNumber';
@@ -33,6 +33,7 @@ export default function DashboardPage() {
   const isAdmin =
     isAdminRole(user?.role ?? '') ||
     user?.role === UserRole.ACCOUNTANT ||
+    isInvestorRole(user?.role) ||
     canOverrideApprovals(user?.role ?? '', user?.extraPermissions);
   if (isAdmin) {
     return (

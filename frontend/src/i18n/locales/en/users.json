@@ -15,7 +15,7 @@
   "errCompute": "Failed to compute next admin role. Please try again.",
   "selectUser": "Select user",
   "okPhone": "Phone number updated.",
-  "note": "New signups start as Supervisors. Use \"Create New Admin\" to assign the next available admin role (Admin 3, Admin 4, ...). Dynamic admins have the same permissions as Admin 1 and Admin 2.",
+  "note": "New signups start as Supervisors. Use \"Create New Admin\" to assign the next available admin role (Admin 3, Admin 4, ...). Dynamic admins have the same permissions as Admin 1 and Admin 2. To make someone an investor, pick Investor as their role (super admins only); their screen changes at once.",
   "okPromoted": "User promoted to {{r}} successfully.",
   "selectPromote": "Select a user to promote to {{r}}:",
   "assign": "Assign {{r}}",

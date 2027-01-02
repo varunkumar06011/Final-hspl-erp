@@ -42,6 +42,8 @@ import {
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { enumLabel } from '../utils/enumOptions';
+import { isInvestorRole } from '@hospital-erp/shared';
+import { useAuthStore } from '../stores/authStore';
 import api, { extractErrorMessage } from '../config/api';
 import { insertRow, patchRow, pendingProps, removeRow, useOptimistic } from '../utils/optimistic';
 import ResponsiveDialog from '../components/ResponsiveDialog';
@@ -90,6 +92,8 @@ export default function BudgetHeadsPage() {
   const [pendingOpen, setPendingOpen] = useState(false);
   const [reviewTarget, setReviewTarget] = useState<Record<string, unknown> | null>(null);
   const [reviewComments, setReviewComments] = useState('');
+  // Investors see the heads and totals, not the bills and revisions behind them.
+  const investor = useAuthStore((s) => isInvestorRole(s.user?.role));
   const [usageHeadId, setUsageHeadId] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { excelView: isMobileLandscape, isMobile, wantsTable, showRotateHint, toggleExcelView } = useMobileLandscape();
@@ -231,6 +235,7 @@ export default function BudgetHeadsPage() {
       const response = await api.get('/budget-revisions', { params: { status: 'PENDING' } });
       return response.data;
     },
+    enabled: !investor,
   });
 
   const { data: revisionHistory, isLoading: historyLoading } = useQuery({
@@ -405,8 +410,8 @@ export default function BudgetHeadsPage() {
                   hover
                   {...pendingProps(row)}
                   ref={rowRef(row.id as string)}
-                  sx={{ ...(highlightId === row.id && { bgcolor: 'warning.light', '&:hover': { bgcolor: 'warning.light' } }), cursor: 'pointer' }}
-                  onClick={() => setUsageHeadId(row.id as string)}
+                  sx={{ ...(highlightId === row.id && { bgcolor: 'warning.light', '&:hover': { bgcolor: 'warning.light' } }), cursor: investor ? 'default' : 'pointer' }}
+                  onClick={investor ? undefined : () => setUsageHeadId(row.id as string)}
                 >
                   <TableCell data-label={tr('slNo')}>{String(row.slNo)}</TableCell>
                   <TableCell data-label={tr('particulars')}>{String(row.particulars ?? '—')}</TableCell>
@@ -434,9 +439,9 @@ export default function BudgetHeadsPage() {
                   </TableCell>
                   <TableCell data-label={tr('actions')} align="right" onClick={(e) => e.stopPropagation()}>
                     <CommentsButton entityType="BUDGET_HEAD" entityId={row.id as string} entityLabel={String(row.particulars ?? '')} url="/budget-heads" />
-                    <IconButton size="small" onClick={() => setUsageHeadId(row.id as string)} title={tr('usageDetails')}><VisibilityIcon fontSize="small" /></IconButton>
+                    {!investor && <IconButton size="small" onClick={() => setUsageHeadId(row.id as string)} title={tr('usageDetails')}><VisibilityIcon fontSize="small" /></IconButton>}
                     <IconButton size="small" onClick={() => openRevisionDialog(row)} title={tr('requestEdit')}><EditIcon fontSize="small" /></IconButton>
-                    <IconButton size="small" onClick={() => { setHistoryHeadId(row.id as string); setHistoryOpen(true); }} title={tr('revisionHistory')}><HistoryIcon fontSize="small" /></IconButton>
+                    {!investor && <IconButton size="small" onClick={() => { setHistoryHeadId(row.id as string); setHistoryOpen(true); }} title={tr('revisionHistory')}><HistoryIcon fontSize="small" /></IconButton>}
                     <IconButton size="small" onClick={() => setDeleteConfirm(row.id as string)}><DeleteIcon fontSize="small" /></IconButton>
                   </TableCell>
                 </TableRow>

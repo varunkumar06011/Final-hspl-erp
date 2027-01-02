@@ -5,6 +5,9 @@ import {
   AuditAction,
   SocketEvents,
   canManageModuleAccess,
+  isInvestorModule,
+  isInvestorRole,
+  isSuperAdmin,
   normalizeModuleAccess,
   updateModuleAccessSchema,
   type ModuleAccessMap,
@@ -15,10 +18,12 @@ import { authMiddleware, AuthenticatedRequest } from '../middleware/auth';
 import { validateMiddleware } from '../middleware/validate';
 import { logAudit } from '../services/audit.service';
 import { emitToUsers } from '../socket';
+import { allowExtraSignIn, listInvestors } from '../services/investor-session.service';
 
 // Module Access page: which modules each user sees. Users are shared by every
 // project, so these lists are not project-scoped. Only Admin 1, Admin 2 and
 // super admins may read or change them, and they may change anyone's, admins and themselves included.
+// Investor logins are the exception: only a super admin sees or changes those.
 const router = Router();
 router.use(authMiddleware);
 router.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -41,6 +46,14 @@ const USER_SELECT = {
   approvalPopup: true,
 } as const;
 
+const superAdmin = (req: AuthenticatedRequest) => isSuperAdmin(req.user!.directPermissions);
+const INVESTOR_REFUSED = { error: 'Only a super admin can change an investor login.', code: 'SUPER_ADMIN_ONLY' };
+
+const superAdminOnly = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (superAdmin(req)) next();
+  else res.status(403).json(INVESTOR_REFUSED);
+};
+
 type AccessRow = Prisma.UserGetPayload<{ select: typeof USER_SELECT }>;
 
 function toDto(u: AccessRow) {
@@ -57,9 +70,10 @@ function toDto(u: AccessRow) {
 }
 
 // GET /api/module-access/users — every user with their module overrides
-router.get('/users', async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+router.get('/users', async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    const users = await prisma.user.findMany({ select: USER_SELECT, orderBy: [{ isActive: 'desc' }, { name: 'asc' }] });
+    const where = superAdmin(req) ? {} : { role: { not: 'INVESTOR' } };
+    const users = await prisma.user.findMany({ where, select: USER_SELECT, orderBy: [{ isActive: 'desc' }, { name: 'asc' }] });
     res.json({ data: users.map(toDto) });
   } catch (error) {
     next(error);
@@ -79,6 +93,11 @@ router.patch(
         return;
       }
 
+      if (targets.some((u) => isInvestorRole(u.role)) && !superAdmin(req)) {
+        res.status(403).json(INVESTOR_REFUSED);
+        return;
+      }
+
       const editable = targets;
       const skipped = 0;
 
@@ -88,7 +107,8 @@ router.patch(
         const after: ModuleAccessMap = replace ? {} : { ...before };
         for (const [key, value] of Object.entries(changes)) {
           if (value === null) delete after[key];
-          else after[key] = value;
+          // Modules with vendors, bank accounts or salaries cannot be opened for an investor.
+          else if (!isInvestorRole(user.role) || isInvestorModule(key)) after[key] = value;
         }
         updates.push({ before, after, user });
       }
@@ -144,6 +164,10 @@ router.patch(
         res.status(404).json({ error: 'One or more users were not found' });
         return;
       }
+      if (targets.some((u) => isInvestorRole(u.role))) {
+        res.status(400).json({ error: 'Investors do not approve anything, so they have no approval pop-up.' });
+        return;
+      }
       const changed = targets.filter((u) => u.approvalPopup !== enabled);
       const saved = await prisma.$transaction(
         changed.map((u) => prisma.user.update({ where: { id: u.id }, data: { approvalPopup: enabled }, select: USER_SELECT })),
@@ -169,5 +193,38 @@ router.patch(
     }
   },
 );
+
+// GET /api/module-access/investors — investor logins with today's use and their latest sign-ins
+router.get('/investors', superAdminOnly, async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    res.json({ data: await listInvestors() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /api/module-access/investors/:id/extra-sign-in — one more sign-in today
+router.post('/investors/:id/extra-sign-in', superAdminOnly, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const user = id.success ? await prisma.user.findUnique({ where: { id: id.data }, select: { id: true, name: true, role: true } }) : null;
+    if (!user || !isInvestorRole(user.role)) {
+      res.status(404).json({ error: 'Investor not found' });
+      return;
+    }
+    await allowExtraSignIn(user.id, req.user!.id);
+    await logAudit({
+      userId: req.user!.id,
+      action: AuditAction.UPDATE,
+      entityType: 'InvestorSignIn',
+      entityId: user.id,
+      projectId: req.user!.projectId,
+      newValue: { user: user.name, extraSignInToday: true },
+    });
+    res.status(201).json({ data: await listInvestors() });
+  } catch (error) {
+    next(error);
+  }
+});
 
 export default router;
