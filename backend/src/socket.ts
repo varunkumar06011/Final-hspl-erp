@@ -167,6 +167,12 @@ export function emitToUsers(userIds: string[], event: string, data: unknown): vo
   }
 }
 
+/** Closes a user's live connections shortly after (so a message just sent still arrives). */
+export function disconnectUser(userId: string): void {
+  if (!io) return;
+  setTimeout(() => io?.in(`user:${userId}`).disconnectSockets(true), 2_000).unref();
+}
+
 /** Users with a live socket currently viewing the given chat conversation. */
 export async function userIdsViewingChat(conversationId: string): Promise<Set<string>> {
   if (!io) return new Set();

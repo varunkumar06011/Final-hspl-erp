@@ -339,9 +339,13 @@
     "Miko Assistant": "మికో అసిస్టెంట్",
     "My Work": "నా పని",
     "All Pending": "అన్ని పెండింగ్‌లు",
+    "All Pending PO": "అన్ని పెండింగ్ PO లు",
     "Pending": "పెండింగ్",
     "Possible Duplicates": "సాధ్యమైన డూప్లికేట్లు",
-    "Add Inventory": "ఇన్వెంటరీ నమోదు"
+    "Add Inventory": "ఇన్వెంటరీ నమోదు",
+    "Payout: Initiate payments": "చెల్లింపు: ప్రారంభించడం",
+    "Payout: Authorise at bank": "చెల్లింపు: బ్యాంక్‌లో అనుమతి",
+    "Payout: Verify next day": "చెల్లింపు: మరుసటి రోజు ధృవీకరణ"
   },
   "roles": {
     "SUPERVISOR": "సూపర్‌వైజర్",

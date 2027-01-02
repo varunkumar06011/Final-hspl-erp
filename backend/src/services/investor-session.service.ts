@@ -40,6 +40,8 @@ export async function startInvestorSession(
       where: { userId, kind: 'SIGN_IN', endedAt: null, expiresAt: { gt: now } },
       data: { endedAt: now },
     });
+    // They signed in themselves: an older screen can no longer be handed over.
+    await tx.investorSignIn.deleteMany({ where: { userId, kind: 'HANDOVER' } });
     const expiresAt = new Date(now.getTime() + INVESTOR_SESSION_MINUTES * 60_000);
     const row = await tx.investorSignIn.create({
       data: { userId, day, device: device?.slice(0, 300) ?? null, createdAt: now, expiresAt },
@@ -67,6 +69,38 @@ export async function isInvestorSessionLive(userId: string, sessionId: unknown):
   }
   if (CACHE_MS > 0) liveUntil.set(sessionId, { userId, expiresAt, checkedAt: now });
   return true;
+}
+
+/**
+ * Someone signed in under another role has just been made an investor. The next
+ * request from their open screen becomes their first counted session, so they
+ * move to the investor view without signing in again.
+ */
+export async function offerHandover(userId: string, grantedById: string, now: Date = new Date()): Promise<void> {
+  await prisma.investorSignIn.deleteMany({ where: { userId, kind: 'HANDOVER' } });
+  await prisma.investorSignIn.create({
+    data: { userId, grantedById, day: todayIST(now), kind: 'HANDOVER', createdAt: now },
+  });
+}
+
+/** The session for a token from before the role change; null when there is nothing (left) to hand over. */
+export async function takeHandover(
+  userId: string,
+  device: string | undefined,
+  now: Date = new Date(),
+): Promise<{ id: string; expiresAt: Date } | null> {
+  const expiresAt = new Date(now.getTime() + INVESTOR_SESSION_MINUTES * 60_000);
+  // Claimed once, whichever of the screen's requests arrives first; the others find it below.
+  await prisma.investorSignIn.updateMany({
+    where: { userId, kind: 'HANDOVER' },
+    data: { kind: 'SIGN_IN', day: todayIST(now), device: device?.slice(0, 300) ?? null, createdAt: now, expiresAt },
+  });
+  const row = await prisma.investorSignIn.findFirst({
+    where: { userId, kind: 'SIGN_IN', grantedById: { not: null }, endedAt: null, expiresAt: { gt: now } },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, expiresAt: true },
+  });
+  return row?.expiresAt ? { id: row.id, expiresAt: row.expiresAt } : null;
 }
 
 /** One more sign-in today. */

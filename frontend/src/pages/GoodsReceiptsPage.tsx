@@ -36,6 +36,7 @@ import CommentsButton from '../components/CommentsButton';
 import ReceiptChecklist, { receiptChecklistKey, useReceiptChecklist } from '../components/ReceiptChecklist';
 import { useCreateReview } from '../components/CreateReview';
 import ItemNameEdit from '../components/ItemNameEdit';
+import { useToast } from '../components/ToastProvider';
 
 interface ReceiptItem {
   id: string;
@@ -302,6 +303,7 @@ export default function GoodsReceiptsPage() {
   const [deliveredQty, setDeliveredQty] = useState<Record<string, number | string>>({});
   const [error, setError] = useState('');
   const queryClient = useQueryClient();
+  const toast = useToast();
 
   const receiptsQuery = useQuery({
     queryKey: ['/goods-receipts'],
@@ -379,8 +381,9 @@ export default function GoodsReceiptsPage() {
     onError: (err: unknown) => setError(extractErrorMessage(err)),
   });
   const inspectMutation = useMutation({
-    mutationFn: async () => (await api.post(`/goods-receipts/${inspectReceipt!.id}/inspect`, {
-      items: Object.entries(dispositions).map(([id, disposition]) => ({
+    // Takes what to send as a variable, so "Accept all" can submit without waiting for state.
+    mutationFn: async (chosen: Record<string, Disposition>) => (await api.post(`/goods-receipts/${inspectReceipt!.id}/inspect`, {
+      items: Object.entries(chosen).map(([id, disposition]) => ({
         id,
         acceptedQty: Number(disposition.acceptedQty || 0),
         rejectedQty: Number(disposition.rejectedQty || 0),
@@ -388,8 +391,15 @@ export default function GoodsReceiptsPage() {
         itemType: disposition.itemType,
       })),
     })).data,
-    onSuccess: () => {
+    onSuccess: (data: { autoPosted?: boolean; autoPostNote?: { error?: string } }) => {
       queryClient.invalidateQueries({ queryKey: ['/goods-receipts'] });
+      if (data?.autoPosted) {
+        queryClient.invalidateQueries({ queryKey: ['/inventory/items'] });
+        queryClient.invalidateQueries({ queryKey: ['/inventory/transactions'] });
+        toast.success(t('autoPosted'));
+      } else if (data?.autoPostNote) {
+        toast.warning(t('autoPostBlocked'));
+      }
       setInspectReceipt(null);
       setDispositions({});
     },
@@ -423,6 +433,16 @@ export default function GoodsReceiptsPage() {
       rejectionReason: '',
       itemType: (item.itemType as InventoryItemType) || InventoryItemType.CONSUMABLE,
     }])));
+  }
+
+  /** Every line fully accepted (the opening state), or every line fully rejected. */
+  function allLines(receipt: Receipt, accept: boolean): Record<string, Disposition> {
+    return Object.fromEntries(receipt.items.map((item) => [item.id, {
+      acceptedQty: accept ? Number(item.deliveredQty) : 0,
+      rejectedQty: accept ? 0 : Number(item.deliveredQty),
+      rejectionReason: dispositions[item.id]?.rejectionReason ?? '',
+      itemType: dispositions[item.id]?.itemType ?? ((item.itemType as InventoryItemType) || InventoryItemType.CONSUMABLE),
+    }]));
   }
 
   function updateDisposition(id: string, field: keyof Disposition, value: string) {
@@ -664,6 +684,7 @@ export default function GoodsReceiptsPage() {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {t('inspectHelp')}
           </Typography>
+          <Typography variant="body2" sx={{ mb: 2 }}>{t('inspectAutoHelp')}</Typography>
           {inspectReceipt && <LinkedFiles recordType="GOODS_RECEIPT" recordId={inspectReceipt.id} />}
           {inspectReceipt?.items.map((item) => {
             const disposition = dispositions[item.id] ?? { acceptedQty: 0, rejectedQty: 0, rejectionReason: '', itemType: InventoryItemType.CONSUMABLE };
@@ -679,10 +700,27 @@ export default function GoodsReceiptsPage() {
             </Box>;
           })}
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
           <Button onClick={() => setInspectReceipt(null)}>{t('cancel')}</Button>
-          <Button variant="contained" onClick={() => inspectMutation.mutate()} disabled={inspectMutation.isPending}>
-            {inspectMutation.isPending ? <CircularProgress size={20} /> : t('completeInspection')}
+          <Box sx={{ flex: 1 }} />
+          <Button color="error" disabled={inspectMutation.isPending} onClick={() => inspectReceipt && setDispositions(allLines(inspectReceipt, false))}>
+            {t('rejectAll')}
+          </Button>
+          <Button variant="outlined" onClick={() => inspectMutation.mutate(dispositions)} disabled={inspectMutation.isPending}>
+            {t('completeInspection')}
+          </Button>
+          <Button
+            variant="contained"
+            color="success"
+            disabled={inspectMutation.isPending}
+            onClick={() => {
+              if (!inspectReceipt) return;
+              const all = allLines(inspectReceipt, true);
+              setDispositions(all);
+              inspectMutation.mutate(all);
+            }}
+          >
+            {inspectMutation.isPending ? <CircularProgress size={20} /> : t('acceptAll')}
           </Button>
         </DialogActions>
       </ResponsiveDialog>

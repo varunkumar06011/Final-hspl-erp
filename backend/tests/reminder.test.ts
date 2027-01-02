@@ -4,6 +4,7 @@ const db = vi.hoisted(() => {
   const d: Record<string, any> = {
     approvalWorkflow: { findFirst: vi.fn() },
     paymentRequest: { findFirst: vi.fn() },
+    paymentPayout: { findUnique: vi.fn() },
     purchaseOrder: { findFirst: vi.fn() },
     materialPurchaseRequest: { findFirst: vi.fn() },
     user: { findMany: vi.fn() },
@@ -137,11 +138,23 @@ describe('sendReminder', () => {
     ).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403 });
   });
 
-  it('reminds the accountant who raised an approved payment waiting to be paid, and no one else', async () => {
+  it.each([
+    [null, 'ini'],
+    ['AWAITING_AUTHORIZATION', 'auth'],
+    ['PAYMENT_INITIATED', 'ver'],
+    ['PAYMENT_RETURNED', 'ini'],
+    ['REPAYMENT_INITIATED', 'ver'],
+  ])('reminds the holder of the next payout step for a payment at %s, and no one else', async (stage, who) => {
     pending.getPending.mockResolvedValue([row('PAYMENT', 'pay1', 'VGH-PAY001')]);
-    db.paymentRequest.findFirst.mockResolvedValue({ createdBy: 'acc' });
+    db.paymentPayout.findUnique.mockResolvedValue(stage ? { stage } : null);
+    db.user.findMany.mockResolvedValue([
+      accountant,
+      { id: 'ini', name: 'Srinivas', role: 'ACCOUNTANT', extraPermissions: ['INITIATE_PAYOUT'], moduleAccess: null },
+      { id: 'auth', name: 'Vinod', role: 'ACCOUNTANT', extraPermissions: ['AUTHORIZE_PAYOUT'], moduleAccess: null },
+      { id: 'ver', name: 'Shafi', role: 'ACCOUNTANT', extraPermissions: ['VERIFY_PAYOUT'], moduleAccess: null },
+    ]);
     const res = await sendReminder('p1', { id: 'head1', name: 'Head', role: 'PROJECT_HEAD', extraPermissions: [], moduleAccess: null }, { module: 'PAYMENT', id: 'pay1' });
-    expect(res.sent.map((s) => s.recipientId)).toEqual(['acc']);
+    expect(res.sent.map((s) => s.recipientId)).toEqual([who]);
   });
 
   it('finds the workflow by record id when it is not linked on the record', async () => {

@@ -13,7 +13,7 @@ import {
   offeredModules,
 } from '@hospital-erp/shared';
 
-interface Row { id: string; userId: string; day: string; kind: string; createdAt: Date; expiresAt: Date | null; endedAt: Date | null }
+interface Row { id: string; userId: string; day: string; kind: string; createdAt: Date; grantedById?: string | null; expiresAt: Date | null; endedAt: Date | null }
 const db = vi.hoisted(() => ({ rows: [] as Row[], user: {} as Record<string, unknown> }));
 
 vi.mock('../src/config/firebase', () => ({ verifyFirebaseToken: vi.fn(async () => ({ uid: 'fb' })) }));
@@ -21,14 +21,18 @@ vi.mock('../src/config/prisma', () => {
   const investorSignIn = {
     count: vi.fn(async ({ where }) => db.rows.filter((r) => r.userId === where.userId && r.day === where.day && r.kind === where.kind).length),
     updateMany: vi.fn(async ({ where, data }) => {
-      db.rows.filter((r) => r.userId === where.userId && r.kind === 'SIGN_IN' && !r.endedAt).forEach((r) => Object.assign(r, data));
+      db.rows.filter((r) => r.userId === where.userId && r.kind === where.kind && !r.endedAt).forEach((r) => Object.assign(r, data));
     }),
     create: vi.fn(async ({ data }) => {
       const row = { id: `s${db.rows.length + 1}`, kind: 'SIGN_IN', expiresAt: null, endedAt: null, ...data } as Row;
       db.rows.push(row);
       return row;
     }),
-    findFirst: vi.fn(async ({ where }) => db.rows.find((r) => r.id === where.id && r.userId === where.userId && !r.endedAt) ?? null),
+    deleteMany: vi.fn(async ({ where }) => {
+      db.rows = db.rows.filter((r) => !(r.userId === where.userId && r.kind === where.kind));
+    }),
+    findFirst: vi.fn(async ({ where }) =>
+      db.rows.find((r) => r.userId === where.userId && r.kind === 'SIGN_IN' && !r.endedAt && (where.id ? r.id === where.id : !!r.grantedById && r.expiresAt! > new Date())) ?? null),
   };
   const prisma = {
     user: { findUnique: vi.fn(async () => db.user), update: vi.fn(async () => db.user) },
@@ -43,7 +47,7 @@ vi.mock('../src/config/prisma', () => {
 import bcrypt from 'bcryptjs';
 import { authMiddleware } from '../src/middleware/auth';
 import { createUser, pinLogin, setPin, updateUser } from '../src/controllers/auth.controller';
-import { allowExtraSignIn, startInvestorSession } from '../src/services/investor-session.service';
+import { allowExtraSignIn, offerHandover, startInvestorSession } from '../src/services/investor-session.service';
 import { investorDashboard } from '../src/services/investor-dashboard.service';
 
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
@@ -176,6 +180,38 @@ describe('the session', () => {
     db.user.moduleAccess = { budgetHeads: true, vendors: true };
     expect((await call(token, 'GET', '/api/budget-heads')).ok).toBe(true);
     expect((await call(token, 'GET', '/api/vendors')).res.code).toBe(403);
+  });
+});
+
+describe('made an investor while signed in', () => {
+  const old = () => jwt.sign({ userId: 'i1', projectId: 'other' }, SECRET, { expiresIn: '30d' });
+
+  it('moves the open screen to one counted 30-minute session in the investor’s project', async () => {
+    await offerHandover('i1', 'admin');
+    const first = await call(old());
+    const again = await call(old()); // another request of the same screen
+    expect(first.ok && again.ok).toBe(true);
+    const sids = [first, again].map((r) => jwt.verify(r.res.headers['x-refreshed-token'], SECRET) as { sid: string; exp: number; projectId: string });
+    expect(sids[0].sid).toBe(sids[1].sid);
+    expect(sids[0].projectId).toBe('home');
+    expect(sids[0].exp - Date.now() / 1000).toBeLessThanOrEqual(30 * 60);
+    expect((await call(first.res.headers['x-refreshed-token'])).ok).toBe(true);
+    expect((await call(old(), 'POST')).res.code).toBe(403);
+    expect(db.rows.filter((r) => r.kind === 'SIGN_IN')).toHaveLength(1);
+    expect((await signIn()).code).toBe(200);
+    expect((await signIn()).code).toBe(200);
+    expect((await signIn()).code).toBe(403);
+  });
+
+  it('does not let the old token in again once the session is over or they signed in themselves', async () => {
+    await offerHandover('i1', 'admin');
+    await call(old());
+    db.rows[0].expiresAt = new Date(Date.now() - 1);
+    expect((await call(old())).res.code).toBe(401);
+    db.rows = [];
+    await offerHandover('i1', 'admin');
+    await signIn();
+    expect((await call(old())).res.code).toBe(401);
   });
 });
 

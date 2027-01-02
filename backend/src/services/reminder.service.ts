@@ -26,6 +26,7 @@ import {
 import { prisma } from '../config/prisma';
 import { emitToUserInProject } from '../socket';
 import { notifyUsers } from './push.service';
+import { holdersAmong, permissionForNext } from './payout.service';
 import { projectTitlePrefix } from './project.service';
 import { getPending, visibleStages, type PendingStage } from './pending.service';
 import type { PendingModule } from './universal-pending.service';
@@ -34,7 +35,7 @@ import type { PendingModule } from './universal-pending.service';
 export type ReminderModule = 'MPR' | 'PO' | 'PAYMENT';
 export const REMINDER_MODULES: ReminderModule[] = ['MPR', 'PO', 'PAYMENT'];
 export type ReminderKind = 'APPROVAL' | 'PAYMENT';
-type ReminderAction = 'APPROVE' | 'RECORD_PAYMENT';
+type ReminderAction = 'APPROVE' | 'RECORD_PAYMENT' | 'AUTHORIZE_PAYMENT' | 'VERIFY_PAYMENT' | 'REPAY_PAYMENT';
 
 export const STAGE_OF: Record<ReminderModule, PendingStage> = { MPR: 'REQUEST_APPROVAL', PO: 'PO_APPROVAL', PAYMENT: 'PAYMENT' };
 export const REMINDER_SWITCH: Record<ReminderModule, string> = { MPR: 'mpr', PO: 'purchaseOrders', PAYMENT: 'payments' };
@@ -175,9 +176,11 @@ export async function loadTarget(projectId: string, module: ReminderModule, id: 
   const path = allPendingPath(module, id);
   const since = new Date(hit.since);
   if (module === 'PAYMENT') {
-    // An approved payment waits on the person who raised it (the accountant), the same person All Pending shows.
-    const pr = await prisma.paymentRequest.findFirst({ where: { id, projectId }, select: { createdBy: true } });
-    return { number: hit.number, action: 'RECORD_PAYMENT', kind: 'PAYMENT', path, since, responsible: creatorOf(pr?.createdBy) };
+    // An approved payment waits on whoever holds the permission for its next payout step: the same people All Pending shows.
+    const payout = await prisma.paymentPayout.findUnique({ where: { paymentRequestId: id }, select: { stage: true } });
+    const permission = permissionForNext(payout?.stage);
+    const action: ReminderAction = payout?.stage === 'PAYMENT_INITIATED' || payout?.stage === 'REPAYMENT_INITIATED' ? 'VERIFY_PAYMENT' : permission === Permission.AUTHORIZE_PAYOUT ? 'AUTHORIZE_PAYMENT' : payout?.stage === 'PAYMENT_RETURNED' ? 'REPAY_PAYMENT' : 'RECORD_PAYMENT';
+    return { number: hit.number, action, kind: 'PAYMENT', path, since, responsible: (users) => (permission ? (holdersAmong(users, permission) as Candidate[]) : []) };
   }
   return { number: hit.number, action: 'APPROVE', kind: 'APPROVAL', path, since, responsible: approversOf(await workflowOf(projectId, module, id)) };
 }
@@ -299,7 +302,13 @@ export async function sendReminder(
   }
 }
 
-const ACTION_TEXT: Record<ReminderAction, string> = { APPROVE: 'approve', RECORD_PAYMENT: 'record the payment for' };
+const ACTION_TEXT: Record<ReminderAction, string> = {
+  APPROVE: 'approve',
+  RECORD_PAYMENT: 'initiate the payment for',
+  AUTHORIZE_PAYMENT: 'authorise at the bank the payment',
+  VERIFY_PAYMENT: 'verify against the bank the payment',
+  REPAY_PAYMENT: 'repay the returned payment',
+};
 
 // ─── Status, history, inbox ──────────────────────────────────
 

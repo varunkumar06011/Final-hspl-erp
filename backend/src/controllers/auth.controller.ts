@@ -2,12 +2,13 @@ import { Request, Response, NextFunction } from 'express';
 import { verifyFirebaseToken } from '../config/firebase';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { APPROVER_ROLES, INVESTOR_SESSION_MINUTES, UserRole, getNextAdminRole, effectiveExtraPermissions, isInvestorChange, isInvestorRole, isSuperAdmin, normalizeModuleAccess } from '@hospital-erp/shared';
+import { APPROVER_ROLES, INVESTOR_SESSION_MINUTES, UserRole, getNextAdminRole, effectiveExtraPermissions, isInvestorChange, isInvestorRole, isSuperAdmin, normalizeModuleAccess, SocketEvents } from '@hospital-erp/shared';
 import { Prisma, type User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { isProjectUsable, resolveLoginProjectId } from '../services/project.service';
-import { INVESTOR_LIMIT, startInvestorSession } from '../services/investor-session.service';
+import { disconnectUser, emitToUsers } from '../socket';
+import { INVESTOR_LIMIT, offerHandover, startInvestorSession } from '../services/investor-session.service';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 const JWT_EXPIRES_IN = '30d'; // renewed on use, see authMiddleware
@@ -269,6 +270,8 @@ export async function updateUser(
     // limited to one active user each (handled by the APPROVER_ROLES check above).
 
     const becomesInvestor = isInvestorRole(role) && !isInvestorRole(existing.role);
+    // Before the role changes, so their open screen is never refused in between.
+    if (becomesInvestor) await offerHandover(id, req.user!.id);
     const updated = await prisma.user.update({
       where: { id },
       data: {
@@ -277,12 +280,18 @@ export async function updateUser(
         ...(role && { role }),
         ...(isActive !== undefined && { isActive }),
         ...(projectId && { projectId }),
-        // Someone made an investor starts clean: no leftover grants, modules or approval pop-up.
-        ...(becomesInvestor && { extraPermissions: [], moduleAccess: Prisma.DbNull, approvalPopup: false }),
+        // Someone made an investor starts clean: no leftover grants, modules or approval pop-up,
+        // in the project the super admin is working in (they may have signed up in another).
+        ...(becomesInvestor && { projectId: req.user!.projectId, extraPermissions: [], moduleAccess: Prisma.DbNull, approvalPopup: false }),
       },
     });
     // ...and their phones stop getting the office's notifications.
     if (becomesInvestor) await prisma.pushSubscription.deleteMany({ where: { userId: id } });
+    if (updated.role !== existing.role) {
+      // Their open screens reload with the new role; the old live connection closes.
+      emitToUsers([id], SocketEvents.MODULE_ACCESS_CHANGED, {});
+      disconnectUser(id);
+    }
 
     res.json({
       id: updated.id,

@@ -16,7 +16,7 @@ import type { User } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import { isProjectUsable } from '../services/project.service';
 import { enterSyncContext } from '../services/data-sync/context';
-import { INVESTOR_SESSION_ENDED, isInvestorSessionLive } from '../services/investor-session.service';
+import { INVESTOR_SESSION_ENDED, isInvestorSessionLive, takeHandover } from '../services/investor-session.service';
 import { recordCache } from '../services/perf/perfMonitor';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
@@ -231,11 +231,21 @@ export async function authMiddleware(
           return;
         }
         const investor = isInvestorRole(user.role);
-        if (investor && !(await isInvestorSessionLive(user.id, decoded.sid))) {
+        if (investor && !decoded.sid) {
+          // Signed in before they were made an investor: their screen moves over once.
+          const session = await takeHandover(user.id, req.headers['user-agent']);
+          if (!session) {
+            res.status(401).json(INVESTOR_SESSION_ENDED);
+            return;
+          }
+          const exp = Math.floor(session.expiresAt.getTime() / 1000);
+          res.setHeader('x-refreshed-token', jwt.sign({ userId: user.id, projectId: user.projectId, sid: session.id, exp }, JWT_SECRET));
+        } else if (investor && !(await isInvestorSessionLive(user.id, decoded.sid))) {
           res.status(401).json(INVESTOR_SESSION_ENDED);
           return;
         }
-        req.user = toRequestUser(user, await activeProjectId(decoded.projectId, user.projectId));
+        // Investors stay in the project they were given, whatever an older token says.
+        req.user = toRequestUser(user, await activeProjectId(investor ? user.projectId : decoded.projectId, user.projectId));
         // Sliding session: a token in its last half of life is swapped for a fresh one, so people
         // who use the app are never logged out; only someone away for the full period is.
         // (Never an investor's: their session ends on time.)

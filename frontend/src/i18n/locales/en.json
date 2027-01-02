@@ -339,9 +339,13 @@
     "Miko Assistant": "Miko Assistant",
     "My Work": "My Work",
     "All Pending": "All Pending",
+    "All Pending PO": "All Pending PO",
     "Pending": "Pending",
     "Possible Duplicates": "Possible Duplicates",
-    "Add Inventory": "Add Inventory"
+    "Add Inventory": "Add Inventory",
+    "Payout: Initiate payments": "Payout: Initiate payments",
+    "Payout: Authorise at bank": "Payout: Authorise at bank",
+    "Payout: Verify next day": "Payout: Verify next day"
   },
   "roles": {
     "SUPERVISOR": "Supervisor",

@@ -689,6 +689,10 @@ export enum Permission {
   MANAGE_APPROVALS_CONFIG = 'MANAGE_APPROVALS_CONFIG',
   // Payments
   CREATE_PAYMENT = 'CREATE_PAYMENT',
+  // Bank payout steps: start it, authorise it at the bank, verify the next day. Granted per user only.
+  INITIATE_PAYOUT = 'INITIATE_PAYOUT',
+  AUTHORIZE_PAYOUT = 'AUTHORIZE_PAYOUT',
+  VERIFY_PAYOUT = 'VERIFY_PAYOUT',
   // Site operations
   CREATE_GATE_PASS = 'CREATE_GATE_PASS',
   VIEW_GATE_PASSES = 'VIEW_GATE_PASSES',

@@ -4,6 +4,7 @@ const db = vi.hoisted(() => ({
   materialPurchaseRequest: { findMany: vi.fn() },
   purchaseOrder: { findMany: vi.fn() },
   paymentRequest: { findMany: vi.fn() },
+  paymentPayout: { findMany: vi.fn() },
   approvalWorkflow: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
 }));
@@ -13,8 +14,8 @@ vi.mock('../src/services/pending.service', async (orig) => ({ ...(await orig<typ
 
 import { getPendingTable, whyNobody } from '../src/services/pending-table.service';
 
-const U = (id: string, name: string, role: string) => ({ id, name, role, extraPermissions: [], moduleAccess: null });
-const users = [U('u1', 'Nagarjuna', 'PROJECT_HEAD'), U('u2', 'Ashok', 'HEAD_OF_CONSTRUCTION'), U('u3', 'Kaushal', 'ADMIN'), U('u4', 'Meena', 'ACCOUNTANT'), U('u5', 'Ravi', 'SUPERVISOR')];
+const U = (id: string, name: string, role: string, extraPermissions: string[] = []) => ({ id, name, role, extraPermissions, moduleAccess: null });
+const users = [U('u1', 'Nagarjuna', 'PROJECT_HEAD'), U('u2', 'Ashok', 'HEAD_OF_CONSTRUCTION'), U('u3', 'Kaushal', 'ADMIN'), U('u4', 'Meena', 'ACCOUNTANT'), U('u5', 'Ravi', 'SUPERVISOR'), U('u6', 'Srinivas', 'ACCOUNTANT', ['INITIATE_PAYOUT']), U('u7', 'Vinod', 'ACCOUNTANT', ['AUTHORIZE_PAYOUT']), U('u8', 'Shafi', 'ACCOUNTANT', ['VERIFY_PAYOUT'])];
 const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
 const item = (stage: string, id: string, number: string, party: string | null, amount: number | null, ago: number) =>
   ({ stage, id, number, party, summary: `${number} items`, amount, waitingOn: [], since: day(ago), path: `/x/${id}` });
@@ -37,6 +38,7 @@ beforeEach(() => {
     { id: 'po2', createdAt: new Date(day(7)), createdBy: 'u4', approvalWorkflow: wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }, { approverRole: 'HEAD_OF_CONSTRUCTION', approverUserId: null, status: 'PENDING' }]) },
   ]);
   db.paymentRequest.findMany.mockResolvedValue([{ id: 'pay1', createdAt: new Date(day(4)), createdBy: 'u4' }]);
+  db.paymentPayout.findMany.mockResolvedValue([]);
   db.user.findMany.mockResolvedValue(users);
   db.approvalWorkflow.findMany.mockResolvedValue([]);
 });
@@ -48,8 +50,8 @@ describe('getPendingTable', () => {
     const by = Object.fromEntries(r.rows.map((x) => [x.number, x]));
     expect(by['VGH-PO001'].pendingOn).toEqual([{ id: 'u1', name: 'Nagarjuna' }]);
     expect(by['VGH-PO002'].pendingOn).toEqual([{ id: 'u2', name: 'Ashok' }]);
-    // An approved payment waits on the accountant who raised it.
-    expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u4', name: 'Meena' }]);
+    // An approved payment nobody has started waits on whoever may initiate payouts, not on who raised it.
+    expect(by['VGH-PAY001'].pendingOn).toEqual([{ id: 'u6', name: 'Srinivas' }]);
     expect(by['VGH-PAY001'].requestedBy).toBe('Meena');
     expect(by['VGH-PO001'].requestedBy).toBe('Ravi');
     // The MPR was created by Meena but raised by Ravi: Requested By is the person it was raised by.
@@ -123,7 +125,7 @@ describe('getPendingTable', () => {
 
   it('options come from the real data', async () => {
     const r = await getPendingTable('p1', viewer, { pendingOn: ['u4'] });
-    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Meena', 'Nagarjuna']);
+    expect(r.options.pendingOn.map((p) => p.name)).toEqual(['Ashok', 'Nagarjuna', 'Srinivas']);
     expect(r.options.requestedBy).toEqual(['Meena', 'Ravi']);
     expect(r.options.vendor).toEqual(['Balaji Cements', 'Sri Lakshmi Steels']);
     expect(r.options.module).toEqual(['MPR', 'PO', 'PAYMENT']);
@@ -141,7 +143,7 @@ describe('getPendingTable', () => {
   it('offers "unassigned" and filters on it when nobody can be identified ', async () => {
     db.user.findMany.mockResolvedValue([users[1], users[3]]);
     const r = await getPendingTable('p1', viewer, { pendingOn: [''] });
-    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001']);
+    expect(r.rows.map((x) => x.number)).toEqual(['VGH-PO001', 'VGH-PAY001']);
     expect(r.options.pendingOn.at(-1)).toEqual({ id: '', name: '' });
   });
 
@@ -165,12 +167,38 @@ describe('getPendingTable', () => {
     expect(r.rows.find((x) => x.number === 'VGH-MPR001')).toBeUndefined();
   });
 
+  it.each([
+    ['AWAITING_AUTHORIZATION', 'Vinod'],
+    ['PAYMENT_INITIATED', 'Shafi'],
+    ['PAYMENT_RETURNED', 'Srinivas'],
+    ['REPAYMENT_INITIATED', 'Shafi'],
+  ])('a payout at %s is pending on %s', async (stage, who) => {
+    db.paymentPayout.findMany.mockResolvedValue([{ paymentRequestId: 'pay1', stage, attempts: 2, bankReference: 'UTR1', returnReason: 'Account closed' }]);
+    const pay = (await getPendingTable('p1', viewer, { module: ['PAYMENT'] })).rows[0];
+    expect(pay.status).toBe(stage);
+    expect(pay.pendingOn.map((x) => x.name)).toEqual([who]);
+    expect(pay.payout).toEqual({ attempts: 2, bankReference: 'UTR1', returnReason: 'Account closed' });
+  });
+
+  it('filters by the payout status', async () => {
+    db.paymentPayout.findMany.mockResolvedValue([{ paymentRequestId: 'pay1', stage: 'PAYMENT_INITIATED', attempts: 1, bankReference: null, returnReason: null }]);
+    expect((await getPendingTable('p1', viewer, { status: ['PAYMENT_INITIATED'] })).rows.map((x) => x.number)).toEqual(['VGH-PAY001']);
+    expect((await getPendingTable('p1', viewer, { status: ['APPROVED_UNPAID'] })).rows).toEqual([]);
+  });
+
+  it('names nobody, with the reason, when no one holds the permission for the next step', async () => {
+    db.user.findMany.mockResolvedValue(users.filter((u) => u.id !== 'u8'));
+    db.paymentPayout.findMany.mockResolvedValue([{ paymentRequestId: 'pay1', stage: 'PAYMENT_INITIATED', attempts: 1, bankReference: null, returnReason: null }]);
+    const pay = (await getPendingTable('p1', viewer, { module: ['PAYMENT'] })).rows[0];
+    expect(pay.pendingOn).toEqual([]);
+    expect(pay.unassignedReason).toMatch(/Payout: Verify next day/);
+  });
+
   it('whyNobody names the cases: no open step, switched-off module, payments', () => {
     const u = { id: 'x', name: 'Asha', role: 'PROJECT_HEAD', extraPermissions: [], moduleAccess: null } as never;
     const wf = (steps: unknown[]) => ({ approvalPolicy: null, steps }) as never;
     expect(whyNobody('PO', wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'APPROVED' }]), [], () => false)).toMatch(/no step left open/);
     expect(whyNobody('PO', wf([{ approverRole: 'PROJECT_HEAD', approverUserId: null, status: 'PENDING' }]), [u], () => true)).toBe('The holders of PROJECT_HEAD (Asha) have this module switched off.');
-    expect(whyNobody('PAYMENT', null, [], () => false)).toMatch(/no longer an active user/);
-    expect(whyNobody('PAYMENT', null, [u], () => true)).toMatch(/Payments module switched off/);
+    expect(whyNobody('PAYMENT', null, [], () => false, 'AUTHORIZE_PAYOUT')).toMatch(/Payout: Authorise at bank/);
   });
 });
