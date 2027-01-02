@@ -48,6 +48,7 @@ import {
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { fetchLinkableVouchers, VoucherTypeFilter, type LinkableVoucher, type VoucherTypeChoice } from '../components/payments/linkableVouchers';
 import VoucherPaymentDialog, { type VoucherPaymentDraft } from '../components/payments/VoucherPaymentDialog';
 import { useAuthStore } from '../stores/authStore';
 import { PaymentStatus, PaymentMode, POPaymentType, Permission, UserRole, hasPermission, VOUCHER_PAYMENT_TYPE, PAYMENT_MATCH_TOLERANCE, isLinkedAfterwards } from '@hospital-erp/shared';
@@ -133,17 +134,6 @@ interface PendingInvoice {
   createdAt: string;
 }
 
-// A posted PAYMENT voucher that can be linked to a payment request
-// (payment already recorded on the Vouchers page — no new posting needed).
-interface LinkableVoucher {
-  id: string;
-  jvNumber: string;
-  date: string;
-  description: string | null;
-  totalDebit: number;
-  payments: { id: string }[];
-}
-
 interface PendingPO {
   id: string;
   poNumber: string;
@@ -223,6 +213,7 @@ export default function PaymentsPage() {
   // One voucher settling several approved requests (e.g. 4 POs, one transfer)
   const [multiLinkOpen, setMultiLinkOpen] = useState(false);
   const [multiVoucherId, setMultiVoucherId] = useState('');
+  const [voucherType, setVoucherType] = useState<VoucherTypeChoice>('');
   const [multiRequestIds, setMultiRequestIds] = useState<string[]>([]);
   // "Link Vouchers": null = closed, 'new', or a saved voucher payment being edited / posted.
   const [voucherPay, setVoucherPay] = useState<'new' | PaymentRequestRow | null>(null);
@@ -487,25 +478,14 @@ export default function PaymentsPage() {
     setEditRow(row);
   }
 
-  // Posted PAYMENT vouchers matching this request's amount, for the
+  // Posted payment / journal / contra vouchers for this request's amount, for the
   // "Link Voucher" dialog (payment already recorded outside the request flow).
   const { data: linkVouchersData, isLoading: linkVouchersLoading } = useQuery({
     queryKey: ['/vouchers', 'linkable', linkVoucherRow?.id],
     enabled: !!linkVoucherRow,
-    queryFn: async () => {
-      const response = await api.get('/vouchers', {
-        params: {
-          voucherTypes: 'PAYMENT,JOURNAL,CONTRA',
-          status: 'POSTED',
-          unlinked: 'true',
-          pageSize: 100,
-        },
-      });
-      return response.data;
-    },
+    queryFn: fetchLinkableVouchers,
   });
-  const linkableVouchers: LinkableVoucher[] = ((linkVouchersData?.data ?? []) as LinkableVoucher[])
-    .filter((v) => (v.payments?.length ?? 0) === 0)
+  const linkableVouchers = [...(linkVouchersData ?? [])]
     // Vouchers close to the approved amount first (within the round-off limit), then the rest.
     .sort((a, b) => {
       const target = Number(linkVoucherRow?.amount ?? 0);
@@ -513,10 +493,11 @@ export default function PaymentsPage() {
       return near(a) - near(b);
     });
   const voucherFilterText = voucherFilter.trim().toLowerCase();
-  const shownVouchers = voucherFilterText
-    ? linkableVouchers.filter((v) =>
-        `${v.jvNumber} ${v.description ?? ''} ${Number(v.totalDebit)}`.toLowerCase().includes(voucherFilterText) || selectedVoucherIds.includes(v.id))
-    : linkableVouchers;
+  // Ticked vouchers stay listed whatever the type or search says.
+  const shownVouchers = linkableVouchers.filter((v) =>
+    selectedVoucherIds.includes(v.id)
+    || ((!voucherType || v.voucherType === voucherType)
+      && `${v.jvNumber} ${v.description ?? ''} ${Number(v.totalDebit)}`.toLowerCase().includes(voucherFilterText)));
   const selectedVoucherTotal = linkableVouchers
     .filter((v) => selectedVoucherIds.includes(v.id))
     .reduce((sum, v) => sum + Number(v.totalDebit), 0);
@@ -527,6 +508,7 @@ export default function PaymentsPage() {
     setLinkVoucherRow(null);
     setSelectedVoucherIds([]);
     setVoucherFilter('');
+    setVoucherType('');
   }
 
   const linkVoucherMutation = useMutation({
@@ -595,19 +577,16 @@ export default function PaymentsPage() {
     setMultiLinkOpen(false);
     setMultiVoucherId('');
     setMultiRequestIds([]);
+    setVoucherType('');
   }
 
   const { data: multiVouchersData, isLoading: multiVouchersLoading } = useQuery({
     queryKey: ['/vouchers', 'linkable-multi'],
     enabled: multiLinkOpen,
-    queryFn: async () => {
-      const response = await api.get('/vouchers', { params: { voucherTypes: 'PAYMENT,JOURNAL,CONTRA', status: 'POSTED', unlinked: 'true', pageSize: 100 } });
-      return response.data;
-    },
+    queryFn: fetchLinkableVouchers,
   });
-  const multiVouchers: LinkableVoucher[] = (multiVouchersData?.data ?? []).filter(
-    (v: LinkableVoucher) => (v.payments?.length ?? 0) === 0,
-  );
+  const multiVouchers = multiVouchersData ?? [];
+  const shownMultiVouchers = multiVouchers.filter((v) => !voucherType || v.voucherType === voucherType || v.id === multiVoucherId);
 
   const { data: multiRequestsData, isLoading: multiRequestsLoading } = useQuery({
     queryKey: ['/payments', 'approved-unlinked'],
@@ -1512,6 +1491,7 @@ export default function PaymentsPage() {
               <Typography variant="body2" color="text.secondary">{tr('noUnlinkedVouchers')}</Typography>
             ) : (
               <>
+                <VoucherTypeFilter value={voucherType} onChange={setVoucherType} />
                 <TextField size="small" fullWidth placeholder={tr('search')} value={voucherFilter} onChange={(e) => setVoucherFilter(e.target.value)} />
                 <Box sx={{ maxHeight: 280, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1, px: 1 }}>
                   {shownVouchers.map((v) => (
@@ -1525,7 +1505,7 @@ export default function PaymentsPage() {
                           onChange={(e) => setSelectedVoucherIds((prev) => (e.target.checked ? [...prev, v.id] : prev.filter((id) => id !== v.id)))}
                         />
                       }
-                      label={`${v.jvNumber} — ${formatCurrency(Number(v.totalDebit))} — ${new Date(v.date).toLocaleDateString(dateLocale())}${v.description ? ` — ${v.description}` : ''}`}
+                      label={`${v.jvNumber} (${enumLabel(v.voucherType)}) — ${formatCurrency(Number(v.totalDebit))} — ${new Date(v.date).toLocaleDateString(dateLocale())}${v.description ? ` — ${v.description}` : ''}`}
                     />
                   ))}
                 </Box>
@@ -1558,6 +1538,8 @@ export default function PaymentsPage() {
             {multiVouchersLoading ? (
               <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}><CircularProgress size={28} /></Box>
             ) : (
+              <>
+              <VoucherTypeFilter value={voucherType} onChange={setVoucherType} />
               <TextField
                 select
                 label={tr('postedPaymentVoucher')}
@@ -1568,12 +1550,13 @@ export default function PaymentsPage() {
                 required
                 helperText={multiVouchers.length === 0 ? tr('noUnlinkedVouchers') : undefined}
               >
-                {multiVouchers.map((v) => (
+                {shownMultiVouchers.map((v) => (
                   <MenuItem key={v.id} value={v.id}>
-                    {v.jvNumber} — {formatCurrency(Number(v.totalDebit))} — {new Date(v.date).toLocaleDateString(dateLocale())}{v.description ? ` — ${v.description}` : ''}
+                    {v.jvNumber} ({enumLabel(v.voucherType)}) — {formatCurrency(Number(v.totalDebit))} — {new Date(v.date).toLocaleDateString(dateLocale())}{v.description ? ` — ${v.description}` : ''}
                   </MenuItem>
                 ))}
               </TextField>
+              </>
             )}
             <Typography variant="subtitle2">{tr('multiPickRequests')}</Typography>
             {multiRequestsLoading ? (

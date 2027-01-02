@@ -24,6 +24,7 @@ const { db } = vi.hoisted(() => ({
 vi.mock('../src/config/prisma', () => {
   const tx = {
     $queryRaw: vi.fn(async () => []),
+    paymentPayout: { findUnique: async () => null },
     payment: {
       findFirst: vi.fn(async () => db.existingLink),
       create: vi.fn(async ({ data }: any) => {
